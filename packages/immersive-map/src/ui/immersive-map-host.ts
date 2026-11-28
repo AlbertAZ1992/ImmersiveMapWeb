@@ -30,6 +30,7 @@ import type { ImmersiveMapTourVideoRecorder } from "../export/immersive-map-tour
 import type { ImmersiveMapStillCaptureOptions, ImmersiveMapStillEncoding } from "../export/immersive-map-still-recorder.ts";
 import type { ImmersiveMapLayerTapEvent } from "../layers/immersive-map-layer-tap-event.ts";
 import { ImmersiveMapLayersController } from "../layers/immersive-map-layers-controller.ts";
+import { ImmersiveMapViewpointsController } from "../viewpoints/immersive-map-viewpoints-controller.ts";
 import { ImmersiveMapPinsController } from "../pins/immersive-map-pins-controller.ts";
 import type { ImmersiveMapPinTapEvent } from "../pins/selection/pin-selection.ts";
 import { ImmersiveMapSceneModelsController } from "../scene-models/immersive-map-scene-models-controller.ts";
@@ -78,6 +79,8 @@ export class ImmersiveMap {
   readonly layers: ImmersiveMapLayersController;
   /** The DOM elements the app stands on coordinates (`annotations.set`, `annotations.clear`). */
   readonly annotations: ImmersiveMapAnnotations;
+  /** Places something was seen from, each with the view it had, such as photos (`ImmersiveMapViewpointsController`): `map.viewpoints.set([...])`. */
+  readonly viewpoints: ImmersiveMapViewpointsController;
   /** The canvas the map draws into, kept across every renderer. */
   readonly canvas: HTMLCanvasElement;
 
@@ -132,6 +135,7 @@ export class ImmersiveMap {
     this.camera = options.cameraController ?? new ImmersiveMapCameraController();
     this.pins = options.pins ?? new ImmersiveMapPinsController();
     this.layers = options.layers ?? new ImmersiveMapLayersController();
+    this.viewpoints = new ImmersiveMapViewpointsController(this.layers, (listener) => this.onLayerTap(listener));
     this.sceneModelsController = options.sceneModels ?? new ImmersiveMapSceneModelsController();
     this.selectionController = options.selection ?? null;
     this.tileGridController = options.tileGrid ?? null;
@@ -540,6 +544,7 @@ export class ImmersiveMap {
     this.renderer = null;
     this.debug.destroy();
     this.annotations.destroy();
+    this.viewpoints.destroy();
     this.loadingIndicator?.destroy();
     this.canvas.remove();
   }

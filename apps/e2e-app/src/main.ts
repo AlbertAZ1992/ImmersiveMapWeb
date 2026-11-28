@@ -119,6 +119,17 @@ if (params.get("annotations") === "1") addSampleAnnotations(map);
 if (params.get("pins") === "1") addSamplePins(map);
 // `layers=1` draws a sample of the app's own data over central Moscow (stage 6).
 if (params.get("layers") === "1") addSampleLayers(map);
+
+// `viewpoints=1` shows two viewpoints by the Kremlin, the first where the camera looks, and keeps their taps in `window.viewpointTaps`.
+if (params.get("viewpoints") === "1") {
+  const taps: { id: number; selected: boolean }[] = [];
+  (window as unknown as { viewpointTaps: typeof taps }).viewpointTaps = taps;
+  map.viewpoints.set([
+    { id: 7, coordinate: { latitude: 55.752, longitude: 37.6175 }, bearingDegrees: 30, fieldOfViewDegrees: 70, rangeMeters: 80 },
+    { id: 9, coordinate: { latitude: 55.7535, longitude: 37.621 }, bearingDegrees: 250, fieldOfViewDegrees: 100 },
+  ]);
+  map.viewpoints.onTap = (event) => taps.push({ id: event.viewpoint.id, selected: map.viewpoints.toggleSelected(event.viewpoint.id) });
+}
 // `grid=1` lays the tile grid over the map, a tap on a tile selecting it.
 if (params.get("grid") === "1") addSampleTileGrid(map, params, gridAtCreate);
 // `export=1` adds the export panel: a still and a short tour to MP4 (stage 8).

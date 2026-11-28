@@ -70,6 +70,8 @@ export type { ImmersiveMapGeoJSONSource, ImmersiveMapLayersControllerOptions, Im
 export type { ImmersiveMapLayerTapEvent } from "./layers/immersive-map-layer-tap-event.ts";
 export type { ImmersiveMapLayerSourceError } from "./layers/sources/layer-source-data.ts";
 export type { ImmersiveMapGeoJSONError } from "./layers/geojson/immersive-map-geojson.ts";
+export { ImmersiveMapViewpointsController } from "./viewpoints/immersive-map-viewpoints-controller.ts";
+export type { ImmersiveMapViewpoint, ImmersiveMapViewpointStyle, ImmersiveMapViewpointStyleOptions, ImmersiveMapViewpointTapEvent } from "./viewpoints/immersive-map-viewpoint.ts";
 export { ImmersiveMapSceneModel, ImmersiveMapSceneModelSource } from "./scene-models/immersive-map-scene-model.ts";
 export type { ImmersiveMapSceneModelOptions, SceneModelAssetFormat } from "./scene-models/immersive-map-scene-model.ts";
 export { ImmersiveMapSceneModelsController } from "./scene-models/immersive-map-scene-models-controller.ts";

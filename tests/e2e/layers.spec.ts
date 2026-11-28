@@ -43,6 +43,25 @@ test("the layers of the app's data draw a local GeoJSON on the flat map, and a t
   expect(errors).toEqual([]);
 });
 
+test("viewpoints draw as a dot and a view each, and a tap on one names it", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/?archive=${ARCHIVE}&lon=37.6175&lat=55.752&zoom=16.5&viewpoints=1`);
+  await page.waitForFunction(() => (window as any).tileStats?.length >= 4, null, { timeout: 30_000 });
+  await watchLayerFrames(page);
+  // The views' layer and the dots' layer, both prepared and drawn.
+  await page.waitForFunction(() => (window as any).layerFrame?.drawnAppLayers === 2 && (window as any).layerFrame?.pendingLayerMeshes === 0, null, { timeout: 30_000 });
+  // The first viewpoint stands where the camera looks: a tap in the middle of the view lands on its dot, and selects it.
+  const box = (await page.locator("#map canvas").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForFunction(() => ((window as any).viewpointTaps?.length as number) >= 1, null, { timeout: 5_000 });
+  expect(await page.evaluate(() => (window as any).viewpointTaps[0])).toEqual({ id: 7, selected: true });
+  // Selected, it is drawn again in its colour: the layers are prepared anew and both draw.
+  await page.evaluate(() => (window as any).map.requestFrame());
+  await page.waitForFunction(() => (window as any).layerFrame?.drawnAppLayers === 2 && (window as any).layerFrame?.pendingLayerMeshes === 0, null, { timeout: 30_000 });
+  expect(await page.evaluate(() => [...(window as any).map.viewpoints.selectedIDs])).toEqual([7]);
+  expect(errors).toEqual([]);
+});
+
 test("the layers of the app's data draw on the globe with no error", async ({ page }) => {
   const errors = collectErrors(page);
   // Zoom 3: the zones' layer draws on the sphere, the lines' layer is out of its zooms.
