@@ -58,7 +58,6 @@ export class ImmersiveMapViewpointsController {
   private forward: number | null = null;
   private visible = true;
   private currentStyle: ImmersiveMapViewpointStyle = defaultViewpointStyle;
-  private revision = 0;
   private drawn = false;
   private unsubscribe: (() => void) | null = null;
 
@@ -197,8 +196,10 @@ export class ImmersiveMapViewpointsController {
         style: { color, radiusPoints: style.pointRadiusPoints * (isForward ? 1.6 : emphasised ? 1.25 : 1), strokeColor: [1, 1, 1, 1], strokeWidthPoints: isForward ? 2 : 1.5 },
       });
     }
-    this.revision += 1;
-    const identity = `viewpoints-${this.revision}`;
+    // Named by what is drawn: the map keeps a prepared layer on disk under
+    // its source's identity, never by its data, so a count of the changes
+    // would name other shapes in the next session and draw the kept ones.
+    const identity = `viewpoints-${contentHash(JSON.stringify([polygons, points]))}`;
     this.layers.register(viewpointViewsLayerID, { identity, polygons });
     this.layers.register(viewpointPointsLayerID, { identity, points });
     this.layers.upsert([
@@ -218,4 +219,15 @@ export class ImmersiveMapViewpointsController {
 
 function withAlpha(color: Rgba, alpha: number): Rgba {
   return [color[0], color[1], color[2], alpha];
+}
+
+/** A short name of a text by its content (FNV-1a over its UTF-16 units, twice, 64 bits in all): the same text is the same name in every session. */
+function contentHash(text: string): string {
+  let a = 0x811c9dc5, b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x85ebca6b) + a;
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
 }

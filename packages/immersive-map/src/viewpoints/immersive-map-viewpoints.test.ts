@@ -95,6 +95,20 @@ describe("ImmersiveMapViewpointsController", () => {
     expect(controller.forwardID).toBe(1);
   });
 
+  /** The map keeps a prepared layer on disk under its source's identity: the same viewpoints are the same identity in every session, and others another. */
+  it("names its layers' data by what is drawn", () => {
+    const first = harness(), second = harness();
+    first.controller.set([photo(1), photo(2)]);
+    second.controller.set([photo(1), photo(2)]);
+    const identity = first.sources.get(viewpointViewsLayerID)!.identity;
+    expect(second.sources.get(viewpointViewsLayerID)!.identity).toBe(identity);
+    second.controller.set([photo(1), photo(3)]);
+    expect(second.sources.get(viewpointViewsLayerID)!.identity).not.toBe(identity);
+    second.controller.set([photo(1), photo(2)]);
+    second.controller.select([2]);
+    expect(second.sources.get(viewpointPointsLayerID)!.identity).not.toBe(first.sources.get(viewpointPointsLayerID)!.identity);
+  });
+
   it("names the viewpoint a tap lands on, and no shape of another layer", () => {
     const { controller, tap } = harness();
     const taps: number[] = [];
