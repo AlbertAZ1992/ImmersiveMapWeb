@@ -12,13 +12,22 @@
  * the flat map as the buildings do. Like the buildings, they draw on the
  * flat map only.
  *
- * A tile draws as soon as it is loaded, from the models' zoom on
- * (`ModelArchiveSettings.minimumZoom`), coming up out of the ground whole
- * (`ExtrusionRise`). A loaded tile names the map buildings its models stand
- * in for (`SceneModelFrameState.replacedBuildings`), and the buildings'
- * subsystem leaves those out of the same frame. A tile not yet loaded names
- * nothing, and the buildings under it wait for it
- * (`SceneModelFrameState.pendingModelTiles`).
+ * The archive holds the models at up to three levels of detail, each in
+ * the tiles of one zoom (`ModelTileDetail`), and a frame shows one: the
+ * camera zoom's, by the zooms of `ModelArchiveSettings`, read from the
+ * frame's settings so a change applies live. Which tiles draw while the
+ * camera crosses from one level to the next is the planner's answer
+ * (`planModelTiles`): the level on screen stays until the next one is
+ * loaded over the same ground.
+ *
+ * A tile draws from the models' zoom on (`ModelArchiveSettings.minimumZoom`),
+ * coming up out of the ground whole (`ExtrusionRise`); a tile taking over
+ * the ground of standing models, another level's, keeps their height. A
+ * drawn tile names the map buildings its models stand in for
+ * (`SceneModelFrameState.replacedBuildings`), and the buildings' subsystem
+ * leaves those out of the same frame. A tile not yet loaded names nothing,
+ * and the buildings under it wait for it, unless another level's tiles
+ * draw there meanwhile (`SceneModelFrameState.pendingModelTiles`).
  *
  * Updates after the scene models' subsystem, which starts the frame's
  * model state over, and before the buildings'. Each drawn tile casts into
@@ -49,13 +58,15 @@ import { TileSourceStencilPriority } from "../../tile/drawers/depth-rank.ts";
 import { type VisibleTile, visibleTileKey } from "../../tile/placement/place-tile.ts";
 import type { StandingFrame } from "../../tile/subsystems/standing-frame.ts";
 import { quartersAll } from "../../tile/tile-quarters.ts";
-import { tileKey } from "../../tile/tile.ts";
+import { type Tile, tileKey, tilesShareGround } from "../../tile/tile.ts";
 import { ExtrusionRise } from "../../utils/extrusion-rise.ts";
 import type { FlatRenderState } from "../../presentation/resolved-presentation-state.ts";
 import type { ViewMode } from "../../camera/view-mode.ts";
 import type { ModelPipelines } from "../pipelines/model-pipelines.ts";
 import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
+import type { ModelTileDetail } from "./model-tile-detail.ts";
 import { modelTilePlacement, wantedModelTiles } from "./model-tile-placement.ts";
+import { type ModelTileDetailZooms, modelTileDetailAtZoom, modelTileZoomOfDetail, planModelTiles } from "./model-tile-planner.ts";
 import type { ModelTileStore } from "./model-tile-store.ts";
 import { runTriangleCount, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
 import type { ModelTileTriangleCuller, TriangleCullJob } from "./model-tile-triangle-culler.ts";
@@ -73,10 +84,10 @@ export interface ModelTileFrameInput {
   readonly shadowFrameState: ShadowFrameState | undefined;
 }
 
-/** How the models draw, read each frame so a change of the bias applies live. */
+/** How the models draw, read each frame so a change of the bias or of the zooms applies live. */
 export interface ModelTileDrawSettings {
-  /** `ModelArchiveSettings.minimumZoom`. */
-  readonly minimumZoom: number;
+  /** The zooms the models draw from and their levels of detail show from (`ModelArchiveSettings`). */
+  readonly zooms: ModelTileDetailZooms;
   /** `ExtrusionSettings.riseSeconds`. */
   readonly riseSeconds: number;
   /** `modelDepthBias` at a camera zoom. */
@@ -116,6 +127,8 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
   private depthBias = 0;
   /** How many model tiles the last frame waited for (`FrameEvent.pendingSceneModelMeshes` adds them). */
   pendingCount = 0;
+  /** The level of detail the last frame showed (`modelTileDetailAtZoom`). */
+  private detail: ModelTileDetail | undefined;
 
   constructor(
     private readonly pipelines: ModelPipelines,
@@ -146,31 +159,48 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     this.uploader?.pump();
     const input = this.input();
     const settings = this.settings();
-    const isRaised = input.renderSurfaceMode === "flat" && context.planningZoom >= settings.minimumZoom;
-    const wanted = wantedModelTiles(input.visibleTiles);
-    const wrapsByTile = new Map<string, number[]>();
-    const tiles: VisibleTile["tile"][] = [];
+    const isRaised = input.renderSurfaceMode === "flat" && context.planningZoom >= settings.zooms.minimumZoom;
+    const detail = modelTileDetailAtZoom(context.planningZoom, this.detail, settings.zooms);
+    this.detail = detail;
+    const zoom = modelTileZoomOfDetail(detail, store.missingZooms);
+    const wanted = zoom === undefined ? [] : wantedModelTiles(input.visibleTiles, zoom);
+    const tiles: Tile[] = [];
+    const seenTiles = new Set<string>();
     for (const w of wanted) {
       const key = tileKey(w.tile);
-      let wraps = wrapsByTile.get(key);
-      if (wraps === undefined) {
-        wraps = [];
-        wrapsByTile.set(key, wraps);
-        tiles.push(w.tile);
-      }
-      wraps.push(w.worldWrap);
+      if (seenTiles.has(key)) continue;
+      seenTiles.add(key);
+      tiles.push(w.tile);
     }
     const { ready, pending } = store.meshes(tiles);
     this.pendingCount = pending.length;
+    const meshesByTile = new Map<string, ModelTileMesh>();
+    for (const mesh of ready) meshesByTile.set(tileKey(mesh.tile), mesh);
+    const readyTiles = new Set(meshesByTile.keys());
+    const pendingTiles = new Set(pending.map(tileKey));
+    const plan = planModelTiles(
+      wanted,
+      (tile) => {
+        const key = tileKey(tile);
+        return readyTiles.has(key) ? "ready" : pendingTiles.has(key) ? "pending" : "absent";
+      },
+      (tile) => {
+        const mesh = store.heldMesh(tile);
+        if (mesh === undefined) return false;
+        meshesByTile.set(tileKey(tile), mesh);
+        return true;
+      },
+    );
     const state = this.sceneModelState;
     // The buildings of these tiles wait for them: a model may stand in for
     // some of them, and they are left out from their first frame.
-    state.pendingModelTiles = new Set(pending.map(tileKey));
+    state.pendingModelTiles = plan.waiting;
     // Below their zoom the tiles draw nothing and stand in for no building:
     // the buildings, if they draw there, stay whole.
-    const drawn: VisibleTile[] = isRaised ? ready.flatMap((mesh) => (wrapsByTile.get(tileKey(mesh.tile)) ?? []).map((worldWrap) => ({ tile: mesh.tile, worldWrap }))) : [];
+    const drawn: VisibleTile[] = isRaised ? plan.drawn : [];
     const time = input.timeSeconds;
-    this.rise.advance(drawn, time, settings.riseSeconds);
+    // A tile of one level of detail takes the height of the tiles of another it comes in over.
+    this.rise.advance(drawn, time, settings.riseSeconds, (a, b) => a.worldWrap === b.worldWrap && tilesShareGround(a.tile, b.tile));
     state.isRising ||= this.rise.isAnimating;
     if (drawn.length === 0) return;
 
@@ -183,39 +213,43 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     const grid = sampleGrid(this.sampleCount);
     this.depthBias = settings.depthBias(context.planningZoom);
     const culledMeshes = new Set<ModelTileMesh>();
-    for (const mesh of ready) {
-      // Loaded, so shown, in view or not: its buildings go.
-      replaced = replaced.union(mesh.replacedBuildingIDs);
-      for (const worldWrap of wrapsByTile.get(tileKey(mesh.tile)) ?? []) {
-        const placement = modelTilePlacement(mesh.tile, worldWrap, input.flatRenderState);
-        const placeIn = { tile: mesh.tile, worldWrap };
-        // Coming up out of the ground whole: the tile is lowered by what is
-        // left of its tallest model's height, so its models keep their shape
-        // and the tallest tops come out first.
-        const heightScale = this.rise.heightScale(placeIn, time);
-        const depth = (1 - heightScale) * Math.max(mesh.boundsMaximum[2], 0) * placement.scale;
-        const model = new Float64Array(16);
-        mat4Multiply(model, placement.modelMatrix, mesh.positionMatrix);
-        model[14] = model[14]! - depth;
-        const radius = (Math.hypot(mesh.boundsMaximum[0] - mesh.boundsMinimum[0], mesh.boundsMaximum[1] - mesh.boundsMinimum[1], mesh.boundsMaximum[2] - mesh.boundsMinimum[2]) / 2) * placement.scale;
-        if (!(radius > 0)) continue;
-        for (let axis = 0; axis < 3; axis++) center[axis] = placement.origin[axis]! + ((mesh.boundsMinimum[axis]! + mesh.boundsMaximum[axis]!) / 2) * placement.scale;
-        center[2] -= depth;
-        const footprint = [
-          placement.origin[0] + mesh.boundsMinimum[0] * placement.scale,
-          placement.origin[1] + mesh.boundsMinimum[1] * placement.scale,
-          placement.origin[0] + mesh.boundsMaximum[0] * placement.scale,
-          placement.origin[1] + mesh.boundsMaximum[1] * placement.scale,
-        ] as const;
-        const isRising = heightScale < 1;
-        const item: DrawItem = { mesh, model, isRising, caster: { resident: mesh, placeIn, quarters: quartersAll }, footprint, runs: [], drawsCulled: false, triangleCount: 0 };
-        // A tile casts once it has risen.
-        if (!isRising && shadowState !== undefined && this.shadowFrustum.isSphereVisible(center, radius)) {
-          this.casterItems.push(item);
-          state.staticShadowCasters.push(item.caster);
-        }
-        if (this.frustum.isSphereVisible(center, radius)) this.addDrawItem(item, input.projectionView, context, grid, culledMeshes);
+    const namedTiles = new Set<ModelTileMesh>();
+    for (const placeIn of drawn) {
+      const mesh = meshesByTile.get(tileKey(placeIn.tile));
+      if (mesh === undefined) continue;
+      // Drawn, in view or not: its buildings go.
+      if (!namedTiles.has(mesh)) {
+        namedTiles.add(mesh);
+        replaced = replaced.union(mesh.replacedBuildingIDs);
       }
+      const worldWrap = placeIn.worldWrap;
+      const placement = modelTilePlacement(mesh.tile, worldWrap, input.flatRenderState);
+      // Coming up out of the ground whole: the tile is lowered by what is
+      // left of its tallest model's height, so its models keep their shape
+      // and the tallest tops come out first.
+      const heightScale = this.rise.heightScale(placeIn, time);
+      const depth = (1 - heightScale) * Math.max(mesh.boundsMaximum[2], 0) * placement.scale;
+      const model = new Float64Array(16);
+      mat4Multiply(model, placement.modelMatrix, mesh.positionMatrix);
+      model[14] = model[14]! - depth;
+      const radius = (Math.hypot(mesh.boundsMaximum[0] - mesh.boundsMinimum[0], mesh.boundsMaximum[1] - mesh.boundsMinimum[1], mesh.boundsMaximum[2] - mesh.boundsMinimum[2]) / 2) * placement.scale;
+      if (!(radius > 0)) continue;
+      for (let axis = 0; axis < 3; axis++) center[axis] = placement.origin[axis]! + ((mesh.boundsMinimum[axis]! + mesh.boundsMaximum[axis]!) / 2) * placement.scale;
+      center[2] -= depth;
+      const footprint = [
+        placement.origin[0] + mesh.boundsMinimum[0] * placement.scale,
+        placement.origin[1] + mesh.boundsMinimum[1] * placement.scale,
+        placement.origin[0] + mesh.boundsMaximum[0] * placement.scale,
+        placement.origin[1] + mesh.boundsMaximum[1] * placement.scale,
+      ] as const;
+      const isRising = heightScale < 1;
+      const item: DrawItem = { mesh, model, isRising, caster: { resident: mesh, placeIn, quarters: quartersAll }, footprint, runs: [], drawsCulled: false, triangleCount: 0 };
+      // A tile casts once it has risen.
+      if (!isRising && shadowState !== undefined && this.shadowFrustum.isSphereVisible(center, radius)) {
+        this.casterItems.push(item);
+        state.staticShadowCasters.push(item.caster);
+      }
+      if (this.frustum.isSphereVisible(center, radius)) this.addDrawItem(item, input.projectionView, context, grid, culledMeshes);
     }
     state.replacedBuildings = replaced;
     state.hasShadowCasters ||= this.casterItems.length > 0;

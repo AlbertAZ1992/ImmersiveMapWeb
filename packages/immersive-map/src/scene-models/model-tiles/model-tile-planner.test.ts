@@ -1,0 +1,130 @@
+// Copyright (c) 2025-2026 Artem Bobkin.
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, it } from "vitest";
+import type { VisibleTile } from "../../tile/placement/place-tile.ts";
+import { type Tile, tileKey } from "../../tile/tile.ts";
+import { modelTileDetailOfZoom, modelTileDetailZoom } from "./model-tile-detail.ts";
+import { type ModelTileDetailZooms, modelTileDetailAtZoom, modelTileZoomOfDetail, planModelTiles } from "./model-tile-planner.ts";
+
+/**
+ * Swift `ModelTilePlannerTests`: which level of detail a frame shows, and
+ * which model tiles it draws while the tiles of that level are on their way.
+ */
+
+/** A zoom 12 tile, its four zoom 13 tiles and the zoom 14 tiles of the first of them. */
+const coarse: Tile = { x: 2476, y: 1280, z: 12 };
+const middle: Tile[] = [0, 1, 2, 3].map((i) => ({ x: 4952 + (i % 2), y: 2560 + Math.floor(i / 2), z: 13 }));
+const fine: Tile[] = [0, 1, 2, 3].map((i) => ({ x: 9904 + (i % 2), y: 5120 + Math.floor(i / 2), z: 14 }));
+
+const wanted = (tiles: readonly Tile[], worldWrap = 0): VisibleTile[] => tiles.map((tile) => ({ tile, worldWrap }));
+const keys = (tiles: readonly Tile[]) => new Set(tiles.map(tileKey));
+
+function plan(wantedTiles: readonly Tile[], sets: { ready?: readonly Tile[]; pending?: readonly Tile[]; loaded?: readonly Tile[] } = {}) {
+  const ready = keys(sets.ready ?? []);
+  const pending = keys(sets.pending ?? []);
+  const loaded = keys(sets.loaded ?? []);
+  return planModelTiles(
+    wanted(wantedTiles),
+    (tile) => (ready.has(tileKey(tile)) ? "ready" : pending.has(tileKey(tile)) ? "pending" : "absent"),
+    (tile) => loaded.has(tileKey(tile)),
+  );
+}
+
+const zooms = (options: Partial<ModelTileDetailZooms>): ModelTileDetailZooms => ({ minimumZoom: 12, mediumDetailZoom: 14, highDetailZoom: 15.5, detailSwitchMargin: 0.15, ...options });
+
+describe("the levels of detail", () => {
+  it("are the tiles of zooms 12, 13 and 14", () => {
+    expect([modelTileDetailZoom("low"), modelTileDetailZoom("medium"), modelTileDetailZoom("high")]).toEqual([12, 13, 14]);
+    expect(modelTileDetailOfZoom(13)).toBe("medium");
+    expect(modelTileDetailOfZoom(15)).toBeUndefined();
+  });
+
+  it("are the camera zoom's", () => {
+    const settings = zooms({});
+    expect(modelTileDetailAtZoom(12.5, undefined, settings)).toBe("low");
+    expect(modelTileDetailAtZoom(14, undefined, settings)).toBe("medium");
+    expect(modelTileDetailAtZoom(15.4, undefined, settings)).toBe("medium");
+    expect(modelTileDetailAtZoom(15.5, undefined, settings)).toBe("high");
+    expect(modelTileDetailAtZoom(19, undefined, settings)).toBe("high");
+  });
+
+  /** Below the models' zoom the level is the one that zoom shows, so its tiles are the ones loaded when the camera arrives. */
+  it("below the minimum zoom are the one it shows", () => {
+    expect(modelTileDetailAtZoom(12, undefined, zooms({ minimumZoom: 14.5, mediumDetailZoom: 14, highDetailZoom: 16 }))).toBe("medium");
+  });
+
+  /** A camera resting on a level's zoom keeps the level it has. */
+  it("return only past the margin", () => {
+    const settings = zooms({ detailSwitchMargin: 0.2 });
+    // Up at the zoom.
+    expect(modelTileDetailAtZoom(14, "low", settings)).toBe("medium");
+    expect(modelTileDetailAtZoom(13.9, "medium", settings)).toBe("medium");
+    expect(modelTileDetailAtZoom(13.79, "medium", settings)).toBe("low");
+    expect(modelTileDetailAtZoom(15.4, "high", settings)).toBe("high");
+    // Two levels at once.
+    expect(modelTileDetailAtZoom(13, "high", settings)).toBe("low");
+    expect(modelTileDetailAtZoom(16, "low", settings)).toBe("high");
+  });
+
+  /** An archive baked without a level shows the nearest it has. */
+  it("missing from the archive are the nearest it holds", () => {
+    expect(modelTileZoomOfDetail("low", new Set())).toBe(12);
+    // An archive of zoom 14 alone.
+    expect(modelTileZoomOfDetail("low", new Set([12, 13]))).toBe(14);
+    // A finer one before a coarser.
+    expect(modelTileZoomOfDetail("medium", new Set([13]))).toBe(14);
+    expect(modelTileZoomOfDetail("high", new Set([14]))).toBe(13);
+    expect(modelTileZoomOfDetail("high", new Set([13, 14]))).toBe(12);
+    expect(modelTileZoomOfDetail("medium", new Set([12, 13, 14]))).toBeUndefined();
+  });
+});
+
+describe("planModelTiles", () => {
+  it("draws the loaded tiles, and the pending ones wait", () => {
+    const result = plan(fine, { ready: [fine[0]!, fine[1]!], pending: [fine[2]!] });
+    expect(result.drawn).toEqual(wanted([fine[0]!, fine[1]!]));
+    // An empty tile holds nothing back.
+    expect(result.waiting).toEqual(keys([fine[2]!]));
+  });
+
+  /** Zooming in: the coarser tile on screen stays over all the wanted tiles under it, the loaded ones too, so no model draws twice, and no building waits, since its model is drawn. */
+  it("keeps a coarser tile until every tile under it is in", () => {
+    const waiting = plan(fine, { ready: [fine[0]!], pending: [fine[1]!], loaded: [coarse] });
+    expect(waiting.drawn).toEqual(wanted([coarse]));
+    expect(waiting.waiting.size).toBe(0);
+
+    // All in: the swap is one frame.
+    const arrived = plan(fine, { ready: [fine[0]!, fine[1]!], loaded: [coarse] });
+    expect(arrived.drawn).toEqual(wanted([fine[0]!, fine[1]!]));
+  });
+
+  /** The nearest loaded level stands in, and only over its own ground. */
+  it("lets the nearest coarser tile stand in over its own ground", () => {
+    const other: Tile = { x: 9906, y: 5120, z: 14 };
+    const result = plan([...fine, other], { ready: [fine[0]!, other], pending: [fine[1]!], loaded: [middle[0]!] });
+    // The loaded tile under another zoom 13 tile draws as itself.
+    expect(result.drawn).toEqual(wanted([middle[0]!, other]));
+  });
+
+  /** Zooming out: the finer tiles on screen stay inside a wanted tile still on its way. */
+  it("lets the finer tiles stand in for a tile on its way", () => {
+    const result = plan([coarse], { pending: [coarse], loaded: [middle[1]!, fine[0]!, fine[3]!] });
+    expect(new Set(result.drawn.map((t) => tileKey(t.tile)))).toEqual(keys([middle[1]!, fine[0]!, fine[3]!]));
+    expect(result.waiting.size).toBe(0);
+
+    const arrived = plan([coarse], { ready: [coarse], loaded: [middle[1]!, fine[0]!] });
+    expect(arrived.drawn).toEqual(wanted([coarse]));
+  });
+
+  it("does not draw a finer tile under a loaded one", () => {
+    const result = plan([coarse], { pending: [coarse], loaded: [middle[0]!, fine[0]!] });
+    expect(result.drawn).toEqual(wanted([middle[0]!]));
+  });
+
+  /** A stand-in draws in the copy of the world its wanted tile is in. */
+  it("keeps a stand-in in the copy of the world", () => {
+    const result = planModelTiles(wanted([fine[0]!], 1), () => "pending", (tile) => tileKey(tile) === tileKey(coarse));
+    expect(result.drawn).toEqual(wanted([coarse], 1));
+  });
+});

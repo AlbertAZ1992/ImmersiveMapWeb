@@ -210,6 +210,18 @@ describe("planSettingsApplication", () => {
     expect(plan.requiresRendererRecreation).toBe(false);
   });
 
+  /** The zooms the models and their levels of detail show from are read each frame, as the bias is; the archive and its budgets are built with the renderer. */
+  test("a change of the models' zooms applies live, a change of the archive's budget does not", () => {
+    const previous = settings.modelArchive("https://tiles.example.com/models.pmtiles");
+    expect(previous.data.modelArchive).toMatchObject({ minimumZoom: 12, mediumDetailZoom: 14, highDetailZoom: 15.5, detailSwitchMargin: 0.15 });
+    const zooms = planSettingsApplication(previous, previous.modelArchiveSettings({ minimumZoom: 13, mediumDetailZoom: 14.5, highDetailZoom: 16, detailSwitchMargin: 0 }));
+    expect(zooms.changedDomains).toEqual(domains("modelArchive"));
+    expect(zooms.actions).toEqual(actions("liveApply"));
+    expect(zooms.requiresRendererRecreation).toBe(false);
+    const budget = planSettingsApplication(previous, previous.modelArchiveSettings({ highDetailZoom: 16, memoryBudgetInBytes: 1000 }));
+    expect(budget.requiresRendererRecreation).toBe(true);
+  });
+
   /** The transparent space is a per-frame uniform and a pass-plan flag. */
   test("switching the transparent space applies live", () => {
     const plan = planSettingsApplication(settings, settings.transparentSpace());

@@ -38,12 +38,22 @@ export function clampedModelDepthBias(curve: ZoomCurveInput): ImmersiveMapZoomCu
  * model tiles, read tile by tile as the camera moves.
  *
  * The archive is a PMTiles v3 file whose tiles hold models and not map data:
- * each zoom 14 tile carries every model whose origin lies in it, merged into
- * one mesh ready for the GPU, so a tile of models is one draw. It is
- * requested on its own, apart from the map's tiles: the models of the tiles
- * in view are loaded, each stands in for the map's own building once it is
- * loaded, and the models of the tiles left behind are released when the
- * memory budget is passed.
+ * each tile carries every model whose origin lies in it, merged into one
+ * mesh ready for the GPU, so a tile of models is one draw. It is requested
+ * on its own, apart from the map's tiles: the models of the tiles in view
+ * are loaded, each stands in for the map's own building once it is loaded,
+ * and the models of the tiles left behind are released when the memory
+ * budget is passed.
+ *
+ * The archive holds its models at up to three levels of detail, each in the
+ * tiles of one zoom: the lightest in the zoom 12 tiles, the middle ones in
+ * zoom 13, the models in full in zoom 14. The map shows one level at a
+ * time, by the camera zoom: the lightest from `minimumZoom`, the middle one
+ * from `mediumDetailZoom`, the full one from `highDetailZoom`. Crossing a
+ * zoom, the level on screen stays until the tiles of the next one are
+ * loaded over the same ground, and is swapped for them in one frame. An
+ * archive baked without a level shows the nearest one it has in its place,
+ * so an archive of zoom 14 tiles alone shows them at every zoom.
  */
 export interface ModelArchiveSettings {
   /**
@@ -88,12 +98,34 @@ export interface ModelArchiveSettings {
    */
   readonly depthBias: ImmersiveMapZoomCurve;
   /**
-   * The camera zoom the models draw from. Below it they are not drawn and
-   * stand in for no building, and reaching it they rise out of the ground
-   * (`ExtrusionSettings.riseSeconds`). The model tiles are of zoom 14, so a
-   * zoom below that draws none whatever this says. 14 by default.
+   * The camera zoom the models draw from, at the lightest level of detail.
+   * Below it they are not drawn and stand in for no building, and reaching
+   * it they rise out of the ground (`ExtrusionSettings.riseSeconds`). A
+   * level shows where the map draws tiles of the level's zoom or deeper,
+   * and the lightest is in the zoom 12 tiles, so a zoom below that draws
+   * none whatever this says. 12 by default. Applies live.
    */
   readonly minimumZoom: number;
+  /**
+   * The camera zoom the middle level of detail shows from. Raise it to keep
+   * the lightest models longer on a device short of memory, lower it to
+   * bring the detail in earlier. A value at or under `minimumZoom` never
+   * shows the lightest level. 14 by default. Applies live.
+   */
+  readonly mediumDetailZoom: number;
+  /**
+   * The camera zoom the models show in full from. A value at or under
+   * `mediumDetailZoom` never shows the middle level. 15.5 by default.
+   * Applies live.
+   */
+  readonly highDetailZoom: number;
+  /**
+   * How far back under a level's zoom the camera goes before the level
+   * before it returns, in zoom levels. A camera resting on a level's zoom
+   * would otherwise swap the two levels with every small move. Zero swaps
+   * at the zoom itself, both ways. 0.15 by default. Applies live.
+   */
+  readonly detailSwitchMargin: number;
 }
 
 export const defaultModelArchiveSettings: ModelArchiveSettings = deepFreeze({
@@ -102,7 +134,10 @@ export const defaultModelArchiveSettings: ModelArchiveSettings = deepFreeze({
   memoryBudgetInBytes: defaultModelMemoryBudgetInBytes,
   diskCacheSizeInBytes: defaultModelDiskCacheSizeInBytes,
   depthBias: defaultModelDepthBias,
-  minimumZoom: 14,
+  minimumZoom: 12,
+  mediumDetailZoom: 14,
+  highDetailZoom: 15.5,
+  detailSwitchMargin: 0.15,
 });
 
 /** `base` with the fields given set in place, the depth bias kept within its range. */
@@ -123,10 +158,19 @@ export function modelDepthBias(archive: ModelArchiveSettings, zoom: number): num
 }
 
 /**
- * Whether two model archive settings differ in the bias alone: what tells a
- * change of the bias, applied live, from a change of the archive, which
- * rebuilds the renderer (`planSettingsApplication`).
+ * `settings` drawing as `other` does: its bias and its zooms, which a frame
+ * reads from the settings.
  */
-export function modelArchivesDifferInDepthBiasAlone(a: ModelArchiveSettings, b: ModelArchiveSettings): boolean {
-  return deepEqual({ ...a, depthBias: b.depthBias }, b);
+export function modelArchiveWithDrawingOf(settings: ModelArchiveSettings, other: ModelArchiveSettings): ModelArchiveSettings {
+  return { ...settings, depthBias: other.depthBias, minimumZoom: other.minimumZoom, mediumDetailZoom: other.mediumDetailZoom, highDetailZoom: other.highDetailZoom, detailSwitchMargin: other.detailSwitchMargin };
+}
+
+/**
+ * Whether two model archive settings differ in how the models draw alone,
+ * the bias and the zooms: what tells a change of those, applied live, from
+ * a change of the archive or its budgets, which rebuilds the renderer
+ * (`planSettingsApplication`).
+ */
+export function modelArchivesDifferInDrawingAlone(a: ModelArchiveSettings, b: ModelArchiveSettings): boolean {
+  return deepEqual(modelArchiveWithDrawingOf(a, b), b);
 }

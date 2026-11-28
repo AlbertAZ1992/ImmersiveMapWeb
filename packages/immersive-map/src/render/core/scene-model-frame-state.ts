@@ -12,7 +12,8 @@
  */
 
 import type { ShadowCasterKeyPlacement } from "../../shadows/shadow-map-reuse-controller.ts";
-import { type Tile, tileKey } from "../../tile/tile.ts";
+import { modelTileDetails, modelTileDetailZoom } from "../../scene-models/model-tiles/model-tile-detail.ts";
+import { type Tile, tileKey, tileParentAt } from "../../tile/tile.ts";
 
 /**
  * The map's own buildings a frame leaves out, by tile feature id: a model
@@ -118,12 +119,28 @@ export class SceneModelFrameState {
   /** At least one model draws in the world pass this frame. */
   hasDrawnModels = false;
   /**
-   * The model tiles (`ModelTileStore.tileZoom`) still on their way this
-   * frame, by `tileKey`: the buildings under them wait, so the ones a model
-   * stands in for are left out from their first frame instead of standing
-   * until the model comes.
+   * The model tiles still on their way this frame with nothing drawn in
+   * their place, by `tileKey`, each of the zoom of its level of detail
+   * (`modelTileDetailZoom`): the buildings under them wait, so the ones a
+   * model stands in for are left out from their first frame instead of
+   * standing until the model comes. A tile whose ground another level's
+   * tiles draw meanwhile is not here: those models have the buildings out
+   * already.
    */
   pendingModelTiles: ReadonlySet<string> = new Set();
+
+  /**
+   * Whether a model tile a map tile lies in is still on its way. A map tile
+   * coarser than the model tile does not wait for it, as a map tile coarser
+   * than every level never did.
+   */
+  isModelTilePending(mapTile: Tile): boolean {
+    if (this.pendingModelTiles.size === 0) return false;
+    return modelTileDetails.some((detail) => {
+      const parent = tileParentAt(mapTile, modelTileDetailZoom(detail));
+      return parent !== undefined && this.pendingModelTiles.has(tileKey(parent));
+    });
+  }
   /** Whether a model tile is still rising out of the ground. */
   isRising = false;
 
@@ -138,10 +155,4 @@ export class SceneModelFrameState {
     this.pendingModelTiles = new Set();
     this.isRising = false;
   }
-}
-
-/** The model tile (zoom `modelTileZoom`) a map tile lies in, by `tileKey`: a coarser map tile is its own key. */
-export function modelTileKeyOver(tile: Tile, modelTileZoom: number): string {
-  const shift = Math.max(tile.z - modelTileZoom, 0);
-  return tileKey({ x: tile.x >> shift, y: tile.y >> shift, z: tile.z - shift });
 }

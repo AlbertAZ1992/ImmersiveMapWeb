@@ -5,9 +5,12 @@
  * Loads the model tiles a frame wants and releases the ones it has left, a
  * port of the Swift `ModelTileStore`.
  *
- * A frame names the tiles in and around its view (`meshes`). The store
- * answers with the ones already on the GPU and starts loading the rest, a
- * few at a time, nearest first. A load that ends asks for a frame
+ * A frame names the tiles in and around its view (`meshes`), of the zoom of
+ * the level of detail it shows (`ModelTileDetail`). The store answers with
+ * the ones already on the GPU and starts loading the rest, a few at a time,
+ * nearest first. The tiles of another level stay loaded like any tile the
+ * frame has left, and a frame that draws one in place of a tile still on its
+ * way holds it (`heldMesh`). A load that ends asks for a frame
  * (`invalidate`), so the on-demand render loop draws the tile without
  * waiting for a gesture.
  *
@@ -16,7 +19,9 @@
  * budget, and then the longest unused go first.
  *
  * A tile the archive does not have is remembered as empty and never asked
- * again. A tile that could not be fetched is asked again after a pause
+ * again. A zoom the archive does not have is remembered too
+ * (`missingZooms`): its level of detail was not baked, and the frame shows
+ * another in its place. A tile that could not be fetched is asked again after a pause
  * that grows with each failure, for as long as a frame wants it. A tile
  * whose bytes are not a tile this engine reads is reported once and not
  * asked again (the worker drops the copy it kept on disk).
@@ -46,8 +51,14 @@ export class ModelTileLoadFailure extends Error {
   }
 }
 
-/** One tile's load: the mesh on the GPU, or `missing` for a tile the archive does not hold. Throws a `ModelTileLoadFailure`. */
-export type ModelTileLoad<Mesh> = (tile: Tile) => Promise<{ readonly kind: "mesh"; readonly mesh: Mesh } | { readonly kind: "missing" }>;
+/**
+ * One tile's load: the mesh on the GPU, `missing` for a tile the archive
+ * does not hold, or `zoomMissing` when the archive holds no tiles of the
+ * tile's zoom at all (its header's zoom range leaves the zoom out, so the
+ * level of detail the zoom is of was not baked into it). Throws a
+ * `ModelTileLoadFailure`.
+ */
+export type ModelTileLoad<Mesh> = (tile: Tile) => Promise<{ readonly kind: "mesh"; readonly mesh: Mesh } | { readonly kind: "missing" } | { readonly kind: "zoomMissing" }>;
 
 type LoadState = { readonly kind: "loading"; readonly failedAttempts: number } | { readonly kind: "failed"; readonly attempts: number; readonly retryAt: number };
 
@@ -65,8 +76,6 @@ export interface ModelTileStoreOptions<Mesh> {
 }
 
 export class ModelTileStore<Mesh extends ModelTileStoreMesh> {
-  /** The zoom of the tiles a model archive holds (`ModelTileContents.tileZoom`). */
-  static readonly tileZoom = 14;
   static readonly maximumConcurrentLoads = 4;
   static readonly retryBaseDelay = 5;
   static readonly retryMaximumDelay = 60;
@@ -76,7 +85,8 @@ export class ModelTileStore<Mesh extends ModelTileStoreMesh> {
   private readonly cache: LruMemoryCache<string, Mesh>;
   private readonly states = new Map<string, LoadState>();
   private readonly emptyTiles = new Set<string>();
-  private wantedTiles: ReadonlySet<string> = new Set();
+  private wantedTiles: Set<string> = new Set();
+  private readonly zoomsTheArchiveLacks = new Set<number>();
   private readonly costLimitBytes: number;
   private readonly now: () => number;
   private readonly schedule: (seconds: number, body: () => void) => void;
@@ -137,6 +147,26 @@ export class ModelTileStore<Mesh extends ModelTileStoreMesh> {
     return { ready, pending };
   }
 
+  /**
+   * The mesh of a tile the frame did not ask for, if it is on the GPU: a
+   * tile of another level of detail, drawn in place of a wanted tile still
+   * on its way. Nothing is loaded for it. The tile is held like a wanted
+   * one until the next frame's `meshes`, so the frame that draws it does
+   * not lose it to the budget.
+   */
+  heldMesh(tile: Tile): Mesh | undefined {
+    const key = tileKey(tile);
+    const mesh = this.cache.value(key);
+    if (mesh === undefined) return undefined;
+    this.wantedTiles.add(key);
+    return mesh;
+  }
+
+  /** The zooms the archive holds no tiles of, as far as the loads so far have found: the levels of detail it was baked without. */
+  get missingZooms(): ReadonlySet<number> {
+    return this.zoomsTheArchiveLacks;
+  }
+
   /** Releases what the last frame did not want (the Swift memory warning). */
   handleMemoryWarning(): void {
     this.release(this.cache.trim(0, this.wantedTiles));
@@ -164,7 +194,10 @@ export class ModelTileStore<Mesh extends ModelTileStoreMesh> {
 
   private startLoad(tile: Tile, key: string): void {
     this.options.load(tile).then(
-      (outcome) => this.finishLoad(key, outcome.kind === "mesh" ? outcome.mesh : undefined),
+      (outcome) => {
+        if (outcome.kind === "zoomMissing") this.zoomsTheArchiveLacks.add(tile.z);
+        this.finishLoad(key, outcome.kind === "mesh" ? outcome.mesh : undefined);
+      },
       (error: unknown) => {
         if (error instanceof ModelTileLoadFailure && error.kind === "unreadable") {
           this.report(`ImmersiveMap: model tile ${key} cannot be read (${error.reason}). Its models are not drawn. Check that the model archive was baked for this version of the engine.`);

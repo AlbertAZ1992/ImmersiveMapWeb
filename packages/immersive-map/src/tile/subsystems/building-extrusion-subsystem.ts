@@ -36,7 +36,7 @@
  * still draws in one call a run, from a working index buffer without it
  * (`HiddenBuildingIndexBuffers`, filled by a compute pass in `prepareGPU`).
  * A tile's buildings also wait for the model tile over them
- * (`SceneModelFrameState.pendingModelTiles`), so the ones a model stands in
+ * (`SceneModelFrameState.isModelTilePending`), so the ones a model stands in
  * for are left out from their first frame.
  */
 
@@ -61,13 +61,10 @@ import { quartersOutsideDisc, visibleQuarters } from "../visibility/quarter-frus
 import { squaresOverlap, standingCeiling, type StandingFrame, type StandingFrameState } from "./standing-frame.ts";
 import { BuildingReliefLifts, type BuildingAnchorTile, type BuildingLifts } from "../relief/lifts/building-relief-lifts.ts";
 import { BUILDING_LIFT_UNIFORM_BYTES } from "../pipelines/standing-pipelines.ts";
-import { modelTileKeyOver, ReplacedBuildings, type SceneModelFrameState } from "../../render/core/scene-model-frame-state.ts";
+import { ReplacedBuildings, type SceneModelFrameState } from "../../render/core/scene-model-frame-state.ts";
 import { BuildingIndexCopier } from "../drawers/building-index-copier.ts";
 import { HiddenBuildingIndexBuffers, type HiddenBuildingIndices, type HiddenBuildingTile } from "../drawers/hidden-building-index-buffers.ts";
 import { tileBuildingRanges } from "../tile-building-range.ts";
-
-/** The zoom of the model tiles the buildings wait for (`ModelTileStore.tileZoom`). */
-const modelTileZoom = 14;
 
 /** What the buildings read of the models: the frame's model state, and whether a resident tile still lives (the working buffers of the released ones go). */
 export interface BuildingModelHooks {
@@ -180,8 +177,8 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
     const { placements, renderSurfaceMode, timeSeconds } = this.state();
     const isRaised = renderSurfaceMode === "flat" && context.planningZoom >= this.extrusion.buildingsMinimumZoom;
     // A tile's buildings wait for the model tile over it, if any, in hand.
-    const pendingModelTiles = this.models?.state.pendingModelTiles;
-    const waits = (p: (typeof placements)[number]): boolean => pendingModelTiles !== undefined && pendingModelTiles.size > 0 && pendingModelTiles.has(modelTileKeyOver(p.resident.tile, modelTileZoom));
+    const models = this.models?.state;
+    const waits = (p: (typeof placements)[number]): boolean => models !== undefined && models.isModelTilePending(p.resident.tile);
     const keys = isRaised ? placements.filter((p) => !waits(p)).map((p) => p.placeIn) : [];
     // A tile taking over the ground of standing buildings keeps their height.
     this.rise.advance(keys, timeSeconds, this.extrusion.riseSeconds, squaresOverlap);

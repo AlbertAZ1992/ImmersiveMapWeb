@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { deepEqual } from "../configuration/deep.ts";
+import { modelArchiveWithDrawingOf } from "../configuration/model-archive-settings.ts";
 import type { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import type { ImmersiveMapSettingsApplicationPlan } from "../configuration/settings-application-planner.ts";
 import { themesPrepareAlike } from "../style/theme.ts";
@@ -73,7 +74,8 @@ function gpuSideDiffers(previous: ImmersiveMapSettings, next: ImmersiveMapSettin
   if (!deepEqual(a.tiles.network, b.tiles.network) || !deepEqual(a.tiles.rasterization, b.tiles.rasterization)) return true;
   if (!deepEqual(a.scene.starfield, b.scene.starfield)) return true;
   if (a.postProcessing.multisampleCount !== b.postProcessing.multisampleCount) return true;
-  return !deepEqual({ ...a.modelArchive, depthBias: null }, { ...b.modelArchive, depthBias: null });
+  // How the models draw, the bias and the zooms, is read each frame.
+  return !deepEqual(modelArchiveWithDrawingOf(a.modelArchive, b.modelArchive), b.modelArchive);
 }
 
 /** Whether a group the tile workers alone read changed. */

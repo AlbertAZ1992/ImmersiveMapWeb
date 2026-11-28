@@ -612,7 +612,8 @@ export class ImmersiveMapSettings {
    * how the models load and draw as set (`modelArchiveSettings`), whichever
    * order the two are written in. The hosted archive
    * (`ImmersiveMapTilesService.modelArchiveURL`) by default. The archive is
-   * one PMTiles v3 file whose zoom 14 tiles hold models ready for the GPU. It
+   * one PMTiles v3 file whose tiles hold models ready for the GPU, at up to
+   * three levels of detail in its zoom 12, 13 and 14 tiles. It
    * is read over HTTP range requests like the map's archive, and apart from
    * it: the models of the tiles in view are requested as the camera moves,
    * kept on disk once loaded, and released from memory when the camera has
@@ -622,7 +623,7 @@ export class ImmersiveMapSettings {
    * A model stands in for the map's own building: the building is drawn
    * until its model is loaded, and left out from that frame on, so the map is
    * never missing either. The models show on the flat map, wherever the map
-   * draws tiles of the archive's zoom or deeper.
+   * draws tiles of the zoom of the level of detail shown or deeper.
    */
   modelArchive(archiveURL: string | null, headers: Readonly<Record<string, string>> = {}): ImmersiveMapSettings {
     return this.with({ modelArchive: { ...this.data.modelArchive, archiveURL, requestHeaders: headers } });
@@ -641,7 +642,12 @@ export class ImmersiveMapSettings {
    * map's own building it stands in for where the map could not leave it
    * out, and a building well in front of it still covers the model: by
    * default 0.05 at zoom 14 and 0.01 from zoom 15.5, and it applies live.
-   * `minimumZoom` is the camera zoom the models draw from, 14 by default.
+   * `minimumZoom` is the camera zoom the models draw from, at the lightest
+   * level of detail, 12 by default. `mediumDetailZoom` and `highDetailZoom`
+   * are the camera zooms the middle level and the models in full show from,
+   * 14 and 15.5 by default, and `detailSwitchMargin` how far back under one
+   * of them the camera goes before the level before it returns. All four
+   * apply live.
    */
   modelArchiveSettings(options: Options<ModelArchiveSettings, "depthBias">): ImmersiveMapSettings {
     return this.with({ modelArchive: withModelArchiveOptions(this.data.modelArchive, options) });

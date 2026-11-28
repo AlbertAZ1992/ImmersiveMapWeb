@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { modelTileKeyOver, ReplacedBuildings } from "./scene-model-frame-state.ts";
+import { ReplacedBuildings, SceneModelFrameState } from "./scene-model-frame-state.ts";
 
 /** Swift `ReplacedBuildingsTests`: a map tile leaves out the ids listed for its own zoom. */
 describe("ReplacedBuildings", () => {
@@ -34,8 +34,23 @@ describe("ReplacedBuildings", () => {
     expect(ReplacedBuildings.none.isEmpty).toBe(true);
   });
 
-  it("names the model tile over a map tile", () => {
-    expect(modelTileKeyOver({ x: 9904 * 4 + 3, y: 5121 * 4, z: 16 }, 14)).toBe("14/9904/5121");
-    expect(modelTileKeyOver({ x: 4952, y: 2560, z: 13 }, 14)).toBe("13/4952/2560");
+});
+
+/** Swift `ExtrusionRiseTests`: the buildings of a map tile wait for the model tile it lies in, of whichever level of detail is on its way, and a map tile coarser than that model tile does not. */
+describe("SceneModelFrameState.isModelTilePending", () => {
+  it("says whether a model tile over a map tile is on its way", () => {
+    const state = new SceneModelFrameState();
+    expect(state.isModelTilePending({ x: 9651, y: 12319, z: 15 })).toBe(false);
+
+    state.pendingModelTiles = new Set(["14/4825/6159"]);
+    expect(state.isModelTilePending({ x: 9651, y: 12319, z: 15 })).toBe(true);
+    expect(state.isModelTilePending({ x: 4825, y: 6159, z: 14 })).toBe(true);
+    expect(state.isModelTilePending({ x: 4826, y: 6159, z: 14 })).toBe(false);
+    // Coarser than the model tile.
+    expect(state.isModelTilePending({ x: 2412, y: 3079, z: 13 })).toBe(false);
+
+    state.pendingModelTiles = new Set(["12/1206/1539"]);
+    expect(state.isModelTilePending({ x: 9651, y: 12319, z: 15 })).toBe(true);
+    expect(state.isModelTilePending({ x: 2412, y: 3079, z: 13 })).toBe(true);
   });
 });

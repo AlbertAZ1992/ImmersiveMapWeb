@@ -85,4 +85,6 @@ export type FromModelTileWorker =
   | { readonly type: "init-error"; readonly message: string }
   | { readonly type: "tile"; readonly id: number; readonly tile: DecodedModelTile; readonly decodeMilliseconds: number }
   | { readonly type: "missing"; readonly id: number }
+  /** The archive holds no tiles of the tile's zoom at all: the level of detail the zoom is of was not baked into it. */
+  | { readonly type: "zoom-missing"; readonly id: number }
   | { readonly type: "failed"; readonly id: number; readonly kind: "unreadable" | "unavailable"; readonly reason: string };

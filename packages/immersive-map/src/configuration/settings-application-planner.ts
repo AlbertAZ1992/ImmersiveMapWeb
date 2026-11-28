@@ -5,7 +5,7 @@ import { themesPrepareAlike } from "../style/theme.ts";
 import { deepEqual } from "./deep.ts";
 import { ImmersiveMapSettings } from "./immersive-map-settings.ts";
 import type { ImmersiveMapSettingsData } from "./immersive-map-settings.ts";
-import { modelArchivesDifferInDepthBiasAlone } from "./model-archive-settings.ts";
+import { modelArchivesDifferInDrawingAlone } from "./model-archive-settings.ts";
 import { resolvedMaximumZoomLevel } from "./tile-settings.ts";
 
 /** The part of the settings a change touches. */
@@ -194,9 +194,9 @@ export function planSettingsApplication(
 
   // The archive client, the disk cache and the memory budget are built with
   // the renderer. The map's own tiles are untouched: they do not depend on
-  // the models. The depth bias alone is read per frame.
+  // the models. The depth bias and the zooms the models draw by are read per frame.
   if (differ(previous.modelArchive, next.modelArchive)) {
-    if (modelArchivesDifferInDepthBiasAlone(previous.modelArchive, next.modelArchive)) {
+    if (modelArchivesDifferInDrawingAlone(previous.modelArchive, next.modelArchive)) {
       mark("modelArchive", ["liveApply"]);
     } else {
       mark("modelArchive", ["recreateRenderer"]);

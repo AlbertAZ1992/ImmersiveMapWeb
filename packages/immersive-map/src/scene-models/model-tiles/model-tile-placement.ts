@@ -15,7 +15,6 @@
 import { ImmersiveMapProjection } from "../../geo/immersive-map-projection.ts";
 import type { Vec2 } from "../../math/vec.ts";
 import { type VisibleTile, visibleTileKey } from "../../tile/placement/place-tile.ts";
-import { ModelTileStore } from "./model-tile-store.ts";
 
 /** The tiles around a tile in view that are wanted with it, in tiles. */
 export const modelTileNeighbourRing = 1;
@@ -24,16 +23,16 @@ export const modelTileNeighbourRing = 1;
 export const modelTileExtent = 4096;
 
 /**
- * The model tiles a frame wants, nearest first: the tile over each map tile
- * the frame draws at the model tiles' zoom or deeper, in the coverage's own
+ * The model tiles of `zoom` a frame wants, the zoom of the level of detail
+ * it shows, nearest first: the tile over each map tile the frame draws at
+ * that zoom or deeper, in the coverage's own
  * order (finest first, which is nearest first), and after them the ring of
  * tiles around those. A map tile coarser than a model tile is far from the
  * camera, and its models are not asked for. A tile keeps the copy of the
  * world its map tile draws in, and a neighbour across the world's seam is
  * in the copy next to it.
  */
-export function wantedModelTiles(visibleTiles: readonly VisibleTile[]): VisibleTile[] {
-  const zoom = ModelTileStore.tileZoom;
+export function wantedModelTiles(visibleTiles: readonly VisibleTile[], zoom: number): VisibleTile[] {
   const side = 2 ** zoom;
   const wanted: VisibleTile[] = [];
   const seen = new Set<string>();

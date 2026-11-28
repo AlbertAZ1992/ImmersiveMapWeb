@@ -76,12 +76,18 @@ async function archiveETag(s: State): Promise<string | undefined> {
   }
 }
 
-/** The tile's bytes from the disk, or from the archive and then kept on the disk, `undefined` for a tile the archive does not hold. */
-async function tileBytes(s: State, tile: Tile): Promise<{ bytes: Uint8Array; fromDisk: boolean } | undefined> {
+/**
+ * The tile's bytes from the disk, or from the archive and then kept on the
+ * disk, `undefined` for a tile the archive does not hold, and `zoomMissing`
+ * for a zoom the archive's header leaves out: a level of detail it was
+ * baked without (`ModelTileDetail`).
+ */
+async function tileBytes(s: State, tile: Tile): Promise<{ bytes: Uint8Array; fromDisk: boolean } | "zoomMissing" | undefined> {
   const etag = s.cache === undefined ? undefined : await archiveETag(s);
   const cached = await s.cache?.get(tile, etag).catch(() => undefined);
   if (cached !== undefined && cached.arena.byteLength > 0) return { bytes: new Uint8Array(cached.arena), fromDisk: true };
   const outcome = await s.archive.tileBytes(tile.z, tile.x, tile.y);
+  if (outcome.kind === "outsideZoomRange") return "zoomMissing";
   if (outcome.kind !== "tile" || outcome.bytes.byteLength === 0) return undefined;
   if (s.cache !== undefined) {
     // The save keeps its own copy: the bytes are decoded here and their blocks transferred.
@@ -93,7 +99,7 @@ async function tileBytes(s: State, tile: Tile): Promise<{ bytes: Uint8Array; fro
 
 async function load(id: number, tile: Tile): Promise<void> {
   const s = await state!;
-  let found: { bytes: Uint8Array; fromDisk: boolean } | undefined;
+  let found: { bytes: Uint8Array; fromDisk: boolean } | "zoomMissing" | undefined;
   try {
     found = await tileBytes(s, tile);
   } catch (error) {
@@ -103,6 +109,10 @@ async function load(id: number, tile: Tile): Promise<void> {
   }
   if (found === undefined) {
     post({ type: "missing", id });
+    return;
+  }
+  if (found === "zoomMissing") {
+    post({ type: "zoom-missing", id });
     return;
   }
   const start = performance.now();

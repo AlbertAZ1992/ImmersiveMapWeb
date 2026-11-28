@@ -25,6 +25,13 @@ export function tileCovers(tile: Tile, other: Tile): boolean {
   return other.x >= tile.x * scale && other.x <= (tile.x + 1) * scale - 1 && other.y >= tile.y * scale && other.y <= (tile.y + 1) * scale - 1;
 }
 
+/** Whether the two tiles share ground: one of them holds the other. */
+export function tilesShareGround(a: Tile, b: Tile): boolean {
+  const [coarse, fine] = a.z <= b.z ? [a, b] : [b, a];
+  const shift = fine.z - coarse.z;
+  return fine.x >> shift === coarse.x && fine.y >> shift === coarse.y;
+}
+
 export function tileParentAt(tile: Tile, zoom: number): Tile | undefined {
   if (tile.z < zoom || zoom < 0) return undefined;
   const d = tile.z - zoom;

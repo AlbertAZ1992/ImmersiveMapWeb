@@ -106,7 +106,7 @@ export class ImmersiveMapModelRuntime {
         invalidate: options.requestFrame,
         load: async (tile) => {
           const answer = await source.load(tile);
-          if (answer.kind === "missing") return answer;
+          if (answer.kind !== "tile") return answer;
           return { kind: "mesh", mesh: await tileUploader.upload(answer.tile) };
         },
       });
@@ -120,7 +120,7 @@ export class ImmersiveMapModelRuntime {
       () => {
         const settings = options.settings();
         const modelArchive = settings.data.modelArchive;
-        return { minimumZoom: modelArchive.minimumZoom, riseSeconds: settings.scene.extrusion.riseSeconds, depthBias: (zoom) => modelDepthBias(modelArchive, zoom) };
+        return { zooms: modelArchive, riseSeconds: settings.scene.extrusion.riseSeconds, depthBias: (zoom) => modelDepthBias(modelArchive, zoom) };
       },
       options.modelTileFrame,
       this.state,

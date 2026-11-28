@@ -14,7 +14,7 @@ const keys = (tiles: readonly VisibleTile[]) => tiles.map((t) => `${t.tile.z}/${
 
 describe("wantedModelTiles", () => {
   it("wants a map tile of the same zoom and its ring", () => {
-    const tiles = wantedModelTiles([visible(9904, 5121, 14)]);
+    const tiles = wantedModelTiles([visible(9904, 5121, 14)], 14);
     expect(tiles[0]).toEqual(wanted(9904, 5121));
     expect(tiles.length).toBe(9);
     expect(new Set(keys(tiles)).size).toBe(9);
@@ -23,23 +23,30 @@ describe("wantedModelTiles", () => {
   });
 
   it("wants the model tile over deeper map tiles once", () => {
-    const tiles = wantedModelTiles([visible(39616, 20484, 16), visible(39617, 20484, 16), visible(39616, 20485, 16), visible(39619, 20487, 16)]);
+    const tiles = wantedModelTiles([visible(39616, 20484, 16), visible(39617, 20484, 16), visible(39616, 20485, 16), visible(39619, 20487, 16)], 14);
     expect(tiles[0]).toEqual(wanted(9904, 5121));
     expect(tiles.length).toBe(9);
   });
 
   it("wants nothing for coarser map tiles", () => {
-    expect(wantedModelTiles([visible(4952, 2560, 13), visible(0, 0, 2)])).toEqual([]);
+    expect(wantedModelTiles([visible(4952, 2560, 13), visible(0, 0, 2)], 14)).toEqual([]);
+  });
+
+  it("wants the tiles of a coarser level's own zoom, which reach the map tiles the finer one is too deep for", () => {
+    const tiles = wantedModelTiles([visible(9904, 5121, 14), visible(4960, 2560, 13)], 12);
+    expect(tiles[0]).toEqual(visible(2476, 1280, 12));
+    expect(tiles[1]).toEqual(visible(2480, 1280, 12));
+    expect(tiles.every((t) => t.tile.z === 12)).toBe(true);
   });
 
   it("puts the tiles in view before their ring", () => {
-    const tiles = wantedModelTiles([visible(9904, 5121, 14), visible(9910, 5121, 14)]);
+    const tiles = wantedModelTiles([visible(9904, 5121, 14), visible(9910, 5121, 14)], 14);
     expect(tiles.slice(0, 2)).toEqual([wanted(9904, 5121), wanted(9910, 5121)]);
     expect(tiles.length).toBe(18);
   });
 
   it("crosses the seam into the next copy and stops at the edge", () => {
-    const tiles = wantedModelTiles([visible(0, 0, 14)]);
+    const tiles = wantedModelTiles([visible(0, 0, 14)], 14);
     // No row above the top one.
     expect(tiles.length).toBe(6);
     expect(keys(tiles)).toContain("14/16383/0@-1");
@@ -49,7 +56,7 @@ describe("wantedModelTiles", () => {
   });
 
   it("keeps the copy of the world a tile is seen in", () => {
-    const tiles = wantedModelTiles([visible(9904, 5121, 14, 0), visible(9904, 5121, 14, 1)]);
+    const tiles = wantedModelTiles([visible(9904, 5121, 14, 0), visible(9904, 5121, 14, 1)], 14);
     expect(tiles.slice(0, 2)).toEqual([wanted(9904, 5121), wanted(9904, 5121, 1)]);
     expect(tiles.length).toBe(18);
   });

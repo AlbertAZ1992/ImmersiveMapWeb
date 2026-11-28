@@ -75,6 +75,37 @@ describe("ModelTileStore", () => {
     expect(loads).toBe(1);
   });
 
+  it("remembers a zoom the archive lacks, so the frame shows another level in its place", async () => {
+    const coarse: Tile = { x: 2476, y: 1280, z: 12 };
+    const { store, invalidations } = makeStore((tile) => Promise.resolve(tile.z === 14 ? { kind: "missing" } : { kind: "zoomMissing" }));
+    store.meshes([tileA, coarse]);
+    await invalidations(2);
+    // A tile the archive lacks says nothing of its zoom.
+    expect([...store.missingZooms]).toEqual([12]);
+    // And the tile is not asked for again.
+    expect(store.meshes([coarse]).pending).toEqual([]);
+  });
+
+  it("answers a tile of another level only if it is loaded, and holds it for the frame that draws it", async () => {
+    const { store, invalidations } = makeStore(meshLoad, { costLimitBytes: 1 });
+    expect(store.heldMesh(tileA)).toBeUndefined();
+    // Nothing was loaded for the asking.
+    expect(store.meshes([tileB]).pending).toEqual([tileB]);
+
+    store.meshes([tileA, tileB]);
+    await invalidations(2);
+    store.meshes([tileB]);
+    expect(store.heldMesh(tileA)?.tile).toEqual(tileA);
+    store.evict();
+    // Held past the budget for the frame.
+    expect(store.residentTiles).toEqual(new Set(["14/9904/5121", "14/9905/5121"]));
+
+    store.meshes([tileB]);
+    store.evict();
+    // Released once no frame holds it.
+    expect([...store.residentTiles]).toEqual(["14/9905/5121"]);
+  });
+
   it("releases a tile left behind past the budget, never a wanted one", async () => {
     const { store, invalidations } = makeStore(meshLoad, { costLimitBytes: 1 });
     store.meshes([tileA, tileB]);

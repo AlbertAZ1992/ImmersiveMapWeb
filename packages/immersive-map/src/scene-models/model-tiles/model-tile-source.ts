@@ -6,8 +6,9 @@
  * worker (`model-tile-worker.ts`, the Swift `ModelTileSource`): a tile is
  * requested apart from the map's own tiles, by a worker of its own with its
  * own archive client, its own Wasm and its own disk cache. What comes back
- * is the tile decoded and checked, ready for the GPU, or `missing` for a
- * tile the archive does not hold. A failure is a `ModelTileLoadFailure`.
+ * is the tile decoded and checked, ready for the GPU, `missing` for a
+ * tile the archive does not hold, or `zoomMissing` for a tile of a zoom the
+ * archive holds none of. A failure is a `ModelTileLoadFailure`.
  */
 
 import type { Tile } from "../../tile/tile.ts";
@@ -15,7 +16,7 @@ import { workerFailure } from "../../worker/worker-failure.ts";
 import { ModelTileLoadFailure } from "./model-tile-store.ts";
 import type { DecodedModelTile, FromModelTileWorker, ModelTileWorkerConfig, ToModelTileWorker } from "./model-tile-worker-protocol.ts";
 
-type Answer = { readonly kind: "tile"; readonly tile: DecodedModelTile; readonly decodeMilliseconds: number } | { readonly kind: "missing" };
+type Answer = { readonly kind: "tile"; readonly tile: DecodedModelTile; readonly decodeMilliseconds: number } | { readonly kind: "missing" } | { readonly kind: "zoomMissing" };
 
 export class ModelTileSource {
   private readonly worker: Worker;
@@ -31,7 +32,7 @@ export class ModelTileSource {
     this.post({ type: "init", config });
   }
 
-  /** The tile decoded, or `missing`. Rejects with a `ModelTileLoadFailure`. */
+  /** The tile decoded, `missing`, or `zoomMissing` for a zoom the archive holds no tiles of. Rejects with a `ModelTileLoadFailure`. */
   load(tile: Tile): Promise<Answer> {
     if (this.failure !== undefined) return Promise.reject(new ModelTileLoadFailure("unavailable", this.failure.message));
     const id = this.nextId++;
@@ -64,6 +65,9 @@ export class ModelTileSource {
         return;
       case "missing":
         this.settle(message.id)?.resolve({ kind: "missing" });
+        return;
+      case "zoom-missing":
+        this.settle(message.id)?.resolve({ kind: "zoomMissing" });
         return;
       case "failed":
         this.settle(message.id)?.reject(new ModelTileLoadFailure(message.kind, message.reason));
