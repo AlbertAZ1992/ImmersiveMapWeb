@@ -1,5 +1,5 @@
-# The playground on GitHub Pages: the e2e app built from main, wasm and all,
-# on every push to main.
+# The page on GitHub Pages: apps/github-app-page, the globe with the 3D
+# models on, built from main, wasm and all, on every push to main.
 name: Pages
 
 on:
@@ -44,12 +44,11 @@ jobs:
 
       - run: npm ci
       - run: npm run build:wasm
-      - run: npx vite build --base=/ImmersiveMapWeb/
-        working-directory: apps/e2e-app
+      - run: npm run build -w github-app-page
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: apps/e2e-app/dist
+          path: apps/github-app-page/dist
 
   deploy:
     needs: build

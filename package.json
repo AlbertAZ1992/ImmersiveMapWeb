@@ -12,7 +12,7 @@
     "build:package": "node scripts/build-package.mjs",
     "dev": "npm run dev -w dev",
     "e2e:app": "npm run build:wasm && npm run dev -w e2e-app",
-    "typecheck": "tsc -p packages/immersive-map && tsc -p apps/e2e-app && tsc -p apps/dev",
+    "typecheck": "tsc -p packages/immersive-map && tsc -p apps/e2e-app && tsc -p apps/dev && tsc -p apps/github-app-page",
     "test:rust": "cargo test --workspace",
     "fixtures": "node scripts/fetch-fixtures.mjs && cargo run -q -p fixture-archive",
     "test": "vitest run",

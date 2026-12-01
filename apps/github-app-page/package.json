@@ -1,0 +1,7 @@
+{
+  "name": "github-app-page",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "build": "vite build" },
+  "dependencies": { "@artembobkin/immersive-map": "*" }
+}
