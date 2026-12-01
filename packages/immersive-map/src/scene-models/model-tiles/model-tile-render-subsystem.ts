@@ -77,6 +77,8 @@ export interface ModelTileFrameInput {
   readonly planningZoom: number;
   /** The coverage's map tiles, finest first (`VisibleContentState.visibleTiles`). */
   readonly visibleTiles: readonly VisibleTile[];
+  /** The zoom of the coverage's finest map tiles (`VisibleContentState.tileZoomLevel`). */
+  readonly tileZoomLevel: number;
   readonly flatRenderState: FlatRenderState;
   readonly projectionView: Mat4;
   readonly timeSeconds: number;
@@ -129,6 +131,8 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
   pendingCount = 0;
   /** The level of detail the last frame showed (`modelTileDetailAtZoom`). */
   private detail: ModelTileDetail | undefined;
+  /** The tiles the last frame drew, which stay on screen while the tiles of another level load (`planModelTiles`). */
+  private shownTiles: VisibleTile[] = [];
 
   constructor(
     private readonly pipelines: ModelPipelines,
@@ -163,7 +167,11 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     const detail = modelTileDetailAtZoom(context.planningZoom, this.detail, settings.zooms);
     this.detail = detail;
     const zoom = modelTileZoomOfDetail(detail, store.missingZooms);
-    const wanted = zoom === undefined ? [] : wantedModelTiles(input.visibleTiles, zoom);
+    // Below the models' zoom the map's base tiles are coarser than every
+    // level and want none: nothing is loaded ahead.
+    const baseMapZoom = isRaised ? input.tileZoomLevel : Number.POSITIVE_INFINITY;
+    this.sceneModelState.baseMapZoom = baseMapZoom;
+    const wanted = zoom === undefined ? [] : wantedModelTiles(input.visibleTiles, zoom, baseMapZoom);
     const tiles: Tile[] = [];
     const seenTiles = new Set<string>();
     for (const w of wanted) {
@@ -190,6 +198,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
         meshesByTile.set(tileKey(tile), mesh);
         return true;
       },
+      this.shownTiles,
     );
     const state = this.sceneModelState;
     // The buildings of these tiles wait for them: a model may stand in for
@@ -198,6 +207,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     // Below their zoom the tiles draw nothing and stand in for no building:
     // the buildings, if they draw there, stay whole.
     const drawn: VisibleTile[] = isRaised ? plan.drawn : [];
+    this.shownTiles = drawn;
     const time = input.timeSeconds;
     // A tile of one level of detail takes the height of the tiles of another it comes in over.
     this.rise.advance(drawn, time, settings.riseSeconds, (a, b) => a.worldWrap === b.worldWrap && tilesShareGround(a.tile, b.tile));

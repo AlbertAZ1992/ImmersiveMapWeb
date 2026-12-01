@@ -49,8 +49,23 @@ describe("SceneModelFrameState.isModelTilePending", () => {
     // Coarser than the model tile.
     expect(state.isModelTilePending({ x: 2412, y: 3079, z: 13 })).toBe(false);
 
-    state.pendingModelTiles = new Set(["12/1206/1539"]);
+    // Zoom 13 is no level.
+    state.pendingModelTiles = new Set(["13/2412/3079"]);
+    expect(state.isModelTilePending({ x: 9651, y: 12319, z: 15 })).toBe(false);
+  });
+
+  /** A map tile of the frame's base zoom waits for the finer model tiles under it, which it asked for. A coarser map tile does not. */
+  it("makes a map tile of the base zoom wait for the model tiles under it", () => {
+    const state = new SceneModelFrameState();
+    state.baseMapZoom = 15;
+    state.pendingModelTiles = new Set(["16/19303/24639"]);
     expect(state.isModelTilePending({ x: 9651, y: 12319, z: 15 })).toBe(true);
-    expect(state.isModelTilePending({ x: 2412, y: 3079, z: 13 })).toBe(true);
+    expect(state.isModelTilePending({ x: 9652, y: 12319, z: 15 })).toBe(false);
+    // Above the base zoom.
+    expect(state.isModelTilePending({ x: 4825, y: 6159, z: 14 })).toBe(false);
+
+    // Not of the base zoom.
+    state.baseMapZoom = 16;
+    expect(state.isModelTilePending({ x: 9651, y: 12319, z: 15 })).toBe(false);
   });
 });

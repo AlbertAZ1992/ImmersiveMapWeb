@@ -1322,6 +1322,7 @@ export class ImmersiveMapRenderer {
       renderSurfaceMode: presentation.renderSurfaceMode,
       planningZoom: cameraFrame.planningZoom,
       visibleTiles: visibleContent.visibleTiles,
+      tileZoomLevel: visibleContent.tileZoomLevel,
       flatRenderState: presentation.flatRenderState,
       projectionView: cameraFrame.cameraMatrices.projectionView,
       timeSeconds: now,

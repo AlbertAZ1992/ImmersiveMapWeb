@@ -8,8 +8,12 @@
  * What is in view is the map's own answer: the frame's coverage lists the
  * map tiles it draws, and a model tile is wanted when a map tile of its
  * zoom or deeper lies in it, so the models follow the camera exactly as the
- * map does. The tiles next to those are wanted too: a model reaches over
- * its tile's edge, and its shadow further still.
+ * map does. A level may be finer than the finest map tiles of the frame
+ * (the models of zoom 16 under the map's tiles of 15, the archive's
+ * deepest, or the middle level kept a little under its zoom), and a map
+ * tile of the frame's base zoom stands for its ground at any zoom: it
+ * wants the model tiles under it. The tiles next to those are wanted too:
+ * a model reaches over its tile's edge, and its shadow further still.
  */
 
 import { ImmersiveMapProjection } from "../../geo/immersive-map-projection.ts";
@@ -28,11 +32,15 @@ export const modelTileExtent = 4096;
  * that zoom or deeper, in the coverage's own
  * order (finest first, which is nearest first), and after them the ring of
  * tiles around those. A map tile coarser than a model tile is far from the
- * camera, and its models are not asked for. A tile keeps the copy of the
+ * camera, and its models are not asked for, unless it is of `baseMapZoom`,
+ * the zoom of the frame's finest map tiles
+ * (`VisibleContentState.tileZoomLevel`): the map shows no finer tile there,
+ * so that tile stands for the ground under the camera and wants every
+ * model tile under it. A tile keeps the copy of the
  * world its map tile draws in, and a neighbour across the world's seam is
  * in the copy next to it.
  */
-export function wantedModelTiles(visibleTiles: readonly VisibleTile[], zoom: number): VisibleTile[] {
+export function wantedModelTiles(visibleTiles: readonly VisibleTile[], zoom: number, baseMapZoom: number): VisibleTile[] {
   const side = 2 ** zoom;
   const wanted: VisibleTile[] = [];
   const seen = new Set<string>();
@@ -43,9 +51,17 @@ export function wantedModelTiles(visibleTiles: readonly VisibleTile[], zoom: num
     wanted.push(tile);
   };
   for (const visible of visibleTiles) {
-    if (visible.tile.z < zoom) continue;
-    const shift = visible.tile.z - zoom;
-    add({ tile: { x: visible.tile.x >> shift, y: visible.tile.y >> shift, z: zoom }, worldWrap: visible.worldWrap });
+    if (visible.tile.z >= zoom) {
+      const shift = visible.tile.z - zoom;
+      add({ tile: { x: visible.tile.x >> shift, y: visible.tile.y >> shift, z: zoom }, worldWrap: visible.worldWrap });
+    } else if (visible.tile.z >= baseMapZoom) {
+      const count = 2 ** (zoom - visible.tile.z);
+      for (let dy = 0; dy < count; dy++) {
+        for (let dx = 0; dx < count; dx++) {
+          add({ tile: { x: visible.tile.x * count + dx, y: visible.tile.y * count + dy, z: zoom }, worldWrap: visible.worldWrap });
+        }
+      }
+    }
   }
   const centres = wanted.length;
   const ring = modelTileNeighbourRing;

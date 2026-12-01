@@ -14,7 +14,7 @@ const keys = (tiles: readonly VisibleTile[]) => tiles.map((t) => `${t.tile.z}/${
 
 describe("wantedModelTiles", () => {
   it("wants a map tile of the same zoom and its ring", () => {
-    const tiles = wantedModelTiles([visible(9904, 5121, 14)], 14);
+    const tiles = wantedModelTiles([visible(9904, 5121, 14)], 14, 15);
     expect(tiles[0]).toEqual(wanted(9904, 5121));
     expect(tiles.length).toBe(9);
     expect(new Set(keys(tiles)).size).toBe(9);
@@ -23,30 +23,46 @@ describe("wantedModelTiles", () => {
   });
 
   it("wants the model tile over deeper map tiles once", () => {
-    const tiles = wantedModelTiles([visible(39616, 20484, 16), visible(39617, 20484, 16), visible(39616, 20485, 16), visible(39619, 20487, 16)], 14);
+    const tiles = wantedModelTiles([visible(39616, 20484, 16), visible(39617, 20484, 16), visible(39616, 20485, 16), visible(39619, 20487, 16)], 14, 15);
     expect(tiles[0]).toEqual(wanted(9904, 5121));
     expect(tiles.length).toBe(9);
   });
 
   it("wants nothing for coarser map tiles", () => {
-    expect(wantedModelTiles([visible(4952, 2560, 13), visible(0, 0, 2)], 14)).toEqual([]);
+    expect(wantedModelTiles([visible(4952, 2560, 13), visible(0, 0, 2)], 14, 15)).toEqual([]);
+  });
+
+  /** A level may be finer than the frame's finest map tiles (the models of zoom 16 under the archive's deepest tiles of 15): a map tile of the frame's base zoom wants the four model tiles under it, and the ring around them. */
+  it("wants the finer tiles under a map tile of the base zoom", () => {
+    const tiles = wantedModelTiles([visible(19808, 10240, 15)], 16, 15);
+    const under = [0, 1, 2, 3].map((i) => `16/${39616 + (i % 2)}/${20480 + Math.floor(i / 2)}@0`);
+    expect(new Set(keys(tiles.slice(0, 4)))).toEqual(new Set(under));
+    // Four and the ring of twelve around them.
+    expect(tiles.length).toBe(16);
+    expect(new Set(keys(tiles)).size).toBe(16);
+  });
+
+  /** Only the base zoom's map tiles stand for the finer ground: a map tile coarser than that is far from the camera. */
+  it("wants no finer tiles under a map tile above the base zoom", () => {
+    expect(wantedModelTiles([visible(9904, 5120, 14)], 16, 15)).toEqual([]);
+    expect(wantedModelTiles([visible(19808, 10240, 15)], 16, 16)).toEqual([]);
   });
 
   it("wants the tiles of a coarser level's own zoom, which reach the map tiles the finer one is too deep for", () => {
-    const tiles = wantedModelTiles([visible(9904, 5121, 14), visible(4960, 2560, 13)], 12);
+    const tiles = wantedModelTiles([visible(9904, 5121, 14), visible(4960, 2560, 13)], 12, 15);
     expect(tiles[0]).toEqual(visible(2476, 1280, 12));
     expect(tiles[1]).toEqual(visible(2480, 1280, 12));
     expect(tiles.every((t) => t.tile.z === 12)).toBe(true);
   });
 
   it("puts the tiles in view before their ring", () => {
-    const tiles = wantedModelTiles([visible(9904, 5121, 14), visible(9910, 5121, 14)], 14);
+    const tiles = wantedModelTiles([visible(9904, 5121, 14), visible(9910, 5121, 14)], 14, 15);
     expect(tiles.slice(0, 2)).toEqual([wanted(9904, 5121), wanted(9910, 5121)]);
     expect(tiles.length).toBe(18);
   });
 
   it("crosses the seam into the next copy and stops at the edge", () => {
-    const tiles = wantedModelTiles([visible(0, 0, 14)], 14);
+    const tiles = wantedModelTiles([visible(0, 0, 14)], 14, 15);
     // No row above the top one.
     expect(tiles.length).toBe(6);
     expect(keys(tiles)).toContain("14/16383/0@-1");
@@ -56,7 +72,7 @@ describe("wantedModelTiles", () => {
   });
 
   it("keeps the copy of the world a tile is seen in", () => {
-    const tiles = wantedModelTiles([visible(9904, 5121, 14, 0), visible(9904, 5121, 14, 1)], 14);
+    const tiles = wantedModelTiles([visible(9904, 5121, 14, 0), visible(9904, 5121, 14, 1)], 14, 15);
     expect(tiles.slice(0, 2)).toEqual([wanted(9904, 5121), wanted(9904, 5121, 1)]);
     expect(tiles.length).toBe(18);
   });

@@ -12,7 +12,11 @@
  * the ground keeps the models it had: a wanted tile still on its way is
  * drawn as the loaded tile of a coarser level it lies in, or as the loaded
  * tiles of a finer level that lie in it, and the swap is one frame, with no
- * frame of bare ground and none of a model drawn twice.
+ * frame of bare ground and none of a model drawn twice. What the last
+ * frame showed stays: a coarser tile stands in only where it was on
+ * screen, or where nothing under it was, so the camera going from the
+ * middle level to the full one keeps the middle level's models meanwhile,
+ * never the lightest ones.
  *
  * No ground is drawn twice because the levels are a pyramid: a tile holds
  * the models of the tiles under it and no others (`ModelTileDetail`). So a
@@ -25,7 +29,7 @@
  */
 
 import { type VisibleTile, visibleTileKey } from "../../tile/placement/place-tile.ts";
-import { type Tile, tileKey, tileParentAt } from "../../tile/tile.ts";
+import { type Tile, tileCovers, tileKey, tileParentAt } from "../../tile/tile.ts";
 import { type ModelTileDetail, modelTileDetailRank, modelTileDetails, modelTileDetailZoom } from "./model-tile-detail.ts";
 
 /** What the store says of a wanted tile: on the GPU, on its way, or not coming this frame (the archive has no models there, or the tile failed and waits out its retry). */
@@ -82,14 +86,26 @@ export function modelTileZoomOfDetail(detail: ModelTileDetail, missingZooms: Rea
  * all of one level's zoom, and `state` the store's answer for each.
  * `holdIfLoaded` says whether a tile of another level is on the GPU, and
  * holds it for the frame if so (`ModelTileStore.heldMesh`): nothing is
- * loaded for a stand-in.
+ * loaded for a stand-in. `shown` is what the last frame drew
+ * (`ModelTilePlan.drawn`): a coarser tile does not take
+ * the place of the finer ones on screen.
  */
-export function planModelTiles(wanted: readonly VisibleTile[], state: (tile: Tile) => ModelTileState, holdIfLoaded: (tile: Tile) => boolean): ModelTilePlan {
+export function planModelTiles(
+  wanted: readonly VisibleTile[],
+  state: (tile: Tile) => ModelTileState,
+  holdIfLoaded: (tile: Tile) => boolean,
+  shown: readonly VisibleTile[] = [],
+): ModelTilePlan {
   const plan: ModelTilePlan = { drawn: [], waiting: new Set() };
   const zoom = wanted[0]?.tile.z;
   if (zoom === undefined) return plan;
   const coarsestZoom = Math.min(modelTileDetailZoom("low"), zoom);
   const finestZoom = Math.max(modelTileDetailZoom("high"), zoom);
+  const shownKeys = new Set(shown.map(visibleTileKey));
+
+  /** Whether the last frame showed a tile finer than `node` on its ground, in its copy of the world. */
+  const hasShownTile = (node: VisibleTile): boolean =>
+    shown.some((tile) => tile.worldWrap === node.worldWrap && tile.tile.z > node.tile.z && tileCovers(node.tile, tile.tile));
 
   /** The loaded tiles of the finer levels inside a tile that is not loaded, the nearest level first. False when there are none. */
   const drawFiner = (node: VisibleTile): boolean => {
@@ -123,7 +139,9 @@ export function planModelTiles(wanted: readonly VisibleTile[], state: (tile: Til
       for (const member of members) if (state(member.tile) === "ready") plan.drawn.push(member);
       return;
     }
-    if (holdIfLoaded(node.tile)) {
+    // The tile on screen stays. A finer one on screen under it stays too,
+    // the coarser tile standing in only on ground nothing was shown on.
+    if ((shownKeys.has(visibleTileKey(node)) || !hasShownTile(node)) && holdIfLoaded(node.tile)) {
       plan.drawn.push(node);
       return;
     }

@@ -46,14 +46,14 @@ export function clampedModelDepthBias(curve: ZoomCurveInput): ImmersiveMapZoomCu
  * budget is passed.
  *
  * The archive holds its models at up to three levels of detail, each in the
- * tiles of one zoom: the lightest in the zoom 12 tiles, the middle ones in
- * zoom 13, the models in full in zoom 14. The map shows one level at a
- * time, by the camera zoom: the lightest from `minimumZoom`, the middle one
+ * tiles of one zoom: the lightest in the zoom 14 tiles, the middle ones in
+ * zoom 15, the models in full in zoom 16, deeper than the map's own tiles
+ * go. The map shows one level at a time, by the camera zoom: the lightest from `minimumZoom`, the middle one
  * from `mediumDetailZoom`, the full one from `highDetailZoom`. Crossing a
  * zoom, the level on screen stays until the tiles of the next one are
  * loaded over the same ground, and is swapped for them in one frame. An
  * archive baked without a level shows the nearest one it has in its place,
- * so an archive of zoom 14 tiles alone shows them at every zoom.
+ * so an archive of zoom 16 tiles alone shows them at every zoom.
  */
 export interface ModelArchiveSettings {
   /**
@@ -102,20 +102,20 @@ export interface ModelArchiveSettings {
    * Below it they are not drawn and stand in for no building, and reaching
    * it they rise out of the ground (`ExtrusionSettings.riseSeconds`). A
    * level shows where the map draws tiles of the level's zoom or deeper,
-   * and the lightest is in the zoom 12 tiles, so a zoom below that draws
-   * none whatever this says. 12 by default. Applies live.
+   * and the lightest is in the zoom 14 tiles, so a zoom below that draws
+   * none whatever this says. 14 by default. Applies live.
    */
   readonly minimumZoom: number;
   /**
    * The camera zoom the middle level of detail shows from. Raise it to keep
    * the lightest models longer on a device short of memory, lower it to
    * bring the detail in earlier. A value at or under `minimumZoom` never
-   * shows the lightest level. 14 by default. Applies live.
+   * shows the lightest level. 15 by default. Applies live.
    */
   readonly mediumDetailZoom: number;
   /**
    * The camera zoom the models show in full from. A value at or under
-   * `mediumDetailZoom` never shows the middle level. 15.5 by default.
+   * `mediumDetailZoom` never shows the middle level. 16 by default.
    * Applies live.
    */
   readonly highDetailZoom: number;
@@ -134,9 +134,9 @@ export const defaultModelArchiveSettings: ModelArchiveSettings = deepFreeze({
   memoryBudgetInBytes: defaultModelMemoryBudgetInBytes,
   diskCacheSizeInBytes: defaultModelDiskCacheSizeInBytes,
   depthBias: defaultModelDepthBias,
-  minimumZoom: 12,
-  mediumDetailZoom: 14,
-  highDetailZoom: 15.5,
+  minimumZoom: 14,
+  mediumDetailZoom: 15,
+  highDetailZoom: 16,
   detailSwitchMargin: 0.15,
 });
 

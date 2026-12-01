@@ -613,7 +613,7 @@ export class ImmersiveMapSettings {
    * order the two are written in. The hosted archive
    * (`ImmersiveMapTilesService.modelArchiveURL`) by default. The archive is
    * one PMTiles v3 file whose tiles hold models ready for the GPU, at up to
-   * three levels of detail in its zoom 12, 13 and 14 tiles. It
+   * three levels of detail in its zoom 14, 15 and 16 tiles. It
    * is read over HTTP range requests like the map's archive, and apart from
    * it: the models of the tiles in view are requested as the camera moves,
    * kept on disk once loaded, and released from memory when the camera has
@@ -643,9 +643,9 @@ export class ImmersiveMapSettings {
    * out, and a building well in front of it still covers the model: by
    * default 0.05 at zoom 14 and 0.01 from zoom 15.5, and it applies live.
    * `minimumZoom` is the camera zoom the models draw from, at the lightest
-   * level of detail, 12 by default. `mediumDetailZoom` and `highDetailZoom`
+   * level of detail, 14 by default. `mediumDetailZoom` and `highDetailZoom`
    * are the camera zooms the middle level and the models in full show from,
-   * 14 and 15.5 by default, and `detailSwitchMargin` how far back under one
+   * 15 and 16 by default, and `detailSwitchMargin` how far back under one
    * of them the camera goes before the level before it returns. All four
    * apply live.
    */

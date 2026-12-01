@@ -10,7 +10,10 @@
  * in the next one, made lighter.
  *
  * A map shows one level at a time, chosen by the camera's zoom, and asks
- * for the tiles of that level's zoom alone. A baker writes a model into
+ * for the tiles of that level's zoom alone. The levels go deeper than the
+ * map's own tiles may: the models of zoom 16 lie under map tiles of zoom
+ * 15, the deepest a map archive usually holds, and the map asks for them
+ * under its deepest tiles all the same. A baker writes a model into
  * each level it has a mesh for, with the same id, the same origin and the
  * same replaced buildings in every one: the map swaps a tile for the tiles
  * over the same ground and expects the same models there.
@@ -25,7 +28,7 @@ export type ModelTileDetail = "low" | "medium" | "high";
 /** The levels, the coarsest first: `low` the lightest models, for the zooms a city is seen whole at, `high` the models in full. */
 export const modelTileDetails: readonly ModelTileDetail[] = ["low", "medium", "high"];
 
-const tileZooms: Readonly<Record<ModelTileDetail, number>> = { low: 12, medium: 13, high: 14 };
+const tileZooms: Readonly<Record<ModelTileDetail, number>> = { low: 14, medium: 15, high: 16 };
 
 /** The zoom of the archive's tiles that hold a level. */
 export function modelTileDetailZoom(detail: ModelTileDetail): number {

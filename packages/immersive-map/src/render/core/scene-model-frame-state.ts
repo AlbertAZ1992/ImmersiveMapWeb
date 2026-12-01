@@ -13,7 +13,7 @@
 
 import type { ShadowCasterKeyPlacement } from "../../shadows/shadow-map-reuse-controller.ts";
 import { modelTileDetails, modelTileDetailZoom } from "../../scene-models/model-tiles/model-tile-detail.ts";
-import { type Tile, tileKey, tileParentAt } from "../../tile/tile.ts";
+import { type Tile, tileCovers, tileFromKey, tileKey, tileParentAt } from "../../tile/tile.ts";
 
 /**
  * The map's own buildings a frame leaves out, by tile feature id: a model
@@ -128,14 +128,27 @@ export class SceneModelFrameState {
    * already.
    */
   pendingModelTiles: ReadonlySet<string> = new Set();
+  /**
+   * The zoom of the frame's finest map tiles
+   * (`VisibleContentState.tileZoomLevel`), infinite while the models are
+   * not raised: a map tile of it stands for its ground at the finer levels'
+   * zooms too.
+   */
+  baseMapZoom = Number.POSITIVE_INFINITY;
 
   /**
-   * Whether a model tile a map tile lies in is still on its way. A map tile
-   * coarser than the model tile does not wait for it, as a map tile coarser
-   * than every level never did.
+   * Whether a model tile over a map tile's ground is still on its way: the
+   * one the map tile lies in, of any level of detail, or, for a map tile of
+   * the frame's base zoom, one of the finer model tiles under it, which that
+   * map tile asked for (`wantedModelTiles`). Any other map tile coarser than
+   * the model tile does not wait for it, as a map tile coarser than every
+   * level never did.
    */
   isModelTilePending(mapTile: Tile): boolean {
     if (this.pendingModelTiles.size === 0) return false;
+    if (mapTile.z >= this.baseMapZoom) {
+      for (const key of this.pendingModelTiles) if (tileCovers(mapTile, tileFromKey(key))) return true;
+    }
     return modelTileDetails.some((detail) => {
       const parent = tileParentAt(mapTile, modelTileDetailZoom(detail));
       return parent !== undefined && this.pendingModelTiles.has(tileKey(parent));
@@ -153,6 +166,7 @@ export class SceneModelFrameState {
     this.replacedBuildings = ReplacedBuildings.none;
     this.hasDrawnModels = false;
     this.pendingModelTiles = new Set();
+    this.baseMapZoom = Number.POSITIVE_INFINITY;
     this.isRising = false;
   }
 }
