@@ -100,7 +100,7 @@ To build and run the repository you need Node.js, rustup with the `wasm32-unknow
 
 ```sh
 npm install
-npm run build:wasm   # the Rust to Wasm
+npm run build:wasm   # the Rust to Wasm, and the shaders from ImmersiveMapCore
 npm run dev          # the map with the feature in work, at the address it prints
 npm run e2e:app      # the app the e2e tests run in, every sample, at the address it prints
 npm run fixtures     # the test tiles, once
@@ -108,7 +108,7 @@ npm run check        # types, shaders, clippy, cargo test, Vitest
 npm run e2e          # the e2e tests: Playwright in Chrome with WebGPU, in the e2e app
 ```
 
-The Rust shared with the engine's other ports is [ImmersiveMapCore](https://github.com/artembobkin/ImmersiveMapCore), a git dependency pinned to a commit in `Cargo.toml`.
+The Rust shared with the engine's other ports is [ImmersiveMapCore](https://github.com/artembobkin/ImmersiveMapCore), a git dependency pinned to a commit in `Cargo.toml`. The shaders are its too (`crates/map-shaders`): `npm run shaders` writes them into `packages/immersive-map/src`, where git ignores them, and `npm run check` fails on one that differs from the core's. To change a shader, change it in a checkout of the core, name that checkout in a `[patch]` section of `Cargo.toml` while you work, and run `npm run shaders`.
 
 ## License
 

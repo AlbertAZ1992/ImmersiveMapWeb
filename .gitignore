@@ -2,6 +2,9 @@
 node_modules
 dist
 /packages/immersive-map/src/wasm
+# The shaders, written from ImmersiveMapCore by `npm run shaders`.
+/packages/immersive-map/src/**/*.wgsl
+/.shaders-synced
 .DS_Store
 /fixtures
 /tests/e2e/results
