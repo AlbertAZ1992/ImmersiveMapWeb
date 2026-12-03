@@ -1,12 +1,13 @@
 #!/bin/sh
 # Builds the Rust crates to WebAssembly and writes their JS bindings into
 # packages/immersive-map/src/wasm/<crate>, optimized by wasm-opt, and writes
-# the shaders from the pinned ImmersiveMapCore into packages/immersive-map/src.
+# the shaders and the shared assets from the pinned ImmersiveMapCore into
+# packages/immersive-map (src and assets).
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 
-cargo run -q -p shader-sync
+cargo run -q -p core-sync
 
 cargo build --release --target wasm32-unknown-unknown -p worker-wasm -p frame-wasm -p layer-wasm -p model-wasm
 

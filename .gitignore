@@ -2,8 +2,10 @@
 node_modules
 dist
 /packages/immersive-map/src/wasm
-# The shaders, written from ImmersiveMapCore by `npm run shaders`.
+# The shaders and the shared assets, written from ImmersiveMapCore by `npm run core`.
 /packages/immersive-map/src/**/*.wgsl
+/packages/immersive-map/assets/overview.pmtiles
+/.core-synced
 /.shaders-synced
 .DS_Store
 /fixtures

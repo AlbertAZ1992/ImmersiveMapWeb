@@ -1,5 +1,9 @@
 # Third-party asset licenses
 
+## The overview of the globe (overview.pmtiles)
+
+`overview.pmtiles` is not kept here: `npm run core` writes it from ImmersiveMapCore (`crates/map-assets/overview`), whose README says how it is baked and records its digest. It holds the biomes of RESOLVE Ecoregions 2017 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the map shows `Biomes © RESOLVE, CC BY 4.0` up to `OverviewSettings.creditMaximumZoom`) and the Natural Earth lakes and roads (public domain).
+
 ## POI sprites (poi_sprites.webp)
 
 `poi_sprites.webp` is rasterized from the [Maki](https://github.com/mapbox/maki) icon set by `scripts/build-poi-atlas.mjs` (`npm run build:poi-atlas`). Maki is by Mapbox and is released under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). The release used is v8.0.1 (commit `9fa4d9df8ba25ce84190ecfb237a14d807e7dfbc`).

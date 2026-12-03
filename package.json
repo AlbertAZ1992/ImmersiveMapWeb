@@ -18,9 +18,10 @@
     "test": "vitest run",
     "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --target wasm32-unknown-unknown -p worker-wasm -p frame-wasm -p layer-wasm -p model-wasm -- -D warnings",
     "e2e": "playwright test",
-    "check": "npm run typecheck && npm run check:shaders && npm run lint:rust && npm run test:rust && npm run test && npm run build:package",
-    "check:shaders": "cargo run -q -p shader-sync -- --check && node scripts/check-shaders.mjs",
-    "shaders": "cargo run -q -p shader-sync --"
+    "check": "npm run typecheck && npm run check:core && npm run lint:rust && npm run test:rust && npm run test && npm run build:package",
+    "check:core": "cargo run -q -p core-sync -- --check && node scripts/check-shaders.mjs",
+    "core": "cargo run -q -p core-sync --",
+    "shaders": "cargo run -q -p core-sync --"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

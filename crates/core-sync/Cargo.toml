@@ -1,0 +1,11 @@
+[package]
+name = "core-sync"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+description = "Writes the map's shaders and assets from the pinned ImmersiveMapCore (crates/map-shaders, crates/map-assets) into packages/immersive-map, or checks the copies there match it."
+
+[dependencies]
+map-shaders.workspace = true
+map-assets.workspace = true
