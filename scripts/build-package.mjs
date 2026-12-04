@@ -19,8 +19,9 @@
 //
 // Every relative specifier and every `new URL` of the output is checked to
 // name a file the package ships. Run `npm run build:wasm` first. The shaders
-// must match the pinned ImmersiveMapCore's (crates/shader-sync), so a package
-// never ships a shader edited outside the core.
+// and the assets the core holds (the overview archive) must match the pinned
+// ImmersiveMapCore's (crates/core-sync), so a package never ships one edited
+// outside the core, nor goes without one.
 
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -47,7 +48,7 @@ for (const name of runtimeWasm) {
   if (!existsSync(join(src, "wasm", name, `${name}_bg.wasm`))) throw new Error(`src/wasm/${name} is missing: run \`npm run build:wasm\` first`);
 }
 
-execFileSync("cargo", ["run", "-q", "-p", "shader-sync", "--", "--check"], { cwd: root, stdio: "inherit" });
+execFileSync("cargo", ["run", "-q", "-p", "core-sync", "--", "--check"], { cwd: root, stdio: "inherit" });
 
 rmSync(dist, { recursive: true, force: true });
 execFileSync(join(root, "node_modules/.bin/tsc"), ["-p", join(pkg, "tsconfig.build.json")], { stdio: "inherit" });
