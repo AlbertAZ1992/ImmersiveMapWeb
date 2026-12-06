@@ -8,7 +8,6 @@
   ],
   "scripts": {
     "build:wasm": "./scripts/build-wasm.sh",
-    "build:poi-atlas": "node scripts/build-poi-atlas.mjs",
     "build:package": "node scripts/build-package.mjs",
     "dev": "npm run dev -w dev",
     "e2e:app": "npm run build:wasm && npm run dev -w e2e-app",
