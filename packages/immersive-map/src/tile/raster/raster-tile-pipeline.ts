@@ -73,12 +73,12 @@ export class RasterTilePipeline {
   /** The per-draw storage array's layout, shared with the vector ground. */
   readonly drawLayout: GPUBindGroupLayout;
 
+  /** Settles once every pipeline is compiled: no tile is drawn before it (`WorkerTilePipeline.landing`). */
+  readonly ready: Promise<void>;
+  private built: { bake: GPURenderPipeline; mip: GPURenderPipeline; flat: GPURenderPipeline; flatRelief: GPURenderPipeline; sphere: readonly [GPURenderPipeline, GPURenderPipeline] } | undefined;
+
   private constructor(
-    readonly bake: GPURenderPipeline,
-    readonly mip: GPURenderPipeline,
-    readonly flat: GPURenderPipeline,
-    readonly flatRelief: GPURenderPipeline,
-    private readonly spherePipelines: readonly [GPURenderPipeline, GPURenderPipeline],
+    compiling: Promise<readonly [GPURenderPipeline, GPURenderPipeline, GPURenderPipeline, GPURenderPipeline, GPURenderPipeline, GPURenderPipeline]>,
     layouts: { textureLayout: GPUBindGroupLayout; mipLayout: GPUBindGroupLayout; drawLayout: GPUBindGroupLayout; sampler: GPUSampler; mipSampler: GPUSampler },
   ) {
     this.drawLayout = layouts.drawLayout;
@@ -86,18 +86,43 @@ export class RasterTilePipeline {
     this.mipLayout = layouts.mipLayout;
     this.sampler = layouts.sampler;
     this.mipSampler = layouts.mipSampler;
+    this.ready = compiling.then(([bake, mip, flat, flatRelief, spherePure, sphereMorph]) => {
+      this.built = { bake, mip, flat, flatRelief, sphere: [spherePure, sphereMorph] };
+    });
+  }
+
+  private get pipelines(): NonNullable<RasterTilePipeline["built"]> {
+    if (this.built === undefined) throw new Error("the raster tile pipelines are still compiling: await RasterTilePipeline.ready");
+    return this.built;
+  }
+
+  get bake(): GPURenderPipeline {
+    return this.pipelines.bake;
+  }
+
+  get mip(): GPURenderPipeline {
+    return this.pipelines.mip;
+  }
+
+  get flat(): GPURenderPipeline {
+    return this.pipelines.flat;
+  }
+
+  get flatRelief(): GPURenderPipeline {
+    return this.pipelines.flatRelief;
   }
 
   /** The draw on the sphere, through the unroll when `morph`. */
   sphere(morph: boolean): GPURenderPipeline {
-    return this.spherePipelines[morph ? 1 : 0];
+    return this.pipelines.sphere[morph ? 1 : 0];
   }
 
   /**
-   * Every pipeline compiled up front, so no frame stalls on a compile.
+   * The layouts at once and every pipeline compiling, so no frame stalls on
+   * a compile: `ready` says when they are.
    * `clipDistances`: the device has the feature (the unroll's cut).
    */
-  static async create(context: TilePipelineContext, layouts: RasterTileLayouts, settings: RasterizationSettings, clipDistances: boolean): Promise<RasterTilePipeline> {
+  static start(context: TilePipelineContext, layouts: RasterTileLayouts, settings: RasterizationSettings, clipDistances: boolean): RasterTilePipeline {
     const { device, colorFormat, depthStencilFormat, sampleCount } = context;
     const fragment = GPUShaderStage.FRAGMENT;
     const textureLayout = device.createBindGroupLayout({
@@ -161,7 +186,7 @@ export class RasterTilePipeline {
         multisample: { count: sampleCount },
       });
     };
-    const [bakePipeline, mipPipeline, flatPipeline, flatReliefPipeline, spherePure, sphereMorph] = await Promise.all([
+    const compiling = Promise.all([
       device.createRenderPipelineAsync({
         label: "raster tile bake",
         layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frameLayout, layouts.stylesLayout] }),
@@ -186,7 +211,7 @@ export class RasterTilePipeline {
       flat(true),
       sphere(false),
       sphere(true),
-    ]);
-    return new RasterTilePipeline(bakePipeline, mipPipeline, flatPipeline, flatReliefPipeline, [spherePure, sphereMorph], { textureLayout, mipLayout, drawLayout: layouts.drawLayout, sampler, mipSampler });
+    ] as const);
+    return new RasterTilePipeline(compiling, { textureLayout, mipLayout, drawLayout: layouts.drawLayout, sampler, mipSampler });
   }
 }

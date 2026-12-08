@@ -15,14 +15,14 @@
  */
 
 import init, { Archive, decodeTerrainTile, LocateKind, TileParser as TileParser_ } from "../wasm/worker_wasm/worker_wasm.js";
-import { type ArchiveModule, PMTilesArchiveClient } from "../tile/loading/archive-client.ts";
+import { type ArchiveDirectoryReader, ArchiveFailure, type ArchiveModule, type ArchiveRange, PMTilesArchiveClient } from "../tile/loading/archive-client.ts";
 import { TileArchiveVersion } from "../tile/loading/archive-version.ts";
 import { openPreparedTileDatabase, PreparedTileDiskCache } from "../tile/loading/prepared-tile-cache.ts";
 import { TileDownloader } from "../tile/loading/tile-downloader.ts";
 import { OverviewTileSource } from "../tile/overview/overview-tile-source.ts";
 import { fetchTerrainTile, type TerrainDecode } from "../tile/relief/store/terrain-fetch.ts";
 import type { Tile } from "../tile/tile.ts";
-import type { FromWorker, PreparedTilePayload, ToWorker, WorkerConfig } from "./protocol.ts";
+import type { DirectorySource, FromWorker, PreparedTilePayload, ToWorker, WorkerArchives, WorkerSetup } from "./protocol.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -59,7 +59,20 @@ interface State {
   parser: TileParser;
 }
 
-let state: Promise<State> | undefined;
+/** What the worker has once it has started: the Wasm module and the archives, their indexes on the way. */
+interface Started {
+  downloader: TileDownloader;
+  overview: OverviewTileSource | undefined;
+  remote: boolean;
+  tileId: ArchiveModule["tileId"];
+}
+
+/** The worker's state, settled by its `init`: the stages that arrive before it wait here. */
+let settleState!: { resolve: (state: State) => void; reject: (error: unknown) => void };
+const state = new Promise<State>((resolve, reject) => (settleState = { resolve, reject }));
+// A failed start is told by `init-error`, and each stage answers with it.
+state.catch(() => undefined);
+let started: Promise<Started> | undefined;
 let nextHandle = 1;
 const downloads = new Map<number, { bytes: Uint8Array<ArrayBuffer>; tile: Tile }>();
 const inFlight = new Map<number, AbortController>();
@@ -68,26 +81,52 @@ function post(message: FromWorker, transfer: Transferable[] = []): void {
   self.postMessage(message, transfer);
 }
 
-async function initialize(config: WorkerConfig): Promise<State> {
+let nextDirectoryRequest = 1;
+const directoryRequests = new Map<number, { resolve: (range: ArchiveRange) => void; reject: (error: ArchiveFailure) => void }>();
+
+/** An archive's index as the map's workers share it: read by the main thread, once for all of them. */
+function sharedDirectories(source: DirectorySource): ArchiveDirectoryReader {
+  return {
+    read: (offset, length, expectedETag, allowShort) =>
+      new Promise((resolve, reject) => {
+        const request = nextDirectoryRequest++;
+        directoryRequests.set(request, { resolve, reject });
+        post({ type: "directory", request, source, offset, length, expectedETag, allowShort });
+      }),
+    reset: (staleETag) => post({ type: "directoryReset", source, staleETag }),
+  };
+}
+
+/** The Wasm module and the archives: all a worker can do before it is told how to parse. */
+async function start(archives: WorkerArchives): Promise<Started> {
   await init({ module_or_path: new URL("../wasm/worker_wasm/worker_wasm_bg.wasm", import.meta.url) });
   const module: ArchiveModule = { Archive, LocateKind, tileId: (z, x, y) => Archive.tileId(z, x, y) };
-  const downloader = new TileDownloader(new PMTilesArchiveClient(module, config.archive, config.requestHeaders));
-  const overview = config.overviewEnabled ? new OverviewTileSource(module, config.overviewURL) : undefined;
+  const archive = new PMTilesArchiveClient(module, archives.archive, archives.requestHeaders, sharedDirectories("archive"));
+  const overview = archives.overviewEnabled ? new OverviewTileSource(module, archives.overviewURL, sharedDirectories("overview")) : undefined;
+  // The first tile finds the indexes read.
+  archive.warm();
+  overview?.warm();
+  return { downloader: new TileDownloader(archive), overview, remote: typeof archives.archive === "string", tileId: module.tileId };
+}
+
+async function initialize(setup: WorkerSetup): Promise<State> {
+  if (started === undefined) throw new Error("the tile worker was not started");
+  const { downloader, overview, remote, tileId } = await started;
   // The parser's configuration is JSON (the Swift `TileParseOptions`, the theme, the label language and glyphs).
-  const parser = new TileParser_(typeof config.parse === "string" ? config.parse : JSON.stringify(config.parse ?? {}));
+  const parser = new TileParser_(typeof setup.parse === "string" ? setup.parse : JSON.stringify(setup.parse ?? {}));
   let cache: PreparedTileDiskCache<unknown> | undefined;
   let version: TileArchiveVersion | undefined;
   let available: [string, number][] | undefined;
-  if (config.cache) {
-    const { namespace, byteQuota, timeToLive, sourceRevision } = config.cache;
+  if (setup.cache) {
+    const { namespace, byteQuota, timeToLive, sourceRevision } = setup.cache;
     const db = await openPreparedTileDatabase();
     // The arena format, what the style bakes and how the text is laid out are part of the cache's identity: another revision is another namespace.
     const c = new PreparedTileDiskCache<unknown>(db, `${namespace}/format-${parser.formatVersion}/style-${parser.styleRevision}/text-${parser.textRevision}`, { byteQuota, timeToLive });
     cache = c;
     available = [...(await c.availableTiles()).entries()];
     // A local archive is not checked: it has no ETag.
-    if (typeof config.archive === "string") {
-      version = new TileArchiveVersion(await c.rememberedArchiveETag(sourceRevision), module.tileId, (etag) => void c.rememberArchiveETag(sourceRevision, etag));
+    if (remote) {
+      version = new TileArchiveVersion(await c.rememberedArchiveETag(sourceRevision), tileId, (etag) => void c.rememberArchiveETag(sourceRevision, etag));
     }
   }
   post({ type: "ready", available });
@@ -104,7 +143,7 @@ function startArchiveCheckIfNeeded(s: State): void {
 }
 
 async function readDisk(id: number, tile: Tile): Promise<void> {
-  const s = await state!;
+  const s = await state;
   if (!s.cache) {
     post({ type: "disk", id, prepared: undefined });
     return;
@@ -134,8 +173,12 @@ function startArchiveDepthCheckIfNeeded(s: State): void {
 }
 
 async function download(id: number, tile: Tile, signal: AbortSignal): Promise<void> {
-  const s = await state!;
+  const s = await state;
   startArchiveDepthCheckIfNeeded(s);
+  // The overview's tile beside the map's, not after it.
+  const overviewBytes = s.overview && tile.z <= OVERVIEW_MAXIMUM_ZOOM ? s.overview.tileBytes(tile, signal) : undefined;
+  // Read below only after a download that arrived: a cancelled one leaves it unread.
+  overviewBytes?.catch(() => undefined);
   const result = await s.downloader.download(tile, signal);
   // Every answer says which upload the archive is now, and a request that did
   // not arrive says the disk is all there is for the moment.
@@ -146,17 +189,15 @@ async function download(id: number, tile: Tile, signal: AbortSignal): Promise<vo
     return;
   }
   let bytes = result.bytes;
-  if (s.overview && tile.z <= OVERVIEW_MAXIMUM_ZOOM) {
-    const overview = await s.overview.tileBytes(tile, signal);
-    if (overview) bytes = OverviewTileSource.merge(bytes, overview);
-  }
+  const overview = await overviewBytes;
+  if (overview) bytes = OverviewTileSource.merge(bytes, overview);
   const handle = nextHandle++;
   downloads.set(handle, { bytes, tile });
   post({ type: "download", id, result: { ok: true, handle, etag: result.etag, bytes: bytes.length } });
 }
 
 async function prepare(id: number, tile: Tile, handle: number, etag: string | undefined): Promise<void> {
-  const s = await state!;
+  const s = await state;
   const download = downloads.get(handle);
   downloads.delete(handle);
   if (!download) {
@@ -202,7 +243,7 @@ const decodeTerrain: TerrainDecode = (bytes, encoding) => {
 
 async function terrain(id: number, message: Extract<ToWorker, { type: "terrain" }>, signal: AbortSignal): Promise<void> {
   // The Wasm module is instantiated by the worker's initialization.
-  await state!;
+  await state;
   const result = await fetchTerrainTile(message.url, message.tile, message.encoding, message.source, decodeTerrain, signal);
   post({ type: "terrain", id, result }, result.kind === "heights" ? [result.halves.buffer] : []);
 }
@@ -220,9 +261,24 @@ function run(id: number, work: (signal: AbortSignal) => Promise<void>): void {
 self.onmessage = (event: MessageEvent<ToWorker>) => {
   const message = event.data;
   switch (message.type) {
+    case "start":
+      started = start(message.archives);
+      // A start that failed is the `init`'s to report.
+      started.catch(() => undefined);
+      break;
     case "init":
-      state = initialize(message.config);
-      state.catch((error: unknown) => post({ type: "init-error", message: String(error) }));
+      initialize(message.setup).then(settleState.resolve, (error: unknown) => {
+        settleState.reject(error);
+        post({ type: "init-error", message: String(error) });
+      });
+      break;
+    case "directory":
+      directoryRequests.get(message.request)?.resolve({ bytes: message.bytes, etag: message.etag });
+      directoryRequests.delete(message.request);
+      break;
+    case "directoryError":
+      directoryRequests.get(message.request)?.reject(new ArchiveFailure(message.failure));
+      directoryRequests.delete(message.request);
       break;
     case "disk":
       run(message.id, () => readDisk(message.id, message.tile));
@@ -240,7 +296,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
       downloads.delete(message.handle);
       break;
     case "remove":
-      void state?.then((s) => s.cache?.remove(message.tile));
+      void state.then((s) => s.cache?.remove(message.tile), () => undefined);
       break;
     case "cancel":
       inFlight.get(message.id)?.abort();

@@ -16,7 +16,7 @@
  * layer means: the style reads them by name. Runs in a tile worker.
  */
 
-import { type ArchiveModule, PMTilesArchiveClient } from "../loading/archive-client.ts";
+import { type ArchiveDirectoryReader, type ArchiveModule, PMTilesArchiveClient } from "../loading/archive-client.ts";
 import { NoticeThrottle } from "../loading/tile-downloader.ts";
 import type { Tile } from "../tile.ts";
 
@@ -28,8 +28,13 @@ export const bundledOverviewURL = new URL("../../../assets/overview.pmtiles", im
 export class OverviewTileSource {
   private readonly archive: PMTilesArchiveClient;
 
-  constructor(module: ArchiveModule, source: string | Blob = bundledOverviewURL) {
-    this.archive = new PMTilesArchiveClient(module, source);
+  constructor(module: ArchiveModule, source: string | Blob = bundledOverviewURL, directories?: ArchiveDirectoryReader) {
+    this.archive = new PMTilesArchiveClient(module, source, {}, directories);
+  }
+
+  /** Reads the archive's index ahead of the first tile. */
+  warm(): void {
+    this.archive.warm();
   }
 
   /**

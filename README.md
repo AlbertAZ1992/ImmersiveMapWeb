@@ -61,6 +61,12 @@ const map = await ImmersiveMap.create({
 
 The map fills the container with a canvas, so give the container a size in CSS.
 
+`create` resolves as soon as the map can draw, before any tile has loaded: the globe is on the screen, and the camera, the pins and the layers take commands, while the tiles and the names arrive as they load. `map.ready` settles once the tiles can land, and rejects if they cannot, for example when your server does not serve a tile worker's script:
+
+```ts
+map.ready.catch((error) => showMapFailure(error));
+```
+
 ## Installation
 
 Add the package from npm:

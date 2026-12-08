@@ -52,7 +52,7 @@ export class TileGridRenderSubsystem implements RenderSubsystem {
 
   constructor(
     private readonly pipeline: TileGridPipeline,
-    private readonly atlas: TileGridAtlas | undefined,
+    private readonly atlas: () => TileGridAtlas | undefined,
     /** The attached controller, null when the map shows no grid. */
     private readonly controller: () => ImmersiveMapTileGridController | null,
     private readonly settings: () => TileGridSettings,
@@ -114,7 +114,7 @@ export class TileGridRenderSubsystem implements RenderSubsystem {
     const key = this.uniformKey;
     if (key === undefined || key.settings !== settings || key.drawWidth !== context.drawWidth || key.drawHeight !== context.drawHeight || key.pixelsPerPoint !== pixelsPerPoint || key.hasAtlas !== pipeline.hasAtlas) {
       this.uniformKey = { settings, drawWidth: context.drawWidth, drawHeight: context.drawHeight, pixelsPerPoint, hasAtlas: pipeline.hasAtlas };
-      writeTileGridFrameUniform(this.uniformStaging, settings, context.drawWidth, context.drawHeight, pixelsPerPoint, this.atlas);
+      writeTileGridFrameUniform(this.uniformStaging, settings, context.drawWidth, context.drawHeight, pixelsPerPoint, this.atlas());
       pipeline.writeFrameUniform(this.uniformStaging);
     }
     this.surface = frame.renderSurfaceMode === "flat" ? "flat" : GlobeSphereVertexPath.isPureSphere(frame.renderSurfaceMode, frame.globe.transition) ? "sphere" : "morph";

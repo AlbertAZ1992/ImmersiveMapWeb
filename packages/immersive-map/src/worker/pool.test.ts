@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WorkerTilePipeline } from "./pool.ts";
-import type { ToWorker, WorkerConfig } from "./protocol.ts";
+import type { ToWorker, WorkerArchives, WorkerSetup } from "./protocol.ts";
 
 /** A worker whose script `behaviour` says: loads and answers `init`, does not load, or throws as it starts. */
 class FakeWorker extends EventTarget {
@@ -25,14 +25,15 @@ class FakeWorker extends EventTarget {
   terminate(): void {}
 }
 
-const config: WorkerConfig = { archive: "https://example.invalid/a.pmtiles", requestHeaders: {}, overviewEnabled: false, overviewURL: "", cache: undefined, parse: {} };
+const archives: WorkerArchives = { archive: new Blob([]), requestHeaders: {}, overviewEnabled: false, overviewURL: "", cacheEnabled: false };
+const setup: WorkerSetup = { cache: undefined, parse: {} };
 const tile = { x: 0, y: 0, z: 0 };
 
-function pipeline(behaviour: typeof FakeWorker.behaviour): WorkerTilePipeline {
+function pipeline(behaviour: typeof FakeWorker.behaviour, workerSetup: WorkerSetup | Promise<WorkerSetup> = setup): WorkerTilePipeline {
   FakeWorker.behaviour = behaviour;
   FakeWorker.made = [];
   vi.stubGlobal("Worker", FakeWorker);
-  return new WorkerTilePipeline(config, 2);
+  return new WorkerTilePipeline(archives, workerSetup, 2);
 }
 
 afterEach(() => {
@@ -42,6 +43,40 @@ afterEach(() => {
 describe("WorkerTilePipeline", () => {
   test("is ready once every worker answers its init", async () => {
     await expect(pipeline("ready").ready).resolves.toBeUndefined();
+  });
+
+  test("the workers start on the archives at once and take their setup when it comes", async () => {
+    let arrive!: (value: WorkerSetup) => void;
+    const workers = pipeline("ready", new Promise<WorkerSetup>((resolve) => (arrive = resolve)));
+    await Promise.resolve();
+    expect(FakeWorker.made.map((made) => made.posted.map((message) => message.type))).toEqual([["start"], ["start"]]);
+    arrive(setup);
+    await expect(workers.ready).resolves.toBeUndefined();
+    expect(FakeWorker.made.map((made) => made.posted.map((message) => message.type))).toEqual([["start", "init"], ["start", "init"]]);
+  });
+
+  test("a setup that fails rejects ready", async () => {
+    await expect(pipeline("ready", Promise.reject(new Error("no glyphs"))).ready).rejects.toThrow("no glyphs");
+  });
+
+  test("a prepared tile lands once what draws it is ready", async () => {
+    const workers = pipeline("ready");
+    await workers.ready;
+    let open!: () => void;
+    workers.landing = new Promise<void>((resolve) => (open = resolve));
+    const landed: string[] = [];
+    workers.materialize = () => {
+      landed.push("tile");
+      return "materialized";
+    };
+    const read = workers.readDisk(tile, new AbortController().signal);
+    const worker = FakeWorker.made.find((made) => made.posted.some((message) => message.type === "disk"))!;
+    const asked = worker.posted.find((message) => message.type === "disk")!;
+    worker.dispatchEvent(new MessageEvent("message", { data: { type: "disk", id: asked.id, prepared: { arena: new ArrayBuffer(0), meta: {} } } }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(landed).toEqual([]);
+    open();
+    await expect(read).resolves.toBe("materialized");
   });
 
   test("a worker whose script does not load rejects ready, saying why, in place of never settling", async () => {

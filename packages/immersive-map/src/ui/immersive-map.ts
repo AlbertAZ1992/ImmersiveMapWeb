@@ -58,7 +58,7 @@ import { type Tile, tileKey } from "../tile/tile.ts";
 import { FrameVisibilityResolver } from "../tile/visibility/frame-visibility-resolver.ts";
 import { TileCoverageZoomPolicy } from "../tile/visibility/tile-coverage-zoom-policy.ts";
 import { type DownloadHandle, WorkerTilePipeline } from "../worker/pool.ts";
-import type { PreparedTilePayload } from "../worker/protocol.ts";
+import type { PreparedTilePayload, WorkerSetup } from "../worker/protocol.ts";
 import { ImmersiveMapCameraController } from "./camera/immersive-map-camera-controller.ts";
 import { createImmersiveMapCameraRuntimes, type ImmersiveMapCameraRuntimes } from "./camera/immersive-map-camera-runtimes.ts";
 import { ControlZones } from "./control-zone/control-zones.ts";
@@ -257,6 +257,12 @@ async function fetchLabelAtlasMetrics(): Promise<LabelAtlasMetrics> {
 
 const defaultWorkerCount = (): number => Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
 
+/** The pins' pipelines and their shape. */
+interface PinResources {
+  readonly gpu: PinsGpu;
+  readonly shape: PinShapeResource;
+}
+
 export class ImmersiveMapRenderer {
   readonly canvas: HTMLCanvasElement;
   /** The camera's commands (jump, fly, follow) and callbacks. */
@@ -318,8 +324,14 @@ export class ImmersiveMapRenderer {
   private readonly placementStencil: PlacementStencilSubsystem;
   private readonly globeCaps: GlobeCapSubsystem;
   /** The labels' GPU resources and the frame's label decisions, `undefined` with the labels off. */
-  private readonly labelGpu: LabelGpu | undefined;
-  private readonly labelPrepare: BaseLabelPrepare | undefined;
+  private labelGpu: LabelGpu | undefined;
+  private labelPrepare: BaseLabelPrepare | undefined;
+  /**
+   * Settles once the tiles can land: the tile pipelines compiled, the label
+   * atlases loaded and the tile workers ready. The renderer draws before
+   * that, without tiles and names. Rejects with what failed.
+   */
+  readonly ready: Promise<void>;
   /** What the label subsystems read of the frame being drawn. */
   private labelInput: Omit<LabelFrameInput, "buildingRise" | "buildingRiseSignature"> | undefined;
   private labelDraw: LabelDrawFrame | undefined;
@@ -362,8 +374,12 @@ export class ImmersiveMapRenderer {
   private tileGridFrame: TileGridRenderFrame | undefined;
   /** The app's pins (`ImmersiveMapPinsController`): `map.pins.set([...])`. */
   readonly pins: ImmersiveMapPinsController;
-  private readonly pinsGpu: PinsGpu;
-  private readonly pinsRenderer: PinsRenderer;
+  /** The pins' GPU resources and renderer, `undefined` while their pipelines compile. */
+  private pinsGpu: PinsGpu | undefined;
+  private pinsRenderer: PinsRenderer | undefined;
+  /** The label atlases' texels per em and the tile grid's glyphs, once the atlases' metrics are read. */
+  private atlasEmTexels: { readonly bold: number; readonly thin: number } = { bold: 1, thin: 1 };
+  private tileGridAtlas: TileGridAtlas | undefined;
   private readonly pinSelection: PinSelection;
   private readonly pinTapListeners = new Set<(event: ImmersiveMapPinTapEvent) => void>();
   private readonly sceneModelTapListeners = new Set<(event: ImmersiveMapSceneModelTapEvent) => void>();
@@ -390,7 +406,11 @@ export class ImmersiveMapRenderer {
   private readonly debugHooks: ImmersiveMapDebugFrameHooks | undefined;
   private tracingObserver: { readonly recorder: TileTraceRecorder; readonly observer: TileTraceLoaderObserver } | undefined;
 
-  /** Builds the renderer in `options.container`: resolves once the GPU and the tile workers are ready. */
+  /**
+   * Builds the renderer in `options.container`: resolves once it can draw
+   * its first frame, the sky and the globe's shape. The tiles land once
+   * `ready` settles.
+   */
   static create(options: ImmersiveMapRendererOptions): Promise<ImmersiveMapRenderer> {
     return ImmersiveMapRenderer.build(options);
   }
@@ -402,51 +422,83 @@ export class ImmersiveMapRenderer {
    * export's scene time. Its own GPU device and tile workers, so the map on
    * screen keeps its state and stays interactive.
    */
-  static createOffscreen(options: Omit<ImmersiveMapOptions, "container">, rendering: OffscreenMapRendering): Promise<ImmersiveMapRenderer> {
-    return ImmersiveMapRenderer.build({ ...options, container: document.createElement("div"), offscreen: rendering });
+  static async createOffscreen(options: Omit<ImmersiveMapOptions, "container">, rendering: OffscreenMapRendering): Promise<ImmersiveMapRenderer> {
+    const renderer = await ImmersiveMapRenderer.build({ ...options, container: document.createElement("div"), offscreen: rendering });
+    try {
+      await renderer.ready;
+    } catch (error) {
+      renderer.destroy();
+      throw error;
+    }
+    return renderer;
   }
 
+  /**
+   * The start, in the order that puts a picture on the screen soonest. The
+   * tile workers start at once, on the archives alone, and read the
+   * archives' indexes while everything else loads. The renderer is built as
+   * soon as the GPU device, the frame's Wasm module, the glyphs' metrics and
+   * the pins' pipelines are there, and draws. What only a tile needs (the
+   * tile pipelines, the label atlases, the workers' parser) is `ready`
+   * later, and the tiles read meanwhile land then.
+   */
   private static async build(options: ImmersiveMapBuildOptions): Promise<ImmersiveMapRenderer> {
     let settings = options.settings ?? ImmersiveMapSettings.default;
     if (options.url !== undefined) settings = settings.tileArchive(options.url, settings.tiles.network.tileRequestHeaders);
-    // The frame Wasm module (the planner) loads beside the GPU and the glyphs.
-    const [gpu, atlasMetrics] = await Promise.all([createGpuContext(), fetchLabelAtlasMetrics(), initFrameWasm()]);
-    const glyphs = atlasMetrics.glyphs;
     // The coverage plans by the archive's depth as last read (the Swift `resolvingArchiveDepth`).
     settings = settings.resolvingArchiveDepth(new TileArchiveDepths().maximumZoom(archiveRevisionOf(settings)));
+    const atlasMetricsLoading = fetchLabelAtlasMetrics();
     // An export's map shares the disk cache of the map on screen and never
     // clears it, and a renderer built again for new settings is no launch.
-    if (settings.tiles.cache.clearDiskCachesOnLaunch && options.offscreen === undefined && options.isRecreation !== true) await clearPreparedTileDatabase();
-    const workers = makeWorkerPipeline(settings, glyphs, options.workers ?? defaultWorkerCount());
+    const cacheCleared =
+      settings.tiles.cache.clearDiskCachesOnLaunch && options.offscreen === undefined && options.isRecreation !== true ? clearPreparedTileDatabase() : Promise.resolve();
+    // The workers open the cache with their setup, so after it is cleared.
+    const glyphsLoading = Promise.all([atlasMetricsLoading, cacheCleared]).then(([metrics]) => metrics.glyphs);
+    const workers = makeWorkerPipeline(settings, glyphsLoading, options.workers ?? defaultWorkerCount());
+    // The pins' shape (the bubble's field, or a mask's picture) loads with the rest.
+    const pinShapeLoading = loadPinShapeResource(settings.pins);
+    const gpuLoading = createGpuContext();
+    // Each is awaited below: a failure of one is reported there, once.
+    for (const loading of [workers.ready, pinShapeLoading, gpuLoading, atlasMetricsLoading]) loading.catch(() => undefined);
     let map: ImmersiveMapRenderer | undefined;
+    let labelGpuLoading: Promise<LabelGpu> | undefined;
+    let pinsLoading: Promise<PinResources> | undefined;
     try {
+      // All a first frame needs: the device and the frame Wasm module (the planner).
+      const [gpu] = await Promise.all([gpuLoading, initFrameWasm()]);
       const sampleCount = settings.postProcessing.multisampleCount > 1 ? 4 : 1;
       const pipelineContext = { device: gpu.device, colorFormat: gpu.colorFormat, depthStencilFormat: gpu.depthStencilFormat, sampleCount };
       const pipelines = new FlatTilePipelines(pipelineContext);
-      const reliefEnabled = settings.tiles.groundRelief.isEnabled;
       const spherePipelines = new SphereTilePipelines(pipelineContext, pipelines, gpu.capabilities.clipDistances);
       const standingPipelines = new StandingPipelines(pipelineContext, pipelines.drawLayout);
-      // The pins' shape (the bubble's field, or a mask's picture) loads with the rest.
-      const pinShape = await loadPinShapeResource(settings.pins);
-      const [rasterPipeline, labelGpu, pinsGpu] = await Promise.all([
-        RasterTilePipeline.create(pipelineContext, pipelines, settings.tiles.rasterization, gpu.capabilities.clipDistances),
-        // The labels' atlases and pipelines, none with the labels off.
-        settings.data.labels.isEnabled
-          ? LabelGpu.create({ ...pipelineContext, clipDistances: gpu.capabilities.clipDistances, tileFrameLayout: pipelines.frameLayout, drawLayout: pipelines.drawLayout })
-          : Promise.resolve(undefined),
-        PinsGpu.create(gpu, settings.pins, pinShape),
-        pipelines.prewarm(reliefEnabled),
+      const rasterPipeline = RasterTilePipeline.start(pipelineContext, pipelines, settings.tiles.rasterization, gpu.capabilities.clipDistances);
+      // The labels' atlases and pipelines, none with the labels off.
+      labelGpuLoading = settings.data.labels.isEnabled
+        ? LabelGpu.create({ ...pipelineContext, clipDistances: gpu.capabilities.clipDistances, tileFrameLayout: pipelines.frameLayout, drawLayout: pipelines.drawLayout })
+        : undefined;
+      // What a tile is drawn by and prepared by, compiling and loading while the first frames are drawn.
+      const tilesReady = Promise.all([
+        rasterPipeline.ready,
+        pipelines.prewarm(settings.tiles.groundRelief.isEnabled),
         spherePipelines.prewarm(),
         standingPipelines.prewarm(),
         workers.ready,
       ]);
-      map = new ImmersiveMapRenderer(options, settings, gpu, pipelines, spherePipelines, standingPipelines, rasterPipeline, sampleCount, workers, glyphs, labelGpu, atlasMetrics.emTexels, atlasMetrics.tileGrid, { gpu: pinsGpu, shape: pinShape });
+      tilesReady.catch(() => undefined);
+      labelGpuLoading?.catch(() => undefined);
+      // The pins' pipelines, compiling too: the pins are drawn from the frame they are there.
+      pinsLoading = pinShapeLoading.then(async (shape) => ({ gpu: await PinsGpu.create(gpu, settings.pins, shape), shape }));
+      pinsLoading.catch(() => undefined);
+      map = new ImmersiveMapRenderer(options, settings, gpu, pipelines, spherePipelines, standingPipelines, rasterPipeline, sampleCount, workers, glyphsLoading, labelGpuLoading, tilesReady, atlasMetricsLoading, pinsLoading);
       return map;
     } catch (error) {
       if (map) map.destroy();
       else {
         workers.destroy();
-        gpu.device.destroy();
+        void gpuLoading.then((gpu) => gpu.device.destroy(), () => undefined);
+        // The atlases a renderer never took.
+        void labelGpuLoading?.then((labelGpu) => labelGpu.destroy(), () => undefined);
+        void pinsLoading?.then((pins) => pins.gpu.destroy(), () => undefined);
       }
       throw error;
     }
@@ -462,11 +514,12 @@ export class ImmersiveMapRenderer {
     rasterPipeline: RasterTilePipeline,
     sampleCount: number,
     private workers: WorkerTilePipeline,
-    private readonly glyphs: readonly number[],
-    labelGpu: LabelGpu | undefined,
-    private readonly atlasEmTexels: { readonly bold: number; readonly thin: number },
-    tileGridAtlas: TileGridAtlas,
-    pinResources: { readonly gpu: PinsGpu; readonly shape: PinShapeResource },
+    /** The label atlases' code points, for the workers' parser: read while the first frames are drawn. */
+    private readonly glyphs: Promise<readonly number[]>,
+    labelGpuLoading: Promise<LabelGpu> | undefined,
+    tilesReady: Promise<unknown>,
+    atlasMetricsLoading: Promise<LabelAtlasMetrics>,
+    pinsLoading: Promise<PinResources>,
   ) {
     this.currentSettings = settings;
     this.workerCount = options.workers ?? defaultWorkerCount();
@@ -617,24 +670,24 @@ export class ImmersiveMapRenderer {
     // The labels: the names painted on the map in the world pass, and the
     // screen labels, decided on the CPU after the buildings' rise (the roofs
     // they stand on) and drawn in the overlay.
-    this.labelGpu = labelGpu;
-    if (labelGpu !== undefined) {
-      // On the relief the road names' paths are cut at the flattening's grid, as the roads are.
-      const flattensFrom = settings.tiles.groundRelief.isEnabled ? resolvedGroundFlatteningFromTileZoom(settings.tiles) : null;
-      this.labelPrepare = new BaseLabelPrepare(settings.data.labels, (zoom) =>
-        flattensFrom === null || zoom < flattensFrom ? undefined : 4096 / groundFlatteningGrid(settings.tiles.groundFlattening, zoom),
-      );
-      this.engine.register(new SurfaceLabelSubsystem(labelGpu, () => this.surfaceLabelFrame));
-      const labelInput = (): LabelFrameInput | undefined =>
-        this.labelInput === undefined ? undefined : { ...this.labelInput, buildingRise: this.buildings.riseCoverage, buildingRiseSignature: this.buildings.riseSignature };
-      this.engine.register(new ScreenLabelSubsystem(labelGpu, this.labelPrepare, labelInput, () => this.labelDraw));
-    }
+    // Their atlases are still loading: the subsystems join the engine as
+    // they arrive, before any tile lands (`ready`).
+    // The glyphs' metrics first: the names are laid out by them, and the tile grid's texts.
+    const metricsRead = atlasMetricsLoading.then((metrics) => {
+      this.atlasEmTexels = metrics.emTexels;
+      this.tileGridAtlas = metrics.tileGrid;
+      if (!this.destroyed) this.loop.requestFrame("externalStateChanged");
+    });
+    const labelsAttached = labelGpuLoading === undefined ? undefined : Promise.all([labelGpuLoading, metricsRead]).then(([labelGpu]) => this.attachLabels(labelGpu));
+    const pinsAttached = pinsLoading.then((pins) => this.attachPins(pins));
+    this.ready = Promise.all([tilesReady, metricsRead, labelsAttached, pinsAttached]).then(() => undefined);
+    this.ready.catch(() => undefined);
     // The tile grid, in the overlay over the map's names and under the
     // pins. An export's map shows none: the grid is a tool of the screen.
     this.tileGridRuntime = new ImmersiveMapTileGridRuntime({
       controller: options.offscreen === undefined ? (options.tileGrid ?? null) : null,
       pipeline: { device, colorFormat: gpu.colorFormat, clipDistances: gpu.capabilities.clipDistances, cameraBuffer: this.cameraBuffer, globeBuffer: this.globeBuffer },
-      atlas: tileGridAtlas,
+      atlas: () => this.tileGridAtlas,
       labelAtlasTexture: () => this.labelGpu?.boldAtlas,
       settings: () => this.settings.tileGrid,
       frame: () => this.tileGridFrame,
@@ -717,9 +770,7 @@ export class ImmersiveMapRenderer {
     // The pins: the renderer over the controller (the Swift
     // `ImmersiveMapPinRuntime`), drawn in the overlay over the labels, and
     // the first of the features a tap asks.
-    this.pinsGpu = pinResources.gpu;
-    this.pinsRenderer = new PinsRenderer(settings.pins, pinResources.gpu, pinResources.shape);
-    this.engine.register(new PinRenderSubsystem(this.pinsRenderer, () => this.pins, () => this.pinFrame));
+    // Their pipelines are still compiling (`attachPins`): the controller takes the app's pins meanwhile.
     this.pins = options.pins ?? new ImmersiveMapPinsController();
     this.pins.setChangeHandler(() => {
       if (this.destroyed) return;
@@ -733,7 +784,7 @@ export class ImmersiveMapRenderer {
       for (const listener of this.pinTapListeners) listener(event);
     };
     this.selectableFeatures.unshift(this.pinSelection);
-    this.pickDataProviders.push(() => this.pinsRenderer.selectionSnapshot.withFrameIndex(this.frameNumber));
+    this.pickDataProviders.push(() => this.pinsRenderer?.selectionSnapshot.withFrameIndex(this.frameNumber) ?? null);
     // The layers, after the pins: a pin over a shape takes the tap first.
     // The scene models after the pins and before the layers, as the Swift graph orders them.
     this.models.selection.tapAction = (event) => {
@@ -773,7 +824,43 @@ export class ImmersiveMapRenderer {
   }
 
   /** The tiles: the loader over the workers, the store whose residents hold the GPU tiles, the working set over both. */
+  /** The labels' GPU resources, loaded: the names painted on the map and the screen labels are drawn from here on. */
+  private attachLabels(labelGpu: LabelGpu): void {
+    if (this.destroyed) {
+      labelGpu.destroy();
+      return;
+    }
+    const settings = this.settings;
+    this.labelGpu = labelGpu;
+    // On the relief the road names' paths are cut at the flattening's grid, as the roads are.
+    const flattensFrom = settings.tiles.groundRelief.isEnabled ? resolvedGroundFlatteningFromTileZoom(settings.tiles) : null;
+    this.labelPrepare = new BaseLabelPrepare(settings.data.labels, (zoom) =>
+      flattensFrom === null || zoom < flattensFrom ? undefined : 4096 / groundFlatteningGrid(settings.tiles.groundFlattening, zoom),
+    );
+    this.engine.register(new SurfaceLabelSubsystem(labelGpu, () => this.surfaceLabelFrame));
+    const labelInput = (): LabelFrameInput | undefined =>
+      this.labelInput === undefined ? undefined : { ...this.labelInput, buildingRise: this.buildings.riseCoverage, buildingRiseSignature: this.buildings.riseSignature };
+    this.engine.register(new ScreenLabelSubsystem(labelGpu, this.labelPrepare, labelInput, () => this.labelDraw));
+    this.loop.requestFrame("externalStateChanged");
+  }
+
+  /** The pins' GPU resources, loaded: the pins the controller holds are drawn from here on. */
+  private attachPins(pins: PinResources): void {
+    if (this.destroyed) {
+      pins.gpu.destroy();
+      return;
+    }
+    this.pinsGpu = pins.gpu;
+    this.pinsRenderer = new PinsRenderer(this.settings.pins, pins.gpu, pins.shape);
+    this.engine.register(new PinRenderSubsystem(this.pinsRenderer, () => this.pins, () => this.pinFrame));
+    this.pins.markSnapshotDirty();
+    this.selectionHandler.handleFeatureDidChange();
+    this.loop.requestFrame("externalStateChanged");
+  }
+
   private startTiles(workers: WorkerTilePipeline): void {
+    // A tile lands once what draws it is there.
+    workers.landing = this.ready;
     const network = this.settings.tiles.network;
     this.loader = new TileLoader<DownloadHandle>(workers, {
       maxConcurrentFetches: network.maxConcurrentFetches,
@@ -1134,7 +1221,7 @@ export class ImmersiveMapRenderer {
     this.selectionHandler.syncController(null);
     this.pins.clearChangeHandler(this);
     this.pinTapListeners.clear();
-    this.pinsGpu.destroy();
+    this.pinsGpu?.destroy();
     this.relief?.destroy();
     this.reliefCasters?.destroy();
     this.occlusionGpu?.destroy();
@@ -1406,7 +1493,7 @@ export class ImmersiveMapRenderer {
     // The label fades run the loop at their own cadence until they settle.
     if (this.labelPrepare !== undefined) this.loop.setRenderingActivity("labelFade", this.labelPrepare.hasActiveFadeAnimations);
     // A pin that moves, breathes, fades, is pushed or waits for its picture keeps the frames coming.
-    this.loop.setRenderingActivity("pinAnimation", this.pinsRenderer.hasActiveAnimations);
+    this.loop.setRenderingActivity("pinAnimation", this.pinsRenderer?.hasActiveAnimations ?? false);
     // The flights that ended reach the app's controller, and a model moving, a model tile rising or being written keeps the frames coming.
     this.models.frameDrawn();
     this.loop.setRenderingActivity("sceneModelAnimation", this.models.isAnimating);
@@ -1427,7 +1514,7 @@ export class ImmersiveMapRenderer {
         pendingLayerMeshes: this.layerRuntime.subsystem.pendingCount,
         pendingSceneModelMeshes: this.models.pendingCount,
         labelFadeActive: this.labelPrepare?.hasActiveFadeAnimations ?? false,
-        pinAnimationActive: this.pinsRenderer.hasActiveAnimations,
+        pinAnimationActive: this.pinsRenderer?.hasActiveAnimations ?? false,
         extrusionRiseActive: this.buildings.isRising || this.trees.isRising,
         animatedZoomActive: this.animatedZoom.isSettling || (relief?.state.isTransitioning ?? false),
         projection: new GeoScreenProjectionFrameConstants(width, height, { matrix: new Float64Array(projectionView), eye: [...cameraFrame.cameraEye] }, presentation),
@@ -1704,17 +1791,13 @@ function archiveRevisionOf(settings: ImmersiveMapSettings): string {
 }
 
 /** The tile workers for the settings: the archive, the overview, the disk cache and the parser's configuration. */
-function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly number[], count: number): WorkerTilePipeline {
+function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly number[] | Promise<readonly number[]>, count: number): WorkerTilePipeline {
   // Absolute, since a worker resolves a relative URL against its own script.
   const archiveURL = archiveRevisionOf(settings);
-  const parse = tileParserConfig(settings, glyphs);
   const cache = settings.tiles.cache;
-  return new WorkerTilePipeline(
-    {
-      archive: archiveURL,
-      requestHeaders: { ...settings.tiles.network.tileRequestHeaders },
-      overviewEnabled: settings.tiles.overview.isEnabled,
-      overviewURL: bundledOverviewURL,
+  const setup = (known: readonly number[]): WorkerSetup => {
+    const parse = tileParserConfig(settings, known);
+    return {
       cache: cache.preparedTileCacheEnabled
         ? {
             namespace: preparedTileCacheNamespace(settings, archiveURL, parse),
@@ -1724,7 +1807,17 @@ function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly num
           }
         : undefined,
       parse,
+    };
+  };
+  return new WorkerTilePipeline(
+    {
+      archive: archiveURL,
+      requestHeaders: { ...settings.tiles.network.tileRequestHeaders },
+      overviewEnabled: settings.tiles.overview.isEnabled,
+      overviewURL: bundledOverviewURL,
+      cacheEnabled: cache.preparedTileCacheEnabled,
     },
+    glyphs instanceof Promise ? glyphs.then(setup) : setup(glyphs),
     count,
   );
 }

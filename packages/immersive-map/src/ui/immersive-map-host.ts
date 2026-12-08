@@ -83,6 +83,15 @@ export class ImmersiveMap {
   readonly viewpoints: ImmersiveMapViewpointsController;
   /** The canvas the map draws into, kept across every renderer. */
   readonly canvas: HTMLCanvasElement;
+  /**
+   * Settles once the map's tiles can land: the tile workers started, the
+   * tile pipelines compiled, the label atlases loaded. The map draws and
+   * takes commands before that. Rejects with what failed (a tile worker
+   * whose script the server does not serve, say), which the console is told
+   * too: the map then stays on the screen without its tiles.
+   */
+  readonly ready: Promise<void>;
+  private settleReady!: (ready: Promise<void>) => void;
 
   private renderer: ImmersiveMapRenderer | null;
   private readonly options: ImmersiveMapOptions;
@@ -113,7 +122,14 @@ export class ImmersiveMap {
   private readonly layerTapEvents = forwarded<(event: ImmersiveMapLayerTapEvent) => void>((renderer, listener) => renderer.onLayerTap(listener));
   private readonly sceneModelTapEvents = forwarded<(event: ImmersiveMapSceneModelTapEvent) => void>((renderer, listener) => renderer.onSceneModelTap(listener));
 
-  /** Builds the map in `options.container`: resolves once the GPU and the tile workers are ready. */
+  /**
+   * Builds the map in `options.container`: resolves once the map can draw,
+   * which it does before any tile has loaded. The sky and the globe's shape
+   * are on the screen then, the camera, the pins and the layers take
+   * commands, and the tiles and the names arrive as they load (`ready`).
+   * Rejects when the map cannot draw at all: no WebGPU, or a file of the
+   * package that did not load.
+   */
   static async create(options: ImmersiveMapOptions): Promise<ImmersiveMap> {
     let settings = options.settings ?? ImmersiveMapSettings.default;
     if (options.url !== undefined) settings = settings.tileArchive(options.url, settings.tiles.network.tileRequestHeaders);
@@ -140,6 +156,9 @@ export class ImmersiveMap {
     this.selectionController = options.selection ?? null;
     this.tileGridController = options.tileGrid ?? null;
     this.renderer = null;
+    this.ready = new Promise<void>((resolve) => (this.settleReady = resolve));
+    // A map whose app does not wait for it reports the failure in the console alone.
+    this.ready.catch(() => undefined);
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "display:block;width:100%;height:100%;cursor:grab";
     options.container.append(canvas);
@@ -204,6 +223,14 @@ export class ImmersiveMap {
     for (const events of this.allEvents()) {
       for (const listener of events.listeners.keys()) events.listeners.set(listener, events.subscribe(renderer, listener as never));
     }
+    // The renderer is drawing already, and its tiles land once it is ready.
+    // A renderer that cannot be says so, and goes on drawing what it can.
+    const ready = renderer.ready.catch((error: unknown) => {
+      if (!this.destroyed && this.renderer === renderer) console.error(`ImmersiveMap cannot load its tiles: ${String(error)}`);
+      throw error;
+    });
+    ready.catch(() => undefined);
+    if (!isRecreation) this.settleReady(ready);
   }
 
   private allEvents(): ForwardedListeners<unknown>[] {

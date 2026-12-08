@@ -43,7 +43,7 @@ export class ArchiveFailure extends Error {
   }
 }
 
-const INITIAL_FETCH_BYTES = 16_384;
+export const INITIAL_FETCH_BYTES = 16_384;
 const HEADER_BYTES = 127;
 const ARCHIVE_REPLACED = "archive replaced";
 const COMPRESSION_NONE = 1;
@@ -81,6 +81,76 @@ export async function inflate(bytes: Uint8Array<ArrayBuffer>, compression: numbe
   return new Uint8Array(await new Response(stream.readable).arrayBuffer());
 }
 
+/** A range of the archive as it was answered, and the ETag it was answered under. */
+export interface ArchiveRange {
+  bytes: Uint8Array<ArrayBuffer>;
+  etag: string | undefined;
+}
+
+/**
+ * Where a client reads the archive's index (the header with the root
+ * directory, and the leaf directories) when it is not alone on the archive:
+ * the map's tile workers read one copy of it between them
+ * (`ArchiveDirectoryCache`), so a directory is one request however many
+ * workers need it. The tiles themselves are always the client's own requests.
+ */
+export interface ArchiveDirectoryReader {
+  /** The range, or an `ArchiveFailure`, as `fetchArchiveRange` answers. */
+  read(offset: number, length: number, expectedETag: string | undefined, allowShort: boolean): Promise<ArchiveRange>;
+  /** The archive was replaced: what was read under `staleETag` is of the older upload. */
+  reset(staleETag: string | undefined): void;
+}
+
+/**
+ * One range request, checked: a 206 whose body is the range, a 200 the
+ * server answered with the whole file (sliced), or the signal that the
+ * archive changed (412, 416, or an ETag other than the index's).
+ */
+export async function fetchArchiveRange(
+  source: string,
+  requestHeaders: Readonly<Record<string, string>>,
+  offset: number,
+  length: number,
+  expectedETag: string | undefined,
+  signal?: AbortSignal,
+  allowShort = false,
+): Promise<ArchiveRange> {
+  let response: Response;
+  try {
+    response = await fetch(source, {
+      headers: { ...requestHeaders, Range: `bytes=${offset}-${offset + length - 1}` },
+      // Range responses must see the live archive: no HTTP cache.
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ArchiveFailure({ kind: "network", description: String(error) });
+  }
+  const etag = normalizedETag(response.headers.get("ETag"));
+  if (response.status === 206) {
+    if (expectedETag && etag && etag !== expectedETag) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: ARCHIVE_REPLACED });
+    const contentRange = response.headers.get("Content-Range");
+    const start = contentRange ? rangeStart(contentRange) : undefined;
+    if (start !== undefined && start !== offset) {
+      throw new ArchiveFailure({ kind: "archiveUnreadable", reason: `range request answered from byte ${start}, asked for ${offset}` });
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!allowShort && bytes.length < length) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: "short range response" });
+    return { bytes: bytes.length > length ? bytes.subarray(0, length) : bytes, etag };
+  }
+  if (response.status === 200) {
+    if (expectedETag && etag && etag !== expectedETag) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: ARCHIVE_REPLACED });
+    const whole = new Uint8Array(await response.arrayBuffer());
+    if (whole.length < offset) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: "range request ignored and the body is shorter than the range" });
+    return { bytes: whole.subarray(offset, Math.min(whole.length, offset + length)), etag };
+  }
+  if (response.status === 412 || response.status === 416) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: ARCHIVE_REPLACED });
+  const retryAfterHeader = response.headers.get("Retry-After");
+  const retryAfter = retryAfterHeader !== null && Number.isFinite(Number(retryAfterHeader)) ? Number(retryAfterHeader) : undefined;
+  throw new ArchiveFailure({ kind: "http", statusCode: response.status, body: await response.text().catch(() => ""), retryAfter });
+}
+
 export class PMTilesArchiveClient {
   private index: Index | undefined;
   private indexPromise: Promise<Index> | undefined;
@@ -90,7 +160,14 @@ export class PMTilesArchiveClient {
     private readonly module: ArchiveModule,
     readonly source: string | Blob,
     private readonly requestHeaders: Readonly<Record<string, string>> = {},
+    /** The index shared with the other clients of the archive, the client's own requests when left out. */
+    private readonly directories?: ArchiveDirectoryReader,
   ) {}
+
+  /** Reads the index ahead of the first tile. A failure is the first tile's to report. */
+  warm(): void {
+    this.loadIndex().catch(() => undefined);
+  }
 
   /** The bytes of tile z/x/y, decompressed, or the reason there are none. */
   async tileBytes(z: number, x: number, y: number, signal?: AbortSignal): Promise<ArchiveOutcome> {
@@ -161,7 +238,7 @@ export class PMTilesArchiveClient {
   }
 
   private async fetchIndex(): Promise<Index> {
-    const head = await this.fetch(0, INITIAL_FETCH_BYTES, undefined, undefined, true);
+    const head = await this.readDirectory(0, INITIAL_FETCH_BYTES, undefined, true);
     let archive: WasmArchive;
     try {
       archive = new this.module.Archive(head.bytes.subarray(0, HEADER_BYTES));
@@ -172,7 +249,7 @@ export class PMTilesArchiveClient {
     const rootEnd = rootStart + archive.rootLength;
     // A root directory past the first 16 KiB breaks the specification's
     // promise, but the archive is still readable with one more request.
-    const rootBytes = rootEnd <= head.bytes.length ? head.bytes.subarray(rootStart, rootEnd) : (await this.fetch(rootStart, archive.rootLength, head.etag)).bytes;
+    const rootBytes = rootEnd <= head.bytes.length ? head.bytes.subarray(rootStart, rootEnd) : (await this.readDirectory(rootStart, archive.rootLength, head.etag)).bytes;
     try {
       archive.setRoot(await inflate(rootBytes, archive.internalCompression));
     } catch (error) {
@@ -185,7 +262,7 @@ export class PMTilesArchiveClient {
     let pending = this.leafPromises.get(offset);
     if (!pending) {
       pending = (async () => {
-        const body = await this.fetch(offset, length, index.etag);
+        const body = await this.readDirectory(offset, length, index.etag);
         try {
           index.archive.addLeaf(offset, await inflate(body.bytes, index.archive.internalCompression));
         } catch (error) {
@@ -198,63 +275,30 @@ export class PMTilesArchiveClient {
   }
 
   private resetIndex(): void {
+    this.directories?.reset(this.index?.etag);
     this.index?.archive.free();
     this.index = undefined;
     this.indexPromise = undefined;
     this.leafPromises.clear();
   }
 
-  /**
-   * One range request, checked: a 206 whose body is the range, a 200 the
-   * server answered with the whole file (sliced), or the signal that the
-   * archive changed (412, 416, or an ETag other than the index's).
-   */
-  private async fetch(
-    offset: number,
-    length: number,
-    expectedETag: string | undefined,
-    signal?: AbortSignal,
-    allowShort = false,
-  ): Promise<{ bytes: Uint8Array<ArrayBuffer>; etag: string | undefined }> {
+  /** One range of the archive, a Blob's slice or a checked range request (`fetchArchiveRange`). */
+  private async fetch(offset: number, length: number, expectedETag: string | undefined, signal?: AbortSignal, allowShort = false): Promise<ArchiveRange> {
     if (typeof this.source !== "string") {
       // A Blob answers like a server without an ETag. A range past the end
       // comes back short, as the initial fetch of a small archive expects.
       const bytes = new Uint8Array(await this.source.slice(offset, offset + length).arrayBuffer());
       return { bytes, etag: undefined };
     }
-    let response: Response;
-    try {
-      response = await fetch(this.source, {
-        headers: { ...this.requestHeaders, Range: `bytes=${offset}-${offset + length - 1}` },
-        // Range responses must see the live archive: no HTTP cache.
-        cache: "no-store",
-        ...(signal ? { signal } : {}),
-      });
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      throw new ArchiveFailure({ kind: "network", description: String(error) });
-    }
-    const etag = normalizedETag(response.headers.get("ETag"));
-    if (response.status === 206) {
-      if (expectedETag && etag && etag !== expectedETag) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: ARCHIVE_REPLACED });
-      const contentRange = response.headers.get("Content-Range");
-      const start = contentRange ? rangeStart(contentRange) : undefined;
-      if (start !== undefined && start !== offset) {
-        throw new ArchiveFailure({ kind: "archiveUnreadable", reason: `range request answered from byte ${start}, asked for ${offset}` });
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (!allowShort && bytes.length < length) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: "short range response" });
-      return { bytes: bytes.length > length ? bytes.subarray(0, length) : bytes, etag };
-    }
-    if (response.status === 200) {
-      if (expectedETag && etag && etag !== expectedETag) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: ARCHIVE_REPLACED });
-      const whole = new Uint8Array(await response.arrayBuffer());
-      if (whole.length < offset) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: "range request ignored and the body is shorter than the range" });
-      return { bytes: whole.subarray(offset, Math.min(whole.length, offset + length)), etag };
-    }
-    if (response.status === 412 || response.status === 416) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: ARCHIVE_REPLACED });
-    const retryAfterHeader = response.headers.get("Retry-After");
-    const retryAfter = retryAfterHeader !== null && Number.isFinite(Number(retryAfterHeader)) ? Number(retryAfterHeader) : undefined;
-    throw new ArchiveFailure({ kind: "http", statusCode: response.status, body: await response.text().catch(() => ""), retryAfter });
+    return fetchArchiveRange(this.source, this.requestHeaders, offset, length, expectedETag, signal, allowShort);
+  }
+
+  /** A range of the index: the shared copy when the client has one, else its own request. */
+  private async readDirectory(offset: number, length: number, expectedETag: string | undefined, allowShort = false): Promise<ArchiveRange> {
+    if (this.directories === undefined || typeof this.source !== "string") return this.fetch(offset, length, expectedETag, undefined, allowShort);
+    const range = await this.directories.read(offset, length, expectedETag, allowShort);
+    // The shared copy may be of a newer upload than this client's index.
+    if (expectedETag && range.etag && range.etag !== expectedETag) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: ARCHIVE_REPLACED });
+    return range;
   }
 }

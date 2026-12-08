@@ -66,7 +66,7 @@ export class TileGridFrame {
   private boundSettings: TileGridSettings | undefined;
   private boundController: ImmersiveMapTileGridController | undefined;
   private selectionRevision = -1;
-  private labelKey: { format: TileGridLabelFormat; revision: number; controller: ImmersiveMapTileGridController } | undefined;
+  private labelKey: { format: TileGridLabelFormat; revision: number; controller: ImmersiveMapTileGridController; atlas: TileGridAtlas | undefined } | undefined;
   private readonly layouts = new Map<string, number>();
   private readonly matrix = new Float64Array(16);
 
@@ -87,7 +87,8 @@ export class TileGridFrame {
   private tilesPtr = 0;
   private glyphsPtr = 0;
 
-  constructor(private readonly atlas: TileGridAtlas | undefined) {
+  /** `atlas`: the texts' glyphs, `undefined` until the map has read them, and for good when it could not. */
+  constructor(private readonly atlas: () => TileGridAtlas | undefined) {
     this.headerPtr = this.grid.headerPtr;
   }
 
@@ -192,8 +193,10 @@ export class TileGridFrame {
   private syncLabels(format: TileGridLabelFormat, controller: ImmersiveMapTileGridController): void {
     const key = this.labelKey;
     const grid = this.grid;
-    if (key === undefined || key.format !== format || key.revision !== controller.labelRevision || key.controller !== controller || grid.tileLabelCount > cacheLimit) {
-      this.labelKey = { format, revision: controller.labelRevision, controller };
+    // The glyphs arrive after the first frames: the tiles answered without a text are asked again.
+    const atlas = this.atlas();
+    if (key === undefined || key.format !== format || key.revision !== controller.labelRevision || key.controller !== controller || key.atlas !== atlas || grid.tileLabelCount > cacheLimit) {
+      this.labelKey = { format, revision: controller.labelRevision, controller, atlas };
       grid.clearTileLabels();
     }
     if (this.layouts.size > cacheLimit) {
@@ -219,10 +222,11 @@ export class TileGridFrame {
 
   /** The handle of a text's layout, laid out the first time it is asked. */
   private layout(text: string | undefined): number {
-    if (text === undefined || this.atlas === undefined) return noLabel;
+    const atlas = this.atlas();
+    if (text === undefined || atlas === undefined) return noLabel;
     let handle = this.layouts.get(text);
     if (handle === undefined) {
-      const layout = layOutTileGridText(this.atlas, text);
+      const layout = layOutTileGridText(atlas, text);
       handle = layout === undefined ? noLabel : this.grid.defineLayout(layout.widthEm, layout.heightEm, layout.records);
       this.layouts.set(text, handle);
     }

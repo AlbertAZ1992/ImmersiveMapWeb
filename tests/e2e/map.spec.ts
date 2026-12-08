@@ -59,12 +59,16 @@ test("the ground relief rises on the fixture terrain with no error", async ({ pa
   await page.waitForFunction(() => (window as any).map.terrainSurroundings?.kind === "mountains", null, { timeout: 30_000 });
 });
 
-test("a tile worker whose script is not served stops the map being built, saying why, in place of hanging", async ({ page }) => {
+test("a tile worker whose script is not served leaves the map drawing without tiles, saying why, in place of hanging", async ({ page }) => {
   // A bundler that wrote the workers' paths where the server serves nothing, as Vite's build.lib does from the site's root.
   await page.route(/tile-worker/, (route) => route.fulfill({ status: 404, body: "not found" }));
-  const error = page.waitForEvent("pageerror", { timeout: 15_000 });
+  const said = page.waitForEvent("console", { predicate: (message) => message.type() === "error" && /cannot load its tiles.*tile worker's script did not load.*base/.test(message.text()), timeout: 15_000 });
   await page.goto(`/?archive=${ARCHIVE}`);
-  expect((await error).message).toMatch(/tile worker's script did not load.*base/);
+  await said;
+  // The map was built and draws, and its `ready` rejects with the reason.
+  await page.waitForFunction(() => (window as any).map !== undefined, null, { timeout: 15_000 });
+  const reason = await page.evaluate(() => (window as any).map.ready.then(() => "ready", (error: Error) => error.message));
+  expect(reason).toMatch(/tile worker's script did not load.*base/);
 });
 
 test("the map draws again on a new device after the browser took its GPU device away", async ({ page }) => {

@@ -14,6 +14,12 @@
  * here: seeded from the cache when the workers start, kept current by their
  * saves, so `isPreparedOnDisk` is a set lookup.
  *
+ * The workers start as soon as the map knows its archives, before the
+ * parser's configuration is known (`WorkerSetup`), and read the archives'
+ * indexes through one copy kept here (`ArchiveDirectoryCache`): the header is
+ * asked for before the first worker's script has loaded, and a directory is
+ * one request however many workers need it.
+ *
  * The workers fetch and decode the relief's terrain tiles too
  * (`loadTerrain`): a terrain tile goes to a worker by its own address, as
  * it shares nothing with its neighbours.
@@ -22,7 +28,9 @@
 import type { DownloadOutcome, MaterializeOutcome, PrepareOutcome, TileLoadPipeline, TileParseLayerTiming } from "../tile/loading/tile-loader.ts";
 import { type TerrainLoadRequest, type TerrainLoadResult, terrainTileURL } from "../tile/relief/store/terrain-fetch.ts";
 import { type Tile, tileKey } from "../tile/tile.ts";
-import type { FromWorker, PreparedTilePayload, ToWorker, WorkerConfig } from "./protocol.ts";
+import { ArchiveFailure } from "../tile/loading/archive-client.ts";
+import { ArchiveDirectoryCache } from "../tile/loading/archive-directory-cache.ts";
+import type { FromWorker, PreparedTilePayload, ToWorker, WorkerArchives, WorkerSetup } from "./protocol.ts";
 import { workerFailure } from "./worker-failure.ts";
 
 export interface DownloadHandle {
@@ -42,16 +50,30 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
   onParsed: ((tile: Tile, timings: { parse: number }) => void) | undefined;
   /** The archive's deepest zoom as a worker read it from the header. */
   onArchiveDepth: ((maxZoom: number) => void) | undefined;
+  /**
+   * What a prepared tile waits for before it is materialized: the pipelines
+   * that draw it, still compiling while a map starts. The tiles are read,
+   * downloaded and parsed meanwhile.
+   */
+  landing: Promise<unknown> = Promise.resolve();
 
   private readonly workers: Worker[] = [];
   private readonly pending = new Map<number, Pending>();
   private readonly available = new Set<string>();
   /** The workers that failed, by index, and their errors. */
   private readonly failures = new Map<number, Error>();
+  private readonly directories = new ArchiveDirectoryCache();
   private nextId = 1;
 
-  constructor(config: WorkerConfig, size: number) {
-    this.hasPreparedDiskCache = config.cache !== undefined;
+  /** `setup` may still be on its way: the workers start on the archives and take it when it comes. */
+  constructor(
+    private readonly archives: WorkerArchives,
+    setup: WorkerSetup | Promise<WorkerSetup>,
+    size: number,
+  ) {
+    this.hasPreparedDiskCache = archives.cacheEnabled;
+    if (typeof archives.archive === "string") this.directories.warm(archives.archive, archives.requestHeaders);
+    if (archives.overviewEnabled) this.directories.warm(archives.overviewURL, {});
     const readies: Promise<void>[] = [];
     for (let index = 0; index < size; index++) {
       const worker = new Worker(new URL("./tile-worker.ts", import.meta.url), { type: "module", name: `tiles-${index}` });
@@ -64,6 +86,11 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
               resolve();
             } else if (message.type === "init-error") {
               reject(new Error(message.message));
+            } else if (message.type === "directory") {
+              this.readDirectory(worker, message);
+            } else if (message.type === "directoryReset") {
+              const source = this.directorySource(message.source);
+              if (source !== undefined) this.directories.reset(source.url, message.staleETag);
             } else if (message.type === "archiveDepth") {
               this.onArchiveDepth?.(message.maxZoom);
             } else if (message.type === "saved") {
@@ -82,10 +109,38 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
           });
         }),
       );
-      worker.postMessage({ type: "init", config } satisfies ToWorker);
+      worker.postMessage({ type: "start", archives } satisfies ToWorker);
       this.workers.push(worker);
     }
-    this.ready = Promise.all(readies).then(() => undefined);
+    const configured = Promise.resolve(setup).then((resolved) => {
+      for (const worker of this.workers) worker.postMessage({ type: "init", setup: resolved } satisfies ToWorker);
+    });
+    this.ready = Promise.all([configured, ...readies]).then(() => undefined);
+  }
+
+  private directorySource(source: "archive" | "overview"): { url: string; headers: Record<string, string> } | undefined {
+    if (source === "overview") return { url: this.archives.overviewURL, headers: {} };
+    return typeof this.archives.archive === "string" ? { url: this.archives.archive, headers: this.archives.requestHeaders } : undefined;
+  }
+
+  /** A worker's read of an archive's index, answered from the one copy the workers share. */
+  private readDirectory(worker: Worker, message: Extract<FromWorker, { type: "directory" }>): void {
+    const { request } = message;
+    const source = this.directorySource(message.source);
+    const range = source === undefined
+      ? Promise.reject(new ArchiveFailure({ kind: "archiveUnreadable", reason: "the archive is not read over HTTP" }))
+      : this.directories.read(source.url, source.headers, message.offset, message.length, message.expectedETag, message.allowShort);
+    range.then(
+      ({ bytes, etag }) => {
+        // A view into a longer body (a server that ignored the range) is sent as its own bytes.
+        const own = bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
+        worker.postMessage({ type: "directory", request, bytes: own, etag } satisfies ToWorker);
+      },
+      (error: unknown) => {
+        const failure: ArchiveFailure["failure"] = error instanceof ArchiveFailure ? error.failure : { kind: "network", description: String(error) };
+        worker.postMessage({ type: "directoryError", request, failure } satisfies ToWorker);
+      },
+    );
   }
 
   destroy(): void {
@@ -102,6 +157,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
   async readDisk(tile: Tile, signal: AbortSignal): Promise<MaterializeOutcome | undefined> {
     const answer = await this.call(tile, (id) => ({ type: "disk", id, tile }), signal);
     if (answer.type !== "disk" || !answer.prepared) return undefined;
+    await this.landing;
     return this.materialize(tile, answer.prepared);
   }
 
@@ -134,6 +190,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     if (answer.type !== "prepare" || !answer.prepared) return { ok: false, reason: "parseFailed" };
     this.onParsed?.(tile, answer.timings);
     onParsed?.(noLayerTimings);
+    await this.landing;
     return { ok: true, materialize: this.materialize(tile, answer.prepared) };
   }
 
