@@ -6,6 +6,7 @@
 import type { GroundReliefEncoding } from "../configuration/terrain-source.ts";
 import type { ArchiveFailure } from "../tile/loading/archive-client.ts";
 import type { DownloadFailure } from "../tile/loading/download-failure.ts";
+import type { TileAddresses } from "../tile/loading/tile-address-client.ts";
 import type { TerrainLoadResult } from "../tile/relief/store/terrain-fetch.ts";
 import type { Tile } from "../tile/tile.ts";
 
@@ -14,8 +15,8 @@ import type { Tile } from "../tile/tile.ts";
  * archives, whose indexes it reads while the rest of the map loads.
  */
 export interface WorkerArchives {
-  /** The PMTiles archive: an absolute URL, or a Blob for an offline map. */
-  archive: string | Blob;
+  /** The map's tiles: a PMTiles archive, by its absolute URL or as a Blob for an offline map, or tiles by address. */
+  archive: string | Blob | TileAddresses;
   requestHeaders: Record<string, string>;
   /** Lays the bundled overview into the tiles of zooms 0 to 7. */
   overviewEnabled: boolean;

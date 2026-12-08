@@ -67,18 +67,29 @@ export function resolvedMaximumZoomLevel(coverage: CoverageSettings): number {
 }
 
 export interface NetworkSettings {
-  /** How many archive requests run at once. 5 by default. */
+  /** How many tile requests run at once. 5 by default. */
   readonly maxConcurrentFetches: number;
   /** How many tile requests may wait for a fetch slot. 50 by default. */
   readonly pendingRequestQueueCapacity: number;
   /**
-   * The tile source: one PMTiles v3 archive over HTTP(S), read with range
-   * requests. The archive holds MVT tiles, gzip-compressed or not. A query
-   * string in the URL is sent as written, so a key can live there.
+   * The tile source by address: a URL over HTTP(S) with `{z}`, `{x}` and
+   * `{y}` in it, of MVT tiles in the XYZ scheme. The hosted tiles by default
+   * (`ImmersiveMapTilesService.tileURLTemplate`). Read unless
+   * `tileArchiveURL` names an archive. A query string is sent as written, so
+   * a key can live there.
    */
-  readonly tileArchiveURL: string;
+  readonly tileURLTemplate: string;
+  /** The deepest zoom there are tiles at under `tileURLTemplate`. */
+  readonly tileURLMaximumZoom: number;
   /**
-   * HTTP header fields added to every archive request. This is how
+   * The tile source as one PMTiles v3 archive over HTTP(S), read with range
+   * requests, in place of tiles by address. Null, the default, for none. The
+   * archive holds MVT tiles, gzip-compressed or not. A query string in the
+   * URL is sent as written, so a key can live there.
+   */
+  readonly tileArchiveURL: string | null;
+  /**
+   * HTTP header fields added to every tile request. This is how
    * header-based credentials travel, e.g. `{ Authorization: "Bearer xxx" }`.
    */
   readonly tileRequestHeaders: Readonly<Record<string, string>>;
@@ -87,7 +98,9 @@ export interface NetworkSettings {
 export const defaultNetworkSettings: NetworkSettings = deepFreeze({
   maxConcurrentFetches: 5,
   pendingRequestQueueCapacity: 50,
-  tileArchiveURL: ImmersiveMapTilesService.tileArchiveURL,
+  tileURLTemplate: ImmersiveMapTilesService.tileURLTemplate,
+  tileURLMaximumZoom: ImmersiveMapTilesService.maximumTileZoomLevel,
+  tileArchiveURL: null,
   tileRequestHeaders: {},
 });
 

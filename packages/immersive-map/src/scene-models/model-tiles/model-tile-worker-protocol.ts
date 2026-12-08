@@ -7,6 +7,7 @@
  * transferred, and its metadata as a plain object.
  */
 
+import type { TileAddresses } from "../../tile/loading/tile-address-client.ts";
 import type { Tile } from "../../tile/tile.ts";
 
 /** The database the model tiles are kept in, apart from the prepared map tiles' and their quota. */
@@ -18,6 +19,8 @@ export type ModelTileTextureMode = "astc" | "rgba8";
 export interface ModelTileWorkerConfig {
   /** The archive's absolute URL. */
   readonly archiveURL: string;
+  /** Where the tiles the archive lists are by address, undefined for an archive they are read out of. */
+  readonly tileAddresses: TileAddresses | undefined;
   readonly requestHeaders: Readonly<Record<string, string>>;
   /** The byte quota of the tiles kept on disk, 0 for none. */
   readonly diskCacheSizeInBytes: number;

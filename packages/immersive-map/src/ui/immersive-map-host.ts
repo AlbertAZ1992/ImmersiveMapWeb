@@ -38,6 +38,7 @@ import type { ImmersiveMapSceneModelTapEvent } from "../scene-models/immersive-m
 import type { ImmersiveMapSelectionController } from "../selection/immersive-map-selection.ts";
 import type { ImmersiveMapTileGridController } from "../tile-grid/immersive-map-tile-grid-controller.ts";
 import { TileArchiveDepths } from "../tile/loading/archive-depths.ts";
+import { tileSourceDepth } from "../tile/loading/tile-source.ts";
 import type { ImmersiveMapTerrainSurroundings } from "../tile/relief/lifts/terrain-surroundings.ts";
 import { ImmersiveMapCameraController } from "./camera/immersive-map-camera-controller.ts";
 import { ImmersiveMapDebugRuntimeSlot, type ImmersiveMapDebugPanel } from "./immersive-map-debug-panel.ts";
@@ -278,7 +279,7 @@ export class ImmersiveMap {
     if (this.destroyed) return Promise.resolve();
     // The debug panel's drags ride on top of any settings the app gives.
     const withOverrides = this.debug.applyingOverrides(requested);
-    const settings = withOverrides.resolvingArchiveDepth(this.archiveDepths.maximumZoom(archiveRevisionOf(withOverrides)));
+    const settings = withOverrides.resolvingArchiveDepth(tileSourceDepth(withOverrides.tiles.network, location.href, this.archiveDepths));
     const previous = this.currentSettings;
     if (previous.equals(settings)) return this.recreation ?? Promise.resolve();
     this.currentSettings = settings;
@@ -575,9 +576,4 @@ export class ImmersiveMap {
     this.loadingIndicator?.destroy();
     this.canvas.remove();
   }
-}
-
-/** The key an archive's depth is kept under: the archive's absolute URL. */
-function archiveRevisionOf(settings: ImmersiveMapSettings): string {
-  return new URL(settings.tiles.network.tileArchiveURL, location.href).href;
 }

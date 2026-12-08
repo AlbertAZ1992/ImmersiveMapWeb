@@ -15,6 +15,7 @@
  */
 
 import { modelDepthBias } from "../configuration/model-archive-settings.ts";
+import { ImmersiveMapTilesService } from "../configuration/tiles-service.ts";
 import type { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import type { GpuContext } from "../render/core/gpu-context.ts";
 import { SceneModelFrameState } from "../render/core/scene-model-frame-state.ts";
@@ -93,6 +94,11 @@ export class ImmersiveMapModelRuntime {
     if (archive.archiveURL !== null) {
       const source = new ModelTileSource({
         archiveURL: new URL(archive.archiveURL, location.href).href,
+        // The hosted archive's tiles are at addresses a CDN keeps. Another archive's are read out of it.
+        tileAddresses:
+          archive.archiveURL === ImmersiveMapTilesService.modelArchiveURL
+            ? { template: ImmersiveMapTilesService.modelTileURLTemplate, base: location.href, maximumZoom: Infinity }
+            : undefined,
         requestHeaders: { ...archive.requestHeaders },
         diskCacheSizeInBytes: options.settings().tiles.cache.preparedTileCacheEnabled ? archive.diskCacheSizeInBytes : 0,
         clearsDiskCache: options.settings().tiles.cache.clearDiskCachesOnLaunch,

@@ -27,7 +27,7 @@ export interface ArchiveModule {
 }
 
 export type ArchiveOutcome =
-  | { kind: "tile"; bytes: Uint8Array<ArrayBuffer>; etag: string }
+  | { kind: "tile"; bytes: Uint8Array<ArrayBuffer>; etag: string | undefined }
   | { kind: "missing" }
   | { kind: "outsideZoomRange" };
 
@@ -170,14 +170,34 @@ export class PMTilesArchiveClient {
   }
 
   /** The bytes of tile z/x/y, decompressed, or the reason there are none. */
-  async tileBytes(z: number, x: number, y: number, signal?: AbortSignal): Promise<ArchiveOutcome> {
+  tileBytes(z: number, x: number, y: number, signal?: AbortSignal): Promise<ArchiveOutcome> {
+    return this.retryingReplaced(() => this.lookup(z, x, y, signal));
+  }
+
+  /**
+   * Whether the archive holds tile z/x/y, by its directories alone: for a
+   * caller that reads the tile's bytes from somewhere else.
+   */
+  presence(z: number, x: number, y: number): Promise<"held" | "missing" | "outsideZoomRange"> {
+    return this.retryingReplaced(async () => {
+      const located = await this.locate(z, x, y);
+      return typeof located === "string" ? located : "held";
+    });
+  }
+
+  /** Forgets the index, for the next lookup to read the header again: the archive this client knows is not the one the host has. */
+  forgetIndex(): void {
+    this.resetIndex();
+  }
+
+  private async retryingReplaced<T>(read: () => Promise<T>): Promise<T> {
     try {
-      return await this.lookup(z, x, y, signal);
+      return await read();
     } catch (error) {
       if (error instanceof ArchiveFailure && error.failure.kind === "archiveUnreadable" && error.failure.reason === ARCHIVE_REPLACED) {
         // The archive was replaced under us: reload the index once.
         this.resetIndex();
-        return this.lookup(z, x, y, signal);
+        return read();
       }
       throw error;
     }
@@ -193,24 +213,30 @@ export class PMTilesArchiveClient {
   }
 
   private async lookup(z: number, x: number, y: number, signal?: AbortSignal): Promise<ArchiveOutcome> {
+    const located = await this.locate(z, x, y);
+    if (typeof located === "string") return { kind: located };
+    const { index, offset, length } = located;
+    const body = await this.fetch(offset, length, index.etag, signal);
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = await inflate(body.bytes, index.archive.tileCompression);
+    } catch (error) {
+      throw new ArchiveFailure({ kind: "archiveUnreadable", reason: `tile ${z}/${x}/${y}: ${String(error)}` });
+    }
+    return { kind: "tile", bytes, etag: `${index.etag ?? "-"}/${this.module.tileId(z, x, y)}` };
+  }
+
+  /** Where a tile is in the archive, as the directories say. */
+  private async locate(z: number, x: number, y: number): Promise<{ index: Index; offset: number; length: number } | "missing" | "outsideZoomRange"> {
     const index = await this.loadIndex();
-    if (z < index.minZoom || z > index.maxZoom) return { kind: "outsideZoomRange" };
+    if (z < index.minZoom || z > index.maxZoom) return "outsideZoomRange";
     const { LocateKind } = this.module;
     for (let depth = 0; ; depth++) {
       const located = index.archive.locate(z, x, y);
       const { kind, offset, length } = located;
       located.free();
-      if (kind === LocateKind.Missing) return { kind: "missing" };
-      if (kind === LocateKind.Tile) {
-        const body = await this.fetch(offset, length, index.etag, signal);
-        let bytes: Uint8Array<ArrayBuffer>;
-        try {
-          bytes = await inflate(body.bytes, index.archive.tileCompression);
-        } catch (error) {
-          throw new ArchiveFailure({ kind: "archiveUnreadable", reason: `tile ${z}/${x}/${y}: ${String(error)}` });
-        }
-        return { kind: "tile", bytes, etag: `${index.etag ?? "-"}/${this.module.tileId(z, x, y)}` };
-      }
+      if (kind === LocateKind.Missing) return "missing";
+      if (kind === LocateKind.Tile) return { index, offset, length };
       if (depth >= 3) throw new ArchiveFailure({ kind: "archiveUnreadable", reason: "leaf directories nested deeper than three levels" });
       await this.loadLeaf(index, offset, length);
     }

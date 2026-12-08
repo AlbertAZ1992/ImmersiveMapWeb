@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { GroundReliefEncoding } from "../../../configuration/terrain-source.ts";
-import type { Tile } from "../../tile.ts";
+import { type Tile, tileURL } from "../../tile.ts";
 
 /** A terrain tile decoded: its heights as half floats, row by row from the north edge, `size` a side, and their range in metres. */
 export interface GroundReliefHeights {
@@ -37,7 +37,7 @@ export interface GroundReliefTerrainSource {
 
 /** The URL of a terrain tile by a template with `{z}`, `{x}` and `{y}` (the Swift `GroundReliefURLTerrainSource.url(for:)`). */
 export function groundReliefTileURL(tileURLTemplate: string, tile: Tile): string {
-  return tileURLTemplate.replaceAll("{z}", String(tile.z)).replaceAll("{x}", String(tile.x)).replaceAll("{y}", String(tile.y));
+  return tileURL(tileURLTemplate, tile);
 }
 
 /** What a terrain tile's URL is loaded and decoded with: the map's tile workers (`WorkerTilePipeline.loadTerrain`). */

@@ -555,8 +555,28 @@ export class ImmersiveMapSettings {
   // MARK: The tile source and the style
 
   /**
-   * Points the map at a PMTiles archive such as
-   * `https://tiles.example.com/planet.pmtiles`: one file of MVT tiles
+   * Points the map at tiles by address, each at a URL of its own, such as
+   * `https://tiles.example.com/{z}/{x}/{y}.mvt`: a URL with `{z}`, `{x}` and
+   * `{y}` in it, of MVT tiles in the XYZ scheme, and the deepest zoom there
+   * are tiles at. The map asks for none deeper, and stretches those past it.
+   * The query string is sent as written, so a key can live in the URL, and
+   * `headers` are added to every request. An HTTP 204 or 404 is a tile with
+   * nothing in it.
+   *
+   * The hosted tiles come this way by default
+   * (`ImmersiveMapTilesService.tileURLTemplate`). The map keeps the tiles it
+   * has read on disk under the template, so new data is best put under a new
+   * one: a date or a version in the path.
+   */
+  tileURLTemplate(template: string, maximumZoom: number, headers: Readonly<Record<string, string>> = {}): ImmersiveMapSettings {
+    return this.withTiles({
+      network: { ...this.data.tiles.network, tileURLTemplate: template, tileURLMaximumZoom: maximumZoom, tileArchiveURL: null, tileRequestHeaders: headers },
+    });
+  }
+
+  /**
+   * Points the map at a PMTiles archive, in place of the hosted tiles, such
+   * as `https://tiles.example.com/planet.pmtiles`: one file of MVT tiles
    * (PMTiles v3, gzip or uncompressed), read over HTTP range requests, so
    * any static host serves it. The query string is sent as written, so a
    * key can live in the URL. Credentials that travel as headers go in
@@ -800,10 +820,10 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * A cap on the tile zoom the map asks the archive for. Without one, the
-   * default, the map reads how deep the archive goes from its header and
-   * asks for every zoom it has, so an archive needs nothing stated about its
-   * depth. A cap under the archive's depth leaves its deepest zooms unread,
+   * A cap on the tile zoom the map asks the tile source for. Without one, the
+   * default, the map reads how deep an archive goes from its header, or takes
+   * the depth the tiles' addresses were given with, and asks for every zoom
+   * there is. A cap under the source's depth leaves its deepest zooms unread,
    * which saves the downloads and the parses of the finest tiles, and null
    * takes the cap off. Past the deepest zoom read the camera keeps zooming
    * and those tiles are stretched.
@@ -813,8 +833,8 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * The settings with the archive's depth as last read from its header,
-   * which `resolvedMaximumZoomLevel` plans by, null while it was never read.
+   * The settings with the tile source's depth, an archive's as last read
+   * from its header (`tileSourceDepth`), which `resolvedMaximumZoomLevel` plans by, null while it was never read.
    * Every path that builds a map from settings passes them through here.
    */
   resolvingArchiveDepth(archiveMaximumZoomLevel: number | null): ImmersiveMapSettings {

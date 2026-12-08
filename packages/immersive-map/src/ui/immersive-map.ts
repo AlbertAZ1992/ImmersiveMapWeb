@@ -19,6 +19,7 @@ import { GroundFogUniform } from "../ground-fog/ground-fog-uniform.ts";
 import { clearPreparedTileDatabase } from "../tile/loading/prepared-tile-cache.ts";
 import { groundFlatteningGrid, resolvedGroundFlatteningFromTileZoom, resolvedMaximumZoomLevel } from "../configuration/tile-settings.ts";
 import { TileArchiveDepths } from "../tile/loading/archive-depths.ts";
+import { tileSourceDepth, tileSourceRevision, workerTileSource } from "../tile/loading/tile-source.ts";
 import { initFrameWasm } from "../frame/frame-wasm.ts";
 import type { ImmersiveMapCameraPosition } from "../camera/immersive-map-camera-position.ts";
 import { writeGpuCameraUniform, CAMERA_UNIFORM_BYTE_LENGTH } from "../camera/camera-uniform.ts";
@@ -446,7 +447,7 @@ export class ImmersiveMapRenderer {
     let settings = options.settings ?? ImmersiveMapSettings.default;
     if (options.url !== undefined) settings = settings.tileArchive(options.url, settings.tiles.network.tileRequestHeaders);
     // The coverage plans by the archive's depth as last read (the Swift `resolvingArchiveDepth`).
-    settings = settings.resolvingArchiveDepth(new TileArchiveDepths().maximumZoom(archiveRevisionOf(settings)));
+    settings = settings.resolvingArchiveDepth(tileSourceDepth(settings.tiles.network, location.href, new TileArchiveDepths()));
     const atlasMetricsLoading = fetchLabelAtlasMetrics();
     // An export's map shares the disk cache of the map on screen and never
     // clears it, and a renderer built again for new settings is no launch.
@@ -523,7 +524,7 @@ export class ImmersiveMapRenderer {
   ) {
     this.currentSettings = settings;
     this.workerCount = options.workers ?? defaultWorkerCount();
-    this.archiveRevision = archiveRevisionOf(settings);
+    this.archiveRevision = tileSourceRevision(settings.tiles.network, location.href);
     const { device } = gpu;
     // The map keeps its canvas across renderers: a renderer built again draws into it.
     const canvas = options.canvas ?? document.createElement("canvas");
@@ -1785,25 +1786,19 @@ function pipelineContextOf(gpu: GpuContext, sampleCount: number): { device: GPUD
   return { device: gpu.device, colorFormat: gpu.colorFormat, depthStencilFormat: gpu.depthStencilFormat, sampleCount };
 }
 
-/** The key an archive's depth is kept under: the archive's absolute URL. */
-function archiveRevisionOf(settings: ImmersiveMapSettings): string {
-  return new URL(settings.tiles.network.tileArchiveURL, location.href).href;
-}
-
-/** The tile workers for the settings: the archive, the overview, the disk cache and the parser's configuration. */
+/** The tile workers for the settings: the tile source, the overview, the disk cache and the parser's configuration. */
 function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly number[] | Promise<readonly number[]>, count: number): WorkerTilePipeline {
-  // Absolute, since a worker resolves a relative URL against its own script.
-  const archiveURL = archiveRevisionOf(settings);
+  const sourceRevision = tileSourceRevision(settings.tiles.network, location.href);
   const cache = settings.tiles.cache;
   const setup = (known: readonly number[]): WorkerSetup => {
     const parse = tileParserConfig(settings, known);
     return {
       cache: cache.preparedTileCacheEnabled
         ? {
-            namespace: preparedTileCacheNamespace(settings, archiveURL, parse),
+            namespace: preparedTileCacheNamespace(settings, sourceRevision, parse),
             byteQuota: cache.preparedDiskCacheSizeInBytes,
             timeToLive: cache.preparedDiskTimeToLive,
-            sourceRevision: archiveURL,
+            sourceRevision,
           }
         : undefined,
       parse,
@@ -1811,7 +1806,7 @@ function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly num
   };
   return new WorkerTilePipeline(
     {
-      archive: archiveURL,
+      archive: workerTileSource(settings.tiles.network, location.href),
       requestHeaders: { ...settings.tiles.network.tileRequestHeaders },
       overviewEnabled: settings.tiles.overview.isEnabled,
       overviewURL: bundledOverviewURL,

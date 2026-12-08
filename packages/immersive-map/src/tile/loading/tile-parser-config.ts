@@ -114,7 +114,7 @@ export function labelAtlasGlyphs(atlases: readonly LabelAtlasGlyphs[]): number[]
 
 /**
  * The prepared cache's namespace for a source and a parser configuration:
- * the archive (its URL whole, and the names of the headers sent with it,
+ * the archive or the tiles' addresses (the URL whole, and the names of the headers sent with it,
  * never their values, which are credentials), whether the overview is laid
  * in, and the configuration's fingerprint. The worker adds the arena format
  * and the style revision the Wasm parser reports. A tile parsed under one

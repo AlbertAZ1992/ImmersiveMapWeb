@@ -4,18 +4,28 @@
 import { ImmersiveMapAttribution } from "./attribution.ts";
 
 /**
- * The hosted ImmersiveMap archives: one PMTiles file of vector tiles built
- * from OpenStreetMap data, under ODbL, and one of building models, both
- * read over HTTP range requests. A map with the default settings renders
+ * The hosted ImmersiveMap tiles: vector tiles built from OpenStreetMap data,
+ * under ODbL, and the tiles of building models, each at an address of its
+ * own. Both are PMTiles archives too, readable over HTTP range requests. A map with the default settings renders
  * with both, and `.modelArchive(null)` leaves the models out. The ground
  * relief on Mapterhorn's open terrain is off until a map asks for it
  * (`.groundRelief({ isEnabled: true })`, `ImmersiveMapTerrainSource.mapterhorn`).
- * Pointing the map elsewhere is one `.tileArchive(url, headers)` or
- * `.modelArchive(url, headers)` call.
+ * Pointing the map elsewhere is one
+ * `.tileURLTemplate(template, maximumZoom, headers)`,
+ * `.tileArchive(url, headers)` or `.modelArchive(url, headers)` call.
  */
 export const ImmersiveMapTilesService = Object.freeze({
   /**
-   * The hosted PMTiles archive. The file name carries the planet's date:
+   * The hosted vector tiles by address, what a map reads by default. The
+   * planet's date is in it, so a tile never changes under its address, and
+   * the CDN and the browser keep it for good: a new planet is a new
+   * template, which starts new cache namespaces.
+   */
+  tileURLTemplate: "https://tiles.immersivemap.dev/20260922/{z}/{x}/{y}.mvt",
+
+  /**
+   * The same planet as one PMTiles archive, for a map that reads it by byte
+   * ranges (`.tileArchive(ImmersiveMapTilesService.tileArchiveURL)`). The file name carries the planet's date:
    * a new planet is a new URL, which starts new cache namespaces. An
    * archive may also be overwritten under one fixed name: the engine
    * tells the uploads apart by the ETag the host gives the file, and
@@ -24,7 +34,7 @@ export const ImmersiveMapTilesService = Object.freeze({
   tileArchiveURL: "https://tiles.immersivemap.dev/20260922.pmtiles",
 
   /**
-   * The deepest zoom the hosted archive ships: the depth a map plans by
+   * The deepest zoom the hosted tiles ship: the depth a map plans by
    * before it has read any archive's header
    * (`TileSettings.CoverageSettings`, `provisionalMaximumZoomLevel`).
    */
@@ -36,6 +46,13 @@ export const ImmersiveMapTilesService = Object.freeze({
    * apart by the ETag the host gives the file.
    */
   modelArchiveURL: "https://tiles.immersivemap.dev/models.pmtiles",
+
+  /**
+   * The tiles of the hosted models by address. Which of them there are is
+   * the archive's directory to say, and `{version}` is the archive's ETag
+   * the directory was read under.
+   */
+  modelTileURLTemplate: "https://tiles.immersivemap.dev/models/{z}/{x}/{y}.tile?v={version}",
 
   /**
    * Manual "invalidate every cached tile" lever: bump to force all clients

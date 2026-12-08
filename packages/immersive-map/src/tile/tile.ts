@@ -18,6 +18,11 @@ export function tileFromKey(key: string): Tile {
   return { z: z!, x: x!, y: y! };
 }
 
+/** A tile's URL by a template with `{z}`, `{x}` and `{y}` in it. */
+export function tileURL(template: string, tile: Tile): string {
+  return template.replaceAll("{z}", String(tile.z)).replaceAll("{x}", String(tile.x)).replaceAll("{y}", String(tile.y));
+}
+
 /** Whether `tile`, of a lower zoom, contains `other`. */
 export function tileCovers(tile: Tile, other: Tile): boolean {
   if (tile.z >= other.z) return false;

@@ -7,7 +7,7 @@
  * A tile worker: the stages of the loader that do not touch the GPU, the
  * worker half of the Swift `DefaultTileLoadPipeline`. The disk stage reads
  * the prepared cache (IndexedDB), the network stage downloads the tile from
- * the archive and lays the overview in, the CPU stage parses it with the
+ * the tile source and lays the overview in, the CPU stage parses it with the
  * Wasm parser and saves the result. A download keeps its bytes here under a
  * handle until the CPU stage of the same tile takes them, so the bytes never
  * cross to the main thread. Prepared tiles go back as transferred buffers.
@@ -18,6 +18,7 @@ import init, { Archive, decodeTerrainTile, LocateKind, TileParser as TileParser_
 import { type ArchiveDirectoryReader, ArchiveFailure, type ArchiveModule, type ArchiveRange, PMTilesArchiveClient } from "../tile/loading/archive-client.ts";
 import { TileArchiveVersion } from "../tile/loading/archive-version.ts";
 import { openPreparedTileDatabase, PreparedTileDiskCache } from "../tile/loading/prepared-tile-cache.ts";
+import { TileAddressClient } from "../tile/loading/tile-address-client.ts";
 import { TileDownloader } from "../tile/loading/tile-downloader.ts";
 import { OverviewTileSource } from "../tile/overview/overview-tile-source.ts";
 import { fetchTerrainTile, type TerrainDecode } from "../tile/relief/store/terrain-fetch.ts";
@@ -101,12 +102,18 @@ function sharedDirectories(source: DirectorySource): ArchiveDirectoryReader {
 async function start(archives: WorkerArchives): Promise<Started> {
   await init({ module_or_path: new URL("../wasm/worker_wasm/worker_wasm_bg.wasm", import.meta.url) });
   const module: ArchiveModule = { Archive, LocateKind, tileId: (z, x, y) => Archive.tileId(z, x, y) };
-  const archive = new PMTilesArchiveClient(module, archives.archive, archives.requestHeaders, sharedDirectories("archive"));
+  const source = archives.archive;
+  let tiles: PMTilesArchiveClient | TileAddressClient;
+  if (typeof source === "string" || source instanceof Blob) {
+    tiles = new PMTilesArchiveClient(module, source, archives.requestHeaders, sharedDirectories("archive"));
+    // The first tile finds the index read.
+    tiles.warm();
+  } else {
+    tiles = new TileAddressClient(source, archives.requestHeaders);
+  }
   const overview = archives.overviewEnabled ? new OverviewTileSource(module, archives.overviewURL, sharedDirectories("overview")) : undefined;
-  // The first tile finds the indexes read.
-  archive.warm();
   overview?.warm();
-  return { downloader: new TileDownloader(archive), overview, remote: typeof archives.archive === "string", tileId: module.tileId };
+  return { downloader: new TileDownloader(tiles), overview, remote: typeof source === "string", tileId: module.tileId };
 }
 
 async function initialize(setup: WorkerSetup): Promise<State> {
@@ -124,7 +131,7 @@ async function initialize(setup: WorkerSetup): Promise<State> {
     const c = new PreparedTileDiskCache<unknown>(db, `${namespace}/format-${parser.formatVersion}/style-${parser.styleRevision}/text-${parser.textRevision}`, { byteQuota, timeToLive });
     cache = c;
     available = [...(await c.availableTiles()).entries()];
-    // A local archive is not checked: it has no ETag.
+    // A local archive and tiles by address are not checked: they have no ETag.
     if (remote) {
       version = new TileArchiveVersion(await c.rememberedArchiveETag(sourceRevision), tileId, (etag) => void c.rememberArchiveETag(sourceRevision, etag));
     }

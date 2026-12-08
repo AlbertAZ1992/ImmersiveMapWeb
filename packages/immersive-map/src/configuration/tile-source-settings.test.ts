@@ -5,6 +5,8 @@
 // `TileMaximumZoomLevelSettingsTests` and `ImmersiveMapTileSourceSettingsTests`.
 
 import { describe, expect, test } from "vitest";
+import { TileArchiveDepths } from "../tile/loading/archive-depths.ts";
+import { tileSourceDepth, tileSourceRevision, workerTileSource } from "../tile/loading/tile-source.ts";
 import { applyTheme, defaultTheme, protomapsBasemapMapStyle } from "../style/theme.ts";
 import { ImmersiveMapByteCount } from "./byte-count.ts";
 import { cameraSettings, globeBearingLimit } from "./camera-settings.ts";
@@ -19,6 +21,7 @@ import { ImmersiveMapTilesService } from "./tiles-service.ts";
 import { debugSettings, postProcessingSettings, renderLoopSettings } from "./view-settings.ts";
 
 const settings = ImmersiveMapSettings.default;
+const page = "https://app.example.com/map/index.html";
 
 describe("the tile source and the style", () => {
   test("the archive and the map style configure the source and the style separately", () => {
@@ -33,9 +36,34 @@ describe("the tile source and the style", () => {
 
   test("the default settings point at the hosted service", () => {
     const network = settings.tiles.network;
-    expect(network.tileArchiveURL).toBe(ImmersiveMapTilesService.tileArchiveURL);
-    expect(network.tileArchiveURL.endsWith(".pmtiles")).toBe(true);
+    expect(network.tileURLTemplate).toBe(ImmersiveMapTilesService.tileURLTemplate);
+    expect(network.tileURLMaximumZoom).toBe(ImmersiveMapTilesService.maximumTileZoomLevel);
+    expect(network.tileArchiveURL).toBeNull();
     expect(network.tileRequestHeaders).toEqual({});
+  });
+
+  test("the last of the archive and the tiles by address is the source", () => {
+    const template = "https://tiles.example.com/{z}/{x}/{y}.mvt?key=xxx";
+    const archive = settings.tileArchive("https://tiles.example.com/planet.pmtiles", { "X-Client": "demo" });
+    expect(workerTileSource(archive.tiles.network, page)).toBe("https://tiles.example.com/planet.pmtiles");
+    const addressed = archive.tileURLTemplate(template, 14);
+    expect(workerTileSource(addressed.tiles.network, page)).toEqual({ template, base: page, maximumZoom: 14 });
+    expect(addressed.tiles.network.tileRequestHeaders).toEqual({});
+    expect(workerTileSource(addressed.tileArchive("planet.pmtiles").tiles.network, page)).toBe("https://app.example.com/map/planet.pmtiles");
+  });
+
+  test("the hosted archive is still read as an archive where it is asked for", () => {
+    const value = settings.tileArchive(ImmersiveMapTilesService.tileArchiveURL);
+    expect(workerTileSource(value.tiles.network, page)).toBe("https://tiles.immersivemap.dev/20260922.pmtiles");
+  });
+
+  test("an archive's depth is the one kept for it, and tiles by address come with theirs", () => {
+    const depths = new TileArchiveDepths(undefined);
+    const archive = settings.tileArchive("planet.pmtiles").tiles.network;
+    expect(tileSourceDepth(archive, page, depths)).toBeNull();
+    depths.observe(12, tileSourceRevision(archive, page));
+    expect(tileSourceDepth(archive, page, depths)).toBe(12);
+    expect(tileSourceDepth(settings.tileURLTemplate("/{z}/{x}/{y}.mvt", 11).tiles.network, page, depths)).toBe(11);
   });
 
   test("a map style change rebuilds the prepared data", () => {

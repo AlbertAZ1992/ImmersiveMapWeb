@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * The transport: one PMTiles archive, read by `PMTilesArchiveClient`, and
- * the archive's answers translated into the loader's download vocabulary.
+ * The transport: the tile source, one PMTiles archive read by
+ * `PMTilesArchiveClient` or tiles by address read by `TileAddressClient`, and
+ * its answers translated into the loader's download vocabulary.
  * A port of the Swift `TileDownloader`. Runs in a tile worker.
  */
 
@@ -76,7 +77,7 @@ export function authorizationFailureMessage(statusCode: number, url: string, bod
 }
 
 export class TileDownloader {
-  constructor(private readonly archive: PMTilesArchiveClient) {}
+  constructor(private readonly archive: Pick<PMTilesArchiveClient, "source" | "tileBytes" | "archiveETag" | "maximumZoom">) {}
 
   archiveETag(): Promise<string | undefined> {
     return this.archive.archiveETag();
@@ -94,7 +95,7 @@ export class TileDownloader {
           if (outcome.bytes.length === 0) return { ok: false, failure: { kind: "emptyBody" } };
           return { ok: true, bytes: outcome.bytes, etag: outcome.etag };
         case "missing":
-          // Absent from the directory: known empty, with the long cooldown of a 404.
+          // Absent from the directory, or a 404 at the tile's own address: known empty, with a long cooldown.
           return { ok: false, failure: { kind: "notFound" } };
         case "outsideZoomRange":
           if (NoticeThrottle.archiveDepth.shouldLog()) {
@@ -135,7 +136,7 @@ export class TileDownloader {
       }
       case "archiveUnreadable":
         if (NoticeThrottle.archiveUnreadable.shouldLog()) {
-          console.warn(`ImmersiveMap: the tile archive at ${url} could not be read (${failure.reason}). Check that it is a PMTiles v3 archive of gzip or uncompressed MVT tiles.`);
+          console.warn(`ImmersiveMap: the tiles at ${url} could not be read (${failure.reason}). Check that it is a PMTiles v3 archive of gzip or uncompressed MVT tiles, or a template of such tiles' addresses.`);
         }
         return { kind: "archiveUnavailable" };
       case "nonHTTPResponse":
