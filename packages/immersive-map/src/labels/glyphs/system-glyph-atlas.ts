@@ -164,7 +164,10 @@ export class SystemGlyphAtlas {
           mine.forEach(([name], index) => this.take(name, pictures[index]));
         },
         // A picture that did not come is asked for again by the next tile that names the glyph.
-        (error: unknown) => console.error(`ImmersiveMap could not draw its text: ${String(error)}`),
+        (error: unknown) => {
+          if (this.destroyed || String(error).includes("the tile workers stopped")) return;
+          console.error(`ImmersiveMap could not draw its text: ${String(error)}`);
+        },
       );
       const settled = drawn.finally(() => {
         for (const [name] of mine) this.drawing.delete(name);
