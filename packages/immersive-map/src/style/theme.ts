@@ -997,6 +997,8 @@ export interface LayerStyles {
   readonly wetland: Rgba;
   readonly park: Rgba;
   readonly residential: Rgba;
+  readonly commercial: Rgba;
+  readonly civic: Rgba;
   readonly industrial: Rgba;
   readonly boundary: Rgba;
   readonly aeroway: Rgba;
@@ -1043,6 +1045,8 @@ export const defaultLayerStyles: LayerStyles = deepFreeze({
   // The built-up tints sit a hair under the ground: enough that a city reads
   // as a city over a region view, not enough to grey the streets.
   residential: [0.961, 0.945, 0.914, 1.0],
+  commercial: [0.949, 0.941, 0.925, 1.0],
+  civic: [0.949, 0.941, 0.925, 1.0],
   industrial: [0.949, 0.941, 0.925, 1.0],
   boundary: [0.52, 0.15, 0.72, 0.9],
   aeroway: [0.886, 0.882, 0.902, 1.0],
@@ -1079,6 +1083,15 @@ export interface FeatureStyles {
    * prepared tiles, so a change re-parses them.
    */
   readonly buildingEdgeRadius: number;
+  /**
+   * The fallback height, in metres, of an extruded building when the vector
+   * tile carries neither `height` nor a storey count. 8.0 by default.
+   */
+  readonly buildingFallbackHeight: number;
+  /**
+   * Multiplier applied to extruded building heights (`1.0` by default).
+   */
+  readonly buildingHeightScale: number;
 }
 
 /**
@@ -1091,6 +1104,8 @@ export const defaultFeatureStyles: FeatureStyles = deepFreeze({
   buildingExtrusion: true,
   labelsStandOnRoofs: true,
   buildingEdgeRadius: 1.5,
+  buildingFallbackHeight: 8.0,
+  buildingHeightScale: 1.0,
 });
 
 // MARK: Route signs
@@ -1706,6 +1721,8 @@ export const nightTheme: ProtomapsBasemapTheme = (() => {
     layers.ice = [0.3, 0.32, 0.36, 1];
     layers.park = [0.08, 0.17, 0.13, 1];
     layers.residential = [0.12, 0.12, 0.15, 1];
+    layers.commercial = [0.14, 0.13, 0.16, 1];
+    layers.civic = [0.13, 0.13, 0.16, 1];
     layers.industrial = [0.14, 0.13, 0.15, 1];
     layers.aeroway = [0.16, 0.16, 0.19, 1];
     layers.boundary = [0.58, 0.36, 0.78, 0.9];
