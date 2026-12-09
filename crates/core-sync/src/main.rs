@@ -7,8 +7,10 @@
 //! text atlases with their metrics, and the POI sprites with their layout). This
 //! writes them into packages/immersive-map, the shaders into `src` at the
 //! paths the TypeScript imports them by and the assets into `assets` beside
-//! the package's own, where git ignores them, the way `npm run build:wasm`
-//! writes src/wasm:
+//! the package's own, and the schema's table into `src/style-file/schema.ts` (its comments into
+//! `schema-docs.ts`)
+//! with the core's example file beside it (`src/style-file/testdata`), all
+//! where git ignores them, the way `npm run build:wasm` writes src/wasm:
 //!   cargo run -p core-sync              (npm run core, or npm run shaders)
 //!   cargo run -p core-sync -- --force   (the same, discarding edits made here)
 //!   cargo run -p core-sync -- --check   (part of npm run check:core)
@@ -73,7 +75,24 @@ fn read_synced(file: &Path, legacy: &Path) -> BTreeMap<String, u64> {
 /// How many shaders and assets the core has, in words.
 fn counted() -> String {
     let assets = map_assets::ASSETS.len();
-    format!("{} shaders and {assets} {}", map_shaders::SHADERS.len(), if assets == 1 { "asset" } else { "assets" })
+    format!("{} shaders, {assets} {} and the .imstyle schema", map_shaders::SHADERS.len(), if assets == 1 { "asset" } else { "assets" })
+}
+
+/// The .imstyle schema's table, and its comments, as the TypeScript modules
+/// the package imports: two, so that a map that does not show the comments
+/// does not carry them.
+fn style_file_schema_modules() -> [(&'static str, String); 2] {
+    let header = "// Written by crates/core-sync from ImmersiveMapCore's crates/map-style-file, the .imstyle\n// schema. Change the schema there, never here.\n";
+    [
+        (
+            "src/style-file/schema.ts",
+            format!("{header}import type {{ StyleFileSchema }} from \"./schema-types.ts\";\n\nexport const styleFileSchema: StyleFileSchema = {};\n", map_style_file::schema_json()),
+        ),
+        (
+            "src/style-file/schema-docs.ts",
+            format!("{header}import type {{ StyleFileSchemaDocs }} from \"./schema-types.ts\";\n\n/** The comments of the .imstyle schema, the engine's documentation of every setting: for an editor. */\nexport const styleFileSchemaDocs: StyleFileSchemaDocs = {};\n", map_style_file::schema_docs_json()),
+        ),
+    ]
 }
 
 #[derive(PartialEq)]
@@ -106,6 +125,11 @@ fn main() -> ExitCode {
     for asset in map_assets::ASSETS {
         core.insert(format!("assets/{}", asset.name), asset.bytes);
     }
+    for (path, module) in style_file_schema_modules() {
+        core.insert(path.into(), Box::leak(module.into_boxed_str()).as_bytes());
+    }
+    core.insert("src/style-file/testdata/example.imstyle".into(), map_style_file::example::FILE);
+    core.insert("src/style-file/testdata/example.json".into(), map_style_file::example::PATCH.as_bytes());
     // What is here and the core no longer has: every `.wgsl` under src, and
     // the assets the last sync wrote (the package's own assets are not the core's).
     let mut present = Vec::new();
@@ -114,7 +138,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let mut extra: Vec<String> = present.iter().map(|file| relative_path(&package, file)).filter(|path| !core.contains_key(path)).collect();
-    extra.extend(synced.keys().filter(|path| path.starts_with("assets/") && !core.contains_key(*path) && package.join(path).is_file()).cloned());
+    extra.extend(synced.keys().filter(|path| (path.starts_with("assets/") || path.starts_with("src/style-file/")) && !core.contains_key(*path) && package.join(path).is_file()).cloned());
     let changed: Vec<&String> = core.iter().filter(|(path, bytes)| fs::read(package.join(path)).ok().as_deref() != Some(**bytes)).map(|(path, _)| path).collect();
 
     if mode == Mode::Check {
@@ -128,7 +152,7 @@ fn main() -> ExitCode {
         for path in &extra {
             eprintln!("not a file of the core: {path}");
         }
-        eprintln!("The shaders and these assets come from ImmersiveMapCore (crates/map-shaders, crates/map-assets). Change one there, with a [patch] in Cargo.toml naming your checkout, then run `npm run core`.");
+        eprintln!("The shaders, these assets and the .imstyle schema come from ImmersiveMapCore (crates/map-shaders, crates/map-assets, crates/map-style-file). Change one there, with a [patch] in Cargo.toml naming your checkout, then run `npm run core`.");
         return ExitCode::FAILURE;
     }
 
@@ -141,7 +165,7 @@ fn main() -> ExitCode {
         for path in &kept {
             eprintln!("changed here, not in the core: {path}");
         }
-        eprintln!("Nothing was written: these copies are not what the last sync wrote, and git does not keep them. Make the change in ImmersiveMapCore (crates/map-shaders, crates/map-assets), with a [patch] in Cargo.toml naming your checkout, or run `npm run core -- --force` to discard it.");
+        eprintln!("Nothing was written: these copies are not what the last sync wrote, and git does not keep them. Make the change in ImmersiveMapCore (crates/map-shaders, crates/map-assets, crates/map-style-file), with a [patch] in Cargo.toml naming your checkout, or run `npm run core -- --force` to discard it.");
         return ExitCode::FAILURE;
     }
 

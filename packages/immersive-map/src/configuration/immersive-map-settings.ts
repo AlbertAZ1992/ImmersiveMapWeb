@@ -58,6 +58,8 @@ import {
 } from "./view-settings.ts";
 import type { ControlsSettings, DebugSettings, PostProcessingSettings, RenderLoopSettings, ViewReuseSettings } from "./view-settings.ts";
 import { zoomCurve } from "./zoom-curve.ts";
+import { decodeStyleFile, diffSettingsData, encodeStyleFile, mergeSettingsData } from "../style-file/codec.ts";
+import { immersiveMapVersion } from "../version.ts";
 import type { ZoomCurveInput } from "./zoom-curve.ts";
 
 /**
@@ -250,6 +252,34 @@ export class ImmersiveMapSettings {
   static from(data: ImmersiveMapSettingsData | ImmersiveMapSettings): ImmersiveMapSettings {
     return data instanceof ImmersiveMapSettings ? data : new ImmersiveMapSettings(data);
   }
+
+  /**
+   * The settings of an .imstyle file, the one file the studio
+   * (immersivemap.dev/studio/) makes: the settings it holds over the
+   * defaults. Throws a `StyleFileError` for bytes that are not a style file,
+   * a later layout, or values out of their range, each problem with its path.
+   *
+   * ```ts
+   * const response = await fetch("/styles/evening.imstyle");
+   * const settings = ImmersiveMapSettings.fromStyleFile(await response.arrayBuffer());
+   * ```
+   *
+   * `readStyleFile` lays one over other settings and gives the assets too.
+   */
+  static fromStyleFile(bytes: Uint8Array | ArrayBuffer): ImmersiveMapSettings {
+    const contents = decodeStyleFile(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    return new ImmersiveMapSettings(mergeSettingsData(ImmersiveMapSettings.default.data, contents.patch));
+  }
+
+  /**
+   * The settings as an .imstyle file: those that differ from the defaults.
+   * Throws a `StyleFileError` for a value out of its range.
+   * `writeStyleFile` writes them over other settings, with assets.
+   */
+  toStyleFile(): Uint8Array {
+    return encodeStyleFile({ engineVersion: immersiveMapVersion, patch: diffSettingsData(ImmersiveMapSettings.default.data, this.data), assets: [] });
+  }
+
 
   /** The settings as plain data (`data`). */
   toData(): ImmersiveMapSettingsData {

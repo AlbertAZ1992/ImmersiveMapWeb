@@ -79,6 +79,8 @@ export type { SceneModelOrientation, SceneModelPathAnimationCompletion, SceneMod
 export type { ImmersiveMapSceneModelTapEvent } from "./scene-models/immersive-map-scene-model-tap-event.ts";
 export { SceneModelAssetLoadError } from "./scene-models/asset/scene-model-asset-data.ts";
 export * from "./configuration/index.ts";
+export * from "./style-file/index.ts";
+export { immersiveMapVersion } from "./version.ts";
 // Types the public API takes and returns: paths for flights and model
 // animations, follow options, and what the relief reports around the camera.
 export { ImmersiveMapGeoPath, type GeoPathAltitudes } from "./geo/immersive-map-geo-path.ts";

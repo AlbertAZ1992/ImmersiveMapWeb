@@ -41,7 +41,18 @@ ImmersiveMap Web is a **WebGPU map** rendering engine for **web pages**, written
 
 ## Features
 
-Built-in Protomaps vector tiles, your own tiles by address or from a PMTiles archive, offline maps from a PMTiles file your own site serves, a globe that unrolls into a flat map, terrain relief, map styling and colors, your own data as layers (GeoJSON zones, lines and points), DOM annotations, pins that make room for each other, a tile grid your users pick XYZ tiles on, 3D scene models (glTF, GLB and OBJ), 3D building models from a PMTiles model archive, tour video export.
+Built-in Protomaps vector tiles, your own tiles by address or from a PMTiles archive, offline maps from a PMTiles file your own site serves, a globe that unrolls into a flat map, terrain relief, map styling and colors, your own data as layers (GeoJSON zones, lines and points), DOM annotations, pins that make room for each other, a tile grid your users pick XYZ tiles on, 3D scene models (glTF, GLB and OBJ), 3D building models from a PMTiles model archive, tour video export, the whole look and every setting of the map in one style file.
+
+## Style Files
+
+Every setting of the map, its colours and labels, the fog, the light, the relief and the buildings, fits in one `.imstyle` file. Make one by eye in the [studio](https://immersivemap.dev/studio/), where each change is drawn on a live map, and give it to the engine whole:
+
+```ts
+const settings = ImmersiveMapSettings.fromStyleFile(await (await fetch("/styles/evening.imstyle")).arrayBuffer());
+const map = await ImmersiveMap.create({ container, settings });
+```
+
+The file holds what differs from the defaults, and the engine checks every value against its range as it reads it. Its schema is protobuf, kept in [ImmersiveMapCore](https://github.com/artembobkin/ImmersiveMapCore) (`crates/map-style-file`).
 
 ## Map Data
 
