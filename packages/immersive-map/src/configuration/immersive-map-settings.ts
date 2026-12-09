@@ -863,6 +863,18 @@ export class ImmersiveMapSettings {
   }
 
   /**
+   * Shifts the tile zoom level chosen for a given camera zoom (`+1` for 512px
+   * OpenMapTiles pyramids so `z14` street tiles load from camera zoom `13.0+`).
+   */
+  tileZoomBias(zoomBias: number): ImmersiveMapSettings {
+    const bias = Number.isFinite(zoomBias) ? zoomBias : 0;
+    const { zoomBias: _prev, ...rest } = this.data.tiles.coverage;
+    return this.withTiles({
+      coverage: bias === 0 ? rest : { ...rest, zoomBias: bias },
+    });
+  }
+
+  /**
    * The settings with the tile source's depth, an archive's as last read
    * from its header (`tileSourceDepth`), which `resolvedMaximumZoomLevel` plans by, null while it was never read.
    * Every path that builds a map from settings passes them through here.

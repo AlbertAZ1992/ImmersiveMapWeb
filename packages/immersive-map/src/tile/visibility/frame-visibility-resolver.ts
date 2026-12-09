@@ -74,7 +74,11 @@ export class FrameVisibilityResolver {
     // zoom follows the ground under the point it looks at, and a coverage
     // planned by it would reshuffle its rings with every slope a drag
     // crosses (`CameraStateController.planningZoom`).
-    const zoomPlan = TileCoverageZoomPolicy.resolve(cameraFrameState.planningZoom, resolvedPresentation.renderSurfaceMode, resolvedMaximumZoomLevel(coverage));
+    const zoomPlan = TileCoverageZoomPolicy.resolve(
+      cameraFrameState.planningZoom + (coverage.zoomBias ?? 0),
+      resolvedPresentation.renderSurfaceMode,
+      resolvedMaximumZoomLevel(coverage),
+    );
     // The frame is drawn by the rules of the set its planning zoom falls in.
     // Not the target zoom: that stops at the tileset's deepest zoom, and a
     // set starting past it would never be reached.

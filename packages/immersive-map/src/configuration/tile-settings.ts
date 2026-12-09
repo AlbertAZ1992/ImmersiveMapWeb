@@ -38,6 +38,12 @@ export interface CoverageSettings {
    * stand-ins cover a loading tile, and their tiles cost far more.
    */
   readonly rasterBandMarginShare: number;
+  /**
+   * Optional offset added to the planning zoom when choosing which tile zoom
+   * level to fetch (`+1` for 512px-authored OpenMapTiles sources whose `z14`
+   * tiles are authored for camera zoom `13+`).
+   */
+  readonly zoomBias?: number | undefined;
 }
 
 /** The depth a map plans by before its archive's header was ever read: the hosted archive's. */
