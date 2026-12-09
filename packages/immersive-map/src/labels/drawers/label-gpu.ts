@@ -8,9 +8,11 @@
  * screen labels, the world pipelines of the labels painted on the map, and
  * the per-frame buffers the screen label shaders read.
  *
- * The atlases are lossless WebP decoded by `createImageBitmap` with no
- * premultiplication and no colour conversion:
- * every channel of a distance field is significant.
+ * The baked atlases are lossless WebP decoded by `createImageBitmap` with
+ * no premultiplication and no colour conversion: every channel of a
+ * distance field is significant. With the system's glyphs
+ * (`SystemGlyphAtlas`) both weights are read from its one texture of one
+ * channel, and the text's pipelines are told so.
  */
 
 import { RenderCamera } from "../../camera/render-camera.ts";
@@ -81,6 +83,12 @@ export interface LabelGpuContext {
   readonly tileFrameLayout: GPUBindGroupLayout;
   /** The draw-parameter layout (B6), group 1 of every label pipeline. */
   readonly drawLayout: GPUBindGroupLayout;
+  /**
+   * The atlas of the system's glyphs, where the text is drawn from it: its
+   * texture, kept by its owner, and the width of its distance range in
+   * texels. Left out, the text is drawn from the baked atlases.
+   */
+  readonly systemGlyphs?: { readonly texture: GPUTexture; readonly distanceRange: number } | undefined;
 }
 
 export type ScreenLabelPipeline = "text" | "roadText" | "poi" | "routeShield";
@@ -110,7 +118,7 @@ export class LabelGpu {
   /** The atlas bind groups (group 2): the bold and thin fonts and the POI sprites. */
   readonly atlasGroups: Readonly<Record<LabelFontWeight | "poi", GPUBindGroup>>;
   private readonly textures: GPUTexture[];
-  /** The bold font's atlas, which the tile grid writes its texts from too. */
+  /** The baked bold font's atlas, which the tile grid writes its texts from. */
   readonly boldAtlas: GPUTexture;
   private readonly screenPipelines: Map<ScreenLabelPipeline, GPURenderPipeline>;
   private readonly surfacePipelines: Map<SurfaceLabelSurface, GPURenderPipeline>;
@@ -128,7 +136,7 @@ export class LabelGpu {
   private constructor(
     private readonly device: GPUDevice,
     layouts: { frame: GPUBindGroupLayout; texture: GPUBindGroupLayout; draw: GPUBindGroupLayout; scene: GPUBindGroupLayout },
-    textures: { bold: GPUTexture; thin: GPUTexture; poi: GPUTexture },
+    textures: { bold: GPUTexture; thin: GPUTexture | undefined; poi: GPUTexture; system: GPUTexture | undefined },
     screenPipelines: Map<ScreenLabelPipeline, GPURenderPipeline>,
     surfacePipelines: Map<SurfaceLabelSurface, GPURenderPipeline>,
   ) {
@@ -139,14 +147,20 @@ export class LabelGpu {
     this.fallbackDepth = device.createTexture({ label: "road label scene fallback", size: [1, 1], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING });
     this.textureLayout = layouts.texture;
     this.drawLayout = layouts.draw;
-    this.textures = [textures.bold, textures.thin, textures.poi];
+    // The system's atlas is its owner's to destroy.
+    this.textures = [textures.bold, textures.thin, textures.poi].filter((texture) => texture !== undefined);
     this.boldAtlas = textures.bold;
     this.screenPipelines = screenPipelines;
     this.surfacePipelines = surfacePipelines;
     const sampler = device.createSampler({ label: "label atlas", magFilter: "linear", minFilter: "linear" });
     const group = (texture: GPUTexture, label: string) =>
       device.createBindGroup({ label, layout: layouts.texture, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: sampler }] });
-    this.atlasGroups = { bold: group(textures.bold, "label atlas bold"), thin: group(textures.thin, "label atlas thin"), poi: group(textures.poi, "poi sprites") };
+    const system = textures.system === undefined ? undefined : group(textures.system, "label glyph atlas");
+    this.atlasGroups = {
+      bold: system ?? group(textures.bold, "label atlas bold"),
+      thin: system ?? group(textures.thin ?? textures.bold, "label atlas thin"),
+      poi: group(textures.poi, "poi sprites"),
+    };
     this.frameUniform = device.createBuffer({ label: "label frame", size: LABEL_FRAME_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.labelBuffer = this.storage("label records", 32 * 1024);
     this.roadGlyphBuffer = this.storage("road glyph records", 32 * 1024);
@@ -178,6 +192,11 @@ export class LabelGpu {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
       ],
     });
+    // The text's fragment stages read the atlas the glyphs are in (label-text.wgsl, surface-label.wgsl).
+    const system = context.systemGlyphs;
+    const textConstants: Record<string, number> | undefined = system === undefined ? undefined : { kLabelDistanceRange: system.distanceRange, kLabelFieldChannels: 1 };
+    const surfaceConstants: Record<string, number> | undefined =
+      system === undefined ? undefined : { kSurfaceLabelDistanceRange: system.distanceRange, kSurfaceLabelFieldChannels: 1 };
     const screenModule = device.createShaderModule({ label: "labels", code: labelText });
     const screenLayout = device.createPipelineLayout({ label: "labels", bindGroupLayouts: [frame, context.drawLayout, texture, scene] });
     // The overlay pass: one sample, its own depth (frame-engine.ts).
@@ -187,7 +206,12 @@ export class LabelGpu {
           label: `labels ${name}`,
           layout: screenLayout,
           vertex: { module: screenModule, entryPoint: vertex, buffers: [labelVertexBuffer] },
-          fragment: { module: screenModule, entryPoint: fragment, targets: [{ format: context.colorFormat, blend: labelBlend }] },
+          fragment: {
+            module: screenModule,
+            entryPoint: fragment,
+            targets: [{ format: context.colorFormat, blend: labelBlend }],
+            ...(textConstants !== undefined && (name === "text" || name === "roadText") ? { constants: textConstants } : {}),
+          },
           primitive: { topology: "triangle-list" },
           depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less-equal" },
         })
@@ -201,7 +225,12 @@ export class LabelGpu {
           label: `surface labels ${name}`,
           layout: surfaceLayout,
           vertex: { module: surfaceModule, entryPoint: vertex, buffers: [surfaceVertexBuffer] },
-          fragment: { module: surfaceModule, entryPoint: "surfaceLabelFragment", targets: [{ format: context.colorFormat, blend: labelBlend }] },
+          fragment: {
+            module: surfaceModule,
+            entryPoint: "surfaceLabelFragment",
+            targets: [{ format: context.colorFormat, blend: labelBlend }],
+            ...(surfaceConstants !== undefined ? { constants: surfaceConstants } : {}),
+          },
           // Every glyph is counter-clockwise in render space and neither surface's projection mirrors: culling the back faces removes the far side of the planet.
           primitive: { topology: "triangle-list", frontFace: "ccw", cullMode: "back" },
           depthStencil: { format: context.depthStencilFormat, depthWriteEnabled: false, depthCompare: "less" },
@@ -210,7 +239,8 @@ export class LabelGpu {
         .then((pipeline) => [name, pipeline]);
     const [bold, thin, poi, screenPipelines, surfacePipelines] = await Promise.all([
       loadLabelAtlasTexture(device, labelAtlasAssets.bold, "label atlas bold"),
-      loadLabelAtlasTexture(device, labelAtlasAssets.thin, "label atlas thin"),
+      // The thin atlas is the baked text's alone. The bold one is the tile grid's too.
+      system === undefined ? loadLabelAtlasTexture(device, labelAtlasAssets.thin, "label atlas thin") : undefined,
       loadLabelAtlasTexture(device, labelAtlasAssets.poi, "poi sprites"),
       Promise.all([
         screen("text", "labelVertex", "labelTextFragment"),
@@ -220,7 +250,7 @@ export class LabelGpu {
       ]),
       Promise.all([surface("flat", "surfaceLabelFlatVertex"), surface("sphere", "surfaceLabelSphereVertex"), surface("morph", "surfaceLabelMorphVertex")]),
     ]);
-    return new LabelGpu(device, { frame, texture, draw: context.drawLayout, scene }, { bold, thin, poi }, new Map(screenPipelines), new Map(surfacePipelines));
+    return new LabelGpu(device, { frame, texture, draw: context.drawLayout, scene }, { bold, thin, poi, system: system?.texture }, new Map(screenPipelines), new Map(surfacePipelines));
   }
 
   screenPipeline(name: ScreenLabelPipeline): GPURenderPipeline {

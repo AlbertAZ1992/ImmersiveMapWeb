@@ -4,6 +4,7 @@
 /** Messages between the map's loader and its tile workers. */
 
 import type { GroundReliefEncoding } from "../configuration/terrain-source.ts";
+import type { SystemGlyph, SystemGlyphPicture } from "../labels/glyphs/system-glyph.ts";
 import type { ArchiveFailure } from "../tile/loading/archive-client.ts";
 import type { DownloadFailure } from "../tile/loading/download-failure.ts";
 import type { TileAddresses } from "../tile/loading/tile-address-client.ts";
@@ -31,12 +32,18 @@ export interface WorkerSetup {
   cache: { namespace: string; byteQuota: number; timeToLive: number; sourceRevision: string } | undefined;
   /** What the parser is told, structured-cloneable (the Swift `TileParseOptions` and the style). */
   parse: unknown;
+  /** Where the glyphs of the names come from: the system's fonts through the worker's canvas, or the baked atlases. */
+  glyphs: "system" | "baked";
 }
 
 /** The archive a worker reads a directory of. */
 export type DirectorySource = "archive" | "overview";
 
-/** A tile's prepared form: the arena (its GPU bytes) and its CPU metadata. */
+/**
+ * A tile's prepared form: the arena (its GPU bytes) and its CPU metadata.
+ * With the system's glyphs the metadata carries `glyphTexts` too, the
+ * pieces of text the tile's glyphs name by number (`system-glyph.ts`).
+ */
 export interface PreparedTilePayload {
   arena: ArrayBuffer;
   meta: unknown;
@@ -55,6 +62,8 @@ export type ToWorker =
   | { type: "remove"; tile: Tile }
   /** A terrain tile at `url` (the template already filled in), decoded by `encoding`. `source` names its template for the console. */
   | { type: "terrain"; id: number; tile: Tile; url: string; encoding: GroundReliefEncoding; source: string }
+  /** The pictures of glyphs the atlas does not have yet, drawn by the worker's canvas. */
+  | { type: "glyphs"; id: number; glyphs: SystemGlyph[] }
   | { type: "cancel"; id: number };
 
 export type FromWorker =
@@ -68,6 +77,8 @@ export type FromWorker =
   | { type: "download"; id: number; result: { ok: true; handle: number; etag: string | undefined; bytes: number } | { ok: false; failure: DownloadFailure } }
   | { type: "prepare"; id: number; prepared: PreparedTilePayload | undefined; timings: { parse: number } }
   | { type: "terrain"; id: number; result: TerrainLoadResult }
+  /** The pictures, in the order of the glyphs asked for. */
+  | { type: "glyphs"; id: number; pictures: SystemGlyphPicture[] }
   | { type: "saved"; tile: Tile }
   /** The archive's deepest zoom, read from its header once a session, at the first download. */
   | { type: "archiveDepth"; maxZoom: number }

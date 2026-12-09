@@ -14,7 +14,8 @@
  * The relief's terrain tiles are fetched and decoded here too (in Wasm), their heights sent back as transferred half floats.
  */
 
-import init, { Archive, decodeTerrainTile, LocateKind, TileParser as TileParser_ } from "../wasm/worker_wasm/worker_wasm.js";
+import init, { Archive, decodeTerrainTile, glyphDistanceField, LocateKind, TileParser as TileParser_ } from "../wasm/worker_wasm/worker_wasm.js";
+import type { SystemGlyph } from "../labels/glyphs/system-glyph.ts";
 import { type ArchiveDirectoryReader, ArchiveFailure, type ArchiveModule, type ArchiveRange, PMTilesArchiveClient } from "../tile/loading/archive-client.ts";
 import { TileArchiveVersion } from "../tile/loading/archive-version.ts";
 import { openPreparedTileDatabase, PreparedTileDiskCache } from "../tile/loading/prepared-tile-cache.ts";
@@ -24,6 +25,7 @@ import { OverviewTileSource } from "../tile/overview/overview-tile-source.ts";
 import { fetchTerrainTile, type TerrainDecode } from "../tile/relief/store/terrain-fetch.ts";
 import type { Tile } from "../tile/tile.ts";
 import type { DirectorySource, FromWorker, PreparedTilePayload, ToWorker, WorkerArchives, WorkerSetup } from "./protocol.ts";
+import { SystemGlyphCanvas } from "./system-glyph-canvas.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -41,12 +43,17 @@ interface TileParser {
  * receives a structured object.
  */
 class ArenaParser implements TileParser {
-  constructor(private readonly parser: TileParser_) {}
+  constructor(
+    private readonly parser: TileParser_,
+    /** Whether the names are set with the system's glyphs, whose pieces of text go with the tile. */
+    private readonly systemGlyphs: boolean,
+  ) {}
 
   parse(bytes: Uint8Array, tile: Tile): PreparedTilePayload {
     const parsed = this.parser.parse(bytes, tile.z, tile.x, tile.y);
     const arena = parsed.takeArena();
-    const meta: unknown = JSON.parse(parsed.meta);
+    const meta = JSON.parse(parsed.meta) as Record<string, unknown>;
+    if (this.systemGlyphs) meta.glyphTexts = parsed.takeGlyphTexts();
     parsed.free();
     return { arena: arena.buffer as ArrayBuffer, meta };
   }
@@ -58,6 +65,8 @@ interface State {
   cache: PreparedTileDiskCache<unknown> | undefined;
   version: TileArchiveVersion | undefined;
   parser: TileParser;
+  /** The canvas the system's glyphs are measured and drawn with, none with the baked atlases. */
+  glyphCanvas: SystemGlyphCanvas | undefined;
 }
 
 /** What the worker has once it has started: the Wasm module and the archives, their indexes on the way. */
@@ -120,7 +129,10 @@ async function initialize(setup: WorkerSetup): Promise<State> {
   if (started === undefined) throw new Error("the tile worker was not started");
   const { downloader, overview, remote, tileId } = await started;
   // The parser's configuration is JSON (the Swift `TileParseOptions`, the theme, the label language and glyphs).
-  const parser = new TileParser_(typeof setup.parse === "string" ? setup.parse : JSON.stringify(setup.parse ?? {}));
+  const config = typeof setup.parse === "string" ? setup.parse : JSON.stringify(setup.parse ?? {});
+  const glyphCanvas = setup.glyphs === "system" ? new SystemGlyphCanvas() : undefined;
+  // The canvas is the parser's host by its methods (crates/worker-wasm `GlyphHost`).
+  const parser = glyphCanvas === undefined ? new TileParser_(config) : TileParser_.withSystemGlyphs(config, glyphCanvas);
   let cache: PreparedTileDiskCache<unknown> | undefined;
   let version: TileArchiveVersion | undefined;
   let available: [string, number][] | undefined;
@@ -137,7 +149,7 @@ async function initialize(setup: WorkerSetup): Promise<State> {
     }
   }
   post({ type: "ready", available });
-  return { downloader, overview, cache, version, parser: new ArenaParser(parser) };
+  return { downloader, overview, cache, version, parser: new ArenaParser(parser, glyphCanvas !== undefined), glyphCanvas };
 }
 
 /** Asks the archive for its ETag once a session: a map whose tiles are all on disk downloads nothing. */
@@ -255,6 +267,14 @@ async function terrain(id: number, message: Extract<ToWorker, { type: "terrain" 
   post({ type: "terrain", id, result }, result.kind === "heights" ? [result.halves.buffer] : []);
 }
 
+/** The pictures of glyphs the main thread's atlas lacks, sent back as transferred buffers. */
+async function drawGlyphs(id: number, glyphs: SystemGlyph[]): Promise<void> {
+  const s = await state;
+  if (s.glyphCanvas === undefined) throw new Error("the tile worker does not draw glyphs");
+  const pictures = s.glyphCanvas.draw(glyphs, glyphDistanceField);
+  post({ type: "glyphs", id, pictures }, pictures.map((picture) => picture.pixels.buffer));
+}
+
 function run(id: number, work: (signal: AbortSignal) => Promise<void>): void {
   const controller = new AbortController();
   inFlight.set(id, controller);
@@ -298,6 +318,9 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
       break;
     case "terrain":
       run(message.id, (signal) => terrain(message.id, message, signal));
+      break;
+    case "glyphs":
+      run(message.id, () => drawGlyphs(message.id, message.glyphs));
       break;
     case "release":
       downloads.delete(message.handle);

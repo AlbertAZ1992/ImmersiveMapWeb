@@ -65,6 +65,15 @@ const edgeRadius = params.get("edgeRadius");
 if (edgeRadius !== null) settings = settings.edit((s) => void (s.mapStyle.theme.features.buildingEdgeRadius = Number(edgeRadius)));
 const shadowResolution = params.get("shadowResolution");
 if (shadowResolution) settings = settings.edit((s) => void (s.scene.shadows.mapResolution = Number(shadowResolution)));
+// The names: `language=zh` writes them in a language, `fallback=localFirst`
+// shows the local name where there is none in it, `glyphs=baked` draws them
+// with the package's atlases in place of the system's fonts.
+const language = params.get("language");
+const fallback = params.get("fallback");
+const glyphs = params.get("glyphs");
+if (language) settings = settings.labelSettings({ language });
+if (fallback === "localFirst" || fallback === "international") settings = settings.labelSettings({ fallbackPolicy: fallback });
+if (glyphs === "baked" || glyphs === "system") settings = settings.labelSettings({ glyphs });
 const terrain = params.get("terrain");
 if (terrain) settings = settings.terrain(ImmersiveMapTerrainSource.make({ tileURLTemplate: terrain, encoding: "terrarium", credit: null }));
 const archive = params.get("archive");

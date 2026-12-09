@@ -39,7 +39,7 @@ describe("surface-label.wgsl", () => {
   });
 
   test("the atlas range and the real depth scale match the CPU's", () => {
-    expect(source).toContain("const kSurfaceLabelDistanceRange: f32 = 24.0;");
+    expect(source).toContain("override kSurfaceLabelDistanceRange: f32 = 24.0;");
     expect(source).toContain("const kSurfaceLabelRealDepthScale: f32 = 1.0 - 1536.0 * 3.2e-6;");
     expect([GlobeSurfaceDepthRank.realGeometryRank, GlobeSurfaceDepthRank.layerDepthStep]).toEqual([1536, 3.2e-6]);
     expect(source, "the label's own depth from the record").toContain("draw.screen.w");

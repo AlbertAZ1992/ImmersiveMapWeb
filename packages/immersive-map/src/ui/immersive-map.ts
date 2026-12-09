@@ -68,6 +68,9 @@ import { cameraPositionFromOption, type FrameEvent, type ImmersiveMapCameraOptio
 import { RenderLoopDriver } from "./render-loop-pacing.ts";
 import type { CameraFrameState } from "../camera/frame-camera-state-resolver.ts";
 import { LabelGpu } from "../labels/drawers/label-gpu.ts";
+import { SYSTEM_GLYPH_DISTANCE_RANGE, SYSTEM_GLYPH_EM_TEXELS } from "../labels/glyphs/system-glyph.ts";
+import { SystemGlyphAtlas, type SystemGlyphLease } from "../labels/glyphs/system-glyph-atlas.ts";
+import { resolvedLabelGlyphs } from "../configuration/label-settings.ts";
 import { BaseLabelPrepare, type LabelFrameInput } from "../labels/subsystems/base-label-prepare.ts";
 import { type LabelDrawFrame, ScreenLabelSubsystem, type SurfaceLabelFrame, SurfaceLabelSubsystem } from "../labels/subsystems/label-render-subsystems.ts";
 import { labelOpacityFrame } from "../style/theme.ts";
@@ -380,6 +383,10 @@ export class ImmersiveMapRenderer {
   private pinsRenderer: PinsRenderer | undefined;
   /** The label atlases' texels per em and the tile grid's glyphs, once the atlases' metrics are read. */
   private atlasEmTexels: { readonly bold: number; readonly thin: number } = { bold: 1, thin: 1 };
+  /** The glyphs each prepared tile holds in the atlas, from their placing to its upload. */
+  private readonly glyphLeases = new Map<PreparedTilePayload, SystemGlyphLease>();
+  /** The glyphs each tile on the GPU holds in the atlas, given back when it goes. */
+  private readonly tileGlyphs = new Map<MapTile, SystemGlyphLease>();
   private tileGridAtlas: TileGridAtlas | undefined;
   private readonly pinSelection: PinSelection;
   private readonly pinTapListeners = new Set<(event: ImmersiveMapPinTapEvent) => void>();
@@ -463,6 +470,7 @@ export class ImmersiveMapRenderer {
     for (const loading of [workers.ready, pinShapeLoading, gpuLoading, atlasMetricsLoading]) loading.catch(() => undefined);
     let map: ImmersiveMapRenderer | undefined;
     let labelGpuLoading: Promise<LabelGpu> | undefined;
+    let glyphAtlas: SystemGlyphAtlas | undefined;
     let pinsLoading: Promise<PinResources> | undefined;
     try {
       // All a first frame needs: the device and the frame Wasm module (the planner).
@@ -473,9 +481,17 @@ export class ImmersiveMapRenderer {
       const spherePipelines = new SphereTilePipelines(pipelineContext, pipelines, gpu.capabilities.clipDistances);
       const standingPipelines = new StandingPipelines(pipelineContext, pipelines.drawLayout);
       const rasterPipeline = RasterTilePipeline.start(pipelineContext, pipelines, settings.tiles.rasterization, gpu.capabilities.clipDistances);
+      // The atlas the system's glyphs are drawn into as the map shows them, none with the baked glyphs.
+      glyphAtlas = settings.data.labels.isEnabled && resolvedLabelGlyphs(settings.data.labels.glyphs) === "system" ? new SystemGlyphAtlas(gpu.device) : undefined;
       // The labels' atlases and pipelines, none with the labels off.
       labelGpuLoading = settings.data.labels.isEnabled
-        ? LabelGpu.create({ ...pipelineContext, clipDistances: gpu.capabilities.clipDistances, tileFrameLayout: pipelines.frameLayout, drawLayout: pipelines.drawLayout })
+        ? LabelGpu.create({
+            ...pipelineContext,
+            clipDistances: gpu.capabilities.clipDistances,
+            tileFrameLayout: pipelines.frameLayout,
+            drawLayout: pipelines.drawLayout,
+            systemGlyphs: glyphAtlas === undefined ? undefined : { texture: glyphAtlas.texture, distanceRange: SYSTEM_GLYPH_DISTANCE_RANGE },
+          })
         : undefined;
       // What a tile is drawn by and prepared by, compiling and loading while the first frames are drawn.
       const tilesReady = Promise.all([
@@ -490,7 +506,7 @@ export class ImmersiveMapRenderer {
       // The pins' pipelines, compiling too: the pins are drawn from the frame they are there.
       pinsLoading = pinShapeLoading.then(async (shape) => ({ gpu: await PinsGpu.create(gpu, settings.pins, shape), shape }));
       pinsLoading.catch(() => undefined);
-      map = new ImmersiveMapRenderer(options, settings, gpu, pipelines, spherePipelines, standingPipelines, rasterPipeline, sampleCount, workers, glyphsLoading, labelGpuLoading, tilesReady, atlasMetricsLoading, pinsLoading);
+      map = new ImmersiveMapRenderer(options, settings, gpu, pipelines, spherePipelines, standingPipelines, rasterPipeline, sampleCount, workers, glyphsLoading, labelGpuLoading, tilesReady, atlasMetricsLoading, pinsLoading, glyphAtlas);
       return map;
     } catch (error) {
       if (map) map.destroy();
@@ -499,6 +515,7 @@ export class ImmersiveMapRenderer {
         void gpuLoading.then((gpu) => gpu.device.destroy(), () => undefined);
         // The atlases a renderer never took.
         void labelGpuLoading?.then((labelGpu) => labelGpu.destroy(), () => undefined);
+        glyphAtlas?.destroy();
         void pinsLoading?.then((pins) => pins.gpu.destroy(), () => undefined);
       }
       throw error;
@@ -521,6 +538,8 @@ export class ImmersiveMapRenderer {
     tilesReady: Promise<unknown>,
     atlasMetricsLoading: Promise<LabelAtlasMetrics>,
     pinsLoading: Promise<PinResources>,
+    /** The atlas of the system's glyphs, where the names are drawn with them. */
+    private readonly glyphAtlas: SystemGlyphAtlas | undefined,
   ) {
     this.currentSettings = settings;
     this.workerCount = options.workers ?? defaultWorkerCount();
@@ -675,7 +694,8 @@ export class ImmersiveMapRenderer {
     // they arrive, before any tile lands (`ready`).
     // The glyphs' metrics first: the names are laid out by them, and the tile grid's texts.
     const metricsRead = atlasMetricsLoading.then((metrics) => {
-      this.atlasEmTexels = metrics.emTexels;
+      // The names' glyphs are the system's atlas's where the map draws with it.
+      this.atlasEmTexels = this.glyphAtlas === undefined ? metrics.emTexels : { bold: SYSTEM_GLYPH_EM_TEXELS, thin: SYSTEM_GLYPH_EM_TEXELS };
       this.tileGridAtlas = metrics.tileGrid;
       if (!this.destroyed) this.loop.requestFrame("externalStateChanged");
     });
@@ -872,6 +892,14 @@ export class ImmersiveMapRenderer {
     this.loader.onFrameNeeded = () => this.loop.requestFrame("tileRetryDue");
     workers.onParsed = (tile, timings) => this.parseTimes.set(tileKey(tile), timings.parse);
     workers.materialize = (tile, prepared) => this.materialize(tile, prepared);
+    const glyphAtlas = this.glyphAtlas;
+    if (glyphAtlas !== undefined) {
+      glyphAtlas.draw = (glyphs) => workers.drawGlyphs(glyphs);
+      // A tile's glyphs are in the atlas, and its vertices at them, before it is uploaded.
+      workers.placeGlyphs = async (prepared) => {
+        this.glyphLeases.set(prepared, await glyphAtlas.place(prepared));
+      };
+    }
     this.store = new TileWorkingSetStore<MapTile>({
       byteSize: (resident) => resident.gpu.byteLength,
       trace: (event) => {
@@ -1229,7 +1257,7 @@ export class ImmersiveMapRenderer {
     this.reliefGpu.destroy();
     this.workingSet.evict();
     this.workers.destroy();
-    for (const tile of this.gpuTiles.values()) tile.gpu.buffer.destroy();
+    for (const tile of this.gpuTiles.values()) this.destroyTile(tile);
     this.gpuTiles.clear();
     this.parseTimes.clear();
     this.tileState = { ...this.tileState, placements: [] };
@@ -1247,6 +1275,7 @@ export class ImmersiveMapRenderer {
     this.globeCaps.destroy();
     this.labelPrepare?.reset();
     this.labelGpu?.destroy();
+    this.glyphAtlas?.destroy();
     this.layerRuntime.destroy();
     this.tileGridRuntime.destroy();
     this.models.destroy();
@@ -1716,17 +1745,24 @@ export class ImmersiveMapRenderer {
 
   /** A prepared tile into GPU state and into the store, on the main thread (the loader's materialize stage). */
   private materialize(tile: Tile, prepared: PreparedTilePayload): "materialized" | "imageUnreadable" | "allocationOrStoreFailed" {
+    // The tile's hold of its glyphs, taken as they were placed.
+    const glyphs = this.glyphLeases.get(prepared);
+    this.glyphLeases.delete(prepared);
     if (this.destroyed) return "allocationOrStoreFailed";
     const key = tileKey(tile);
     const parseMilliseconds = this.parseTimes.get(key);
     this.parseTimes.delete(key);
     const resident = makeMapTile(this.gpu.device, this.pipelines.stylesLayout, tile, prepared.arena, prepared.meta);
-    if (resident === undefined) return "imageUnreadable";
+    if (resident === undefined) {
+      if (glyphs !== undefined) this.glyphAtlas?.release(glyphs);
+      return "imageUnreadable";
+    }
+    if (glyphs !== undefined) this.tileGlyphs.set(resident, glyphs);
     this.store.insert(resident);
     const replaced = this.gpuTiles.get(key);
     this.gpuTiles.set(key, resident);
     // The tile it replaces may have been drawn by the last frame: WebGPU keeps it alive until that work completes.
-    replaced?.gpu.buffer.destroy();
+    if (replaced !== undefined) this.destroyTile(replaced);
     this.loop.requestFrame("tileAvailable");
     if (this.tileListeners.size > 0) {
       const event: TileLoadedEvent = { tile, gpuBytes: resident.gpu.byteLength, parseMilliseconds };
@@ -1747,9 +1783,18 @@ export class ImmersiveMapRenderer {
     const residents = this.store.residentTiles();
     for (const [key, tile] of this.gpuTiles) {
       if (residents.get(key) === tile) continue;
-      tile.gpu.buffer.destroy();
+      this.destroyTile(tile);
       this.gpuTiles.delete(key);
     }
+  }
+
+  /** A tile that goes: its buffer, and its hold of its glyphs in the atlas. */
+  private destroyTile(tile: MapTile): void {
+    tile.gpu.buffer.destroy();
+    const glyphs = this.tileGlyphs.get(tile);
+    if (glyphs === undefined) return;
+    this.tileGlyphs.delete(tile);
+    this.glyphAtlas?.release(glyphs);
   }
 }
 
@@ -1793,6 +1838,7 @@ function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly num
   const setup = (known: readonly number[]): WorkerSetup => {
     const parse = tileParserConfig(settings, known);
     return {
+      glyphs: settings.data.labels.isEnabled ? parse.glyphSource : "baked",
       cache: cache.preparedTileCacheEnabled
         ? {
             namespace: preparedTileCacheNamespace(settings, sourceRevision, parse),

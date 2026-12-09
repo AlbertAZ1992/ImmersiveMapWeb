@@ -25,6 +25,7 @@
  * it shares nothing with its neighbours.
  */
 
+import type { SystemGlyph, SystemGlyphPicture } from "../labels/glyphs/system-glyph.ts";
 import type { DownloadOutcome, MaterializeOutcome, PrepareOutcome, TileLoadPipeline, TileParseLayerTiming } from "../tile/loading/tile-loader.ts";
 import { type TerrainLoadRequest, type TerrainLoadResult, terrainTileURL } from "../tile/relief/store/terrain-fetch.ts";
 import { type Tile, tileKey } from "../tile/tile.ts";
@@ -47,6 +48,13 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
   readonly ready: Promise<void>;
   /** Turns a prepared tile into GPU state, on the main thread. */
   materialize: (tile: Tile, prepared: PreparedTilePayload) => MaterializeOutcome = () => "allocationOrStoreFailed";
+  /**
+   * What a prepared tile takes before it is materialized, where its names
+   * are set with glyphs drawn as the map shows them: the glyphs are put
+   * in the atlas and the tile's vertices moved to them. It waits for the
+   * pictures the atlas lacks.
+   */
+  placeGlyphs: ((prepared: PreparedTilePayload) => Promise<void>) | undefined;
   onParsed: ((tile: Tile, timings: { parse: number }) => void) | undefined;
   /** The archive's deepest zoom as a worker read it from the header. */
   onArchiveDepth: ((maxZoom: number) => void) | undefined;
@@ -64,6 +72,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
   private readonly failures = new Map<number, Error>();
   private readonly directories = new ArchiveDirectoryCache();
   private nextId = 1;
+  private nextGlyphWorker = 0;
 
   /** `setup` may still be on its way: the workers start on the archives and take it when it comes. */
   constructor(
@@ -158,6 +167,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     const answer = await this.call(tile, (id) => ({ type: "disk", id, tile }), signal);
     if (answer.type !== "disk" || !answer.prepared) return undefined;
     await this.landing;
+    await this.placeGlyphs?.(answer.prepared);
     return this.materialize(tile, answer.prepared);
   }
 
@@ -191,6 +201,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     this.onParsed?.(tile, answer.timings);
     onParsed?.(noLayerTimings);
     await this.landing;
+    await this.placeGlyphs?.(answer.prepared);
     return { ok: true, materialize: this.materialize(tile, answer.prepared) };
   }
 
@@ -210,6 +221,18 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     return answer.result;
   }
 
+  /**
+   * The pictures of glyphs, drawn by a worker's canvas, in the glyphs'
+   * order. Every worker has the same fonts, so the workers take the
+   * requests in turn.
+   */
+  async drawGlyphs(glyphs: SystemGlyph[]): Promise<SystemGlyphPicture[]> {
+    const worker = this.nextGlyphWorker++ % this.workers.length;
+    const answer = await this.call(undefined, (id) => ({ type: "glyphs", id, glyphs }), new AbortController().signal, worker);
+    if (answer.type !== "glyphs") throw new Error("unexpected answer");
+    return answer.pictures;
+  }
+
   releaseDownload(handle: DownloadHandle): void {
     this.workers[handle.worker]?.postMessage({ type: "release", handle: handle.handle } satisfies ToWorker);
   }
@@ -225,7 +248,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     return hash % this.workers.length;
   }
 
-  private call(tile: Tile, make: (id: number) => ToWorker, signal: AbortSignal, worker = this.workerOf(tile)): Promise<FromWorker> {
+  private call(tile: Tile | undefined, make: (id: number) => ToWorker, signal: AbortSignal, worker = tile === undefined ? 0 : this.workerOf(tile)): Promise<FromWorker> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       if (signal.aborted) {

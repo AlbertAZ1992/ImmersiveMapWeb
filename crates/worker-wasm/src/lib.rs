@@ -13,8 +13,10 @@ use tile_prep::Preparer;
 use wasm_bindgen::prelude::*;
 
 mod parse;
+mod system_glyphs;
 mod terrain;
-pub use parse::{ParsedTile, TileParser};
+pub use parse::{ParsedTile, TileParser, glyph_distance_field};
+pub use system_glyphs::GlyphHost;
 pub use terrain::{DecodedTerrain, decode_terrain_tile};
 
 #[wasm_bindgen]

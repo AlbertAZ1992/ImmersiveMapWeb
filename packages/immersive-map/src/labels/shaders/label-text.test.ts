@@ -35,7 +35,7 @@ describe("label-text.wgsl", () => {
   test("the text atlas range is the triple precision one", () => {
     expect(source).not.toContain("vec2f(8.0)");
     expect(source).not.toMatch(/kLabelDistanceRange: f32 = 8\.0/);
-    expect(source).toContain("const kLabelDistanceRange: f32 = 24.0;");
+    expect(source).toContain("override kLabelDistanceRange: f32 = 24.0;");
     expect(source).toContain("vec2f(kLabelDistanceRange)");
   });
 

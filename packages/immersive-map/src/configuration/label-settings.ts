@@ -10,10 +10,12 @@ import type { Options } from "./deep.ts";
  * English when empty. The tiles' names are looked up by the code's
  * language part (`pt` of `pt-br`).
  *
- * The built-in font has Latin and Cyrillic letters only: a name in another
- * alphabet (Japanese, Chinese, Arabic, Greek and the rest) cannot be drawn,
- * so the label falls back as `LabelFallbackPolicy` says, to the English
- * name on an international map.
+ * With the system's glyphs (`LabelGlyphs`, the default) a name is drawn in
+ * whatever script it is written in. The baked atlases have Latin and
+ * Cyrillic letters only: with them a name in another alphabet (Japanese,
+ * Chinese, Arabic, Greek and the rest) cannot be drawn, so the label falls
+ * back as `LabelFallbackPolicy` says, to the English name on an
+ * international map.
  */
 export interface LabelLanguage {
   readonly code: string;
@@ -25,6 +27,48 @@ function labelLanguage(code: string): LabelLanguage {
 }
 
 /** The languages, the normalizing factory and the two readings of a code. */
+const arabic = labelLanguage("ar");
+const bulgarian = labelLanguage("bg");
+const chineseSimplified = labelLanguage("zh-Hans");
+const chineseTraditional = labelLanguage("zh-Hant");
+const croatian = labelLanguage("hr");
+const czech = labelLanguage("cs");
+const danish = labelLanguage("da");
+const dutch = labelLanguage("nl");
+const english = labelLanguage("en");
+const estonian = labelLanguage("et");
+const finnish = labelLanguage("fi");
+const french = labelLanguage("fr");
+const german = labelLanguage("de");
+const greek = labelLanguage("el");
+const hebrew = labelLanguage("he");
+const hindi = labelLanguage("hi");
+const hungarian = labelLanguage("hu");
+const indonesian = labelLanguage("id");
+const irish = labelLanguage("ga");
+const italian = labelLanguage("it");
+const japanese = labelLanguage("ja");
+const korean = labelLanguage("ko");
+const latvian = labelLanguage("lv");
+const lithuanian = labelLanguage("lt");
+const maltese = labelLanguage("mt");
+const marathi = labelLanguage("mr");
+const nepali = labelLanguage("ne");
+const norwegian = labelLanguage("no");
+const persian = labelLanguage("fa");
+const polish = labelLanguage("pl");
+const portuguese = labelLanguage("pt");
+const romanian = labelLanguage("ro");
+const russian = labelLanguage("ru");
+const slovak = labelLanguage("sk");
+const slovenian = labelLanguage("sl");
+const spanish = labelLanguage("es");
+const swedish = labelLanguage("sv");
+const turkish = labelLanguage("tr");
+const ukrainian = labelLanguage("uk");
+const urdu = labelLanguage("ur");
+const vietnamese = labelLanguage("vi");
+
 export const LabelLanguage = Object.freeze({
   make: labelLanguage,
 
@@ -49,15 +93,85 @@ export const LabelLanguage = Object.freeze({
     return key;
   },
 
-  english: labelLanguage("en"),
-  russian: labelLanguage("ru"),
-  french: labelLanguage("fr"),
-  german: labelLanguage("de"),
-  spanish: labelLanguage("es"),
-  italian: labelLanguage("it"),
-  portuguese: labelLanguage("pt"),
-  turkish: labelLanguage("tr"),
+  /**
+   * The language's name in the language itself ("中文（简体）", "Deutsch"), as
+   * the browser spells it: what a language picker shows for it. The code
+   * where the browser has no name for it.
+   */
+  localizedName(language: LabelLanguage): string {
+    try {
+      return new Intl.DisplayNames([language.code], { type: "language" }).of(language.code) ?? language.code;
+    } catch {
+      return language.code;
+    }
+  },
+
+  arabic,
+  bulgarian,
+  /** Chinese in simplified characters, as written in mainland China. */
+  chineseSimplified,
+  /** Chinese in traditional characters, as written in Taiwan and Hong Kong. */
+  chineseTraditional,
+  croatian,
+  czech,
+  danish,
+  dutch,
+  english,
+  estonian,
+  finnish,
+  french,
+  german,
+  greek,
+  hebrew,
+  hindi,
+  hungarian,
+  indonesian,
+  irish,
+  italian,
+  japanese,
+  korean,
+  latvian,
+  lithuanian,
+  maltese,
+  marathi,
+  nepali,
+  norwegian,
+  persian,
+  polish,
+  portuguese,
+  romanian,
+  russian,
+  slovak,
+  slovenian,
+  spanish,
+  swedish,
+  turkish,
+  ukrainian,
+  urdu,
+  vietnamese,
+
+  /** Every preset, in the order of their English names: what a language picker lists. */
+  presets: Object.freeze([arabic, bulgarian, chineseSimplified, chineseTraditional, croatian, czech, danish, dutch, english, estonian, finnish, french, german, greek, hebrew, hindi, hungarian, indonesian, irish, italian, japanese, korean, latvian, lithuanian, maltese, marathi, nepali, norwegian, persian, polish, portuguese, romanian, russian, slovak, slovenian, spanish, swedish, turkish, ukrainian, urdu, vietnamese]) as readonly LabelLanguage[],
 });
+
+/**
+ * Where the glyphs of the map's text come from.
+ *
+ * - `system`: the system's fonts, which draw a name in every script the
+ *   system has a font for: Chinese, Arabic or Hindi as the system writes
+ *   them. The glyphs are drawn as the map first shows them, and nothing of
+ *   them ships with the page. The text looks as the system's does, so it
+ *   differs from one system to another. The default. A browser whose
+ *   workers have no canvas (no `OffscreenCanvas`) gets the baked glyphs.
+ * - `baked`: the two atlases shipped with the package, Noto Sans in Latin
+ *   and Cyrillic, the same on every system.
+ */
+export type LabelGlyphs = "system" | "baked";
+
+/** The glyphs the map draws its text with in this browser: the system's where a worker can draw them. */
+export function resolvedLabelGlyphs(glyphs: LabelGlyphs): LabelGlyphs {
+  return glyphs === "system" && typeof OffscreenCanvas !== "function" ? "baked" : glyphs;
+}
 
 /**
  * What a label shows when the feature has no name in the map's language.
@@ -184,6 +298,8 @@ export interface LabelSettings {
   readonly isEnabled: boolean;
   /** English by default. */
   readonly language: LabelLanguage;
+  /** Where the text's glyphs come from. The system's fonts by default. */
+  readonly glyphs: LabelGlyphs;
   /** International by default. */
   readonly fallbackPolicy: LabelFallbackPolicy;
   readonly settlementVisibility: SettlementVisibilitySettings;
@@ -195,6 +311,7 @@ export interface LabelSettings {
 export const defaultLabelSettings: LabelSettings = deepFreeze({
   isEnabled: true,
   language: LabelLanguage.english,
+  glyphs: "system",
   fallbackPolicy: "international",
   settlementVisibility: defaultSettlementVisibilitySettings,
   landmarks: defaultLandmarkSettings,

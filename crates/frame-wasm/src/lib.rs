@@ -4,12 +4,14 @@
 //! The per-frame logic the main thread runs in Wasm, where the measurements
 //! found it faster than TypeScript: the tile placement planner, the label
 //! collision solve, the pin collision layout, the frame's tile coverage and
-//! the tile grid's frame. The logic is
-//! the `map-frame` and `map-visibility` crates of ImmersiveMapCore, shared
+//! the tile grid's frame, and the bookkeeping of the atlas of the glyphs
+//! drawn as the map shows them. The logic is the `map-frame`,
+//! `map-visibility` and `text-layout` crates of ImmersiveMapCore, shared
 //! with the other hosts, and this module is their binding to JavaScript.
 
 pub mod collisions;
 pub mod coverage;
+pub mod glyph_atlas;
 pub mod pins;
 pub mod planner;
 pub mod road_labels;

@@ -12,7 +12,7 @@
 
 import { deepEqual } from "../../configuration/deep.ts";
 import type { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
-import type { LabelFallbackPolicy } from "../../configuration/label-settings.ts";
+import { type LabelFallbackPolicy, type LabelGlyphs, resolvedLabelGlyphs } from "../../configuration/label-settings.ts";
 import { resolvedGroundFlatteningFromTileZoom, resolvedMaximumZoomLevel } from "../../configuration/tile-settings.ts";
 import { defaultMapStyle, nightMapStyle, type ProtomapsBasemapTheme } from "../../style/theme.ts";
 import { StableFNV1aHasher } from "../../utils/fnv1a.ts";
@@ -47,8 +47,10 @@ export interface TileParserConfig {
   /** The label language's code. */
   readonly language: string;
   readonly fallbackPolicy: LabelFallbackPolicy;
-  /** The code points the label atlases carry, ascending. */
+  /** The code points the label atlases carry, ascending. Read with the baked glyphs only. */
   readonly glyphs: readonly number[];
+  /** Where the glyphs come from in this browser: the worker's own to read (`WorkerSetup.glyphs`), here for the cache's namespace. */
+  readonly glyphSource: LabelGlyphs;
   readonly options: TileParseOptionsConfig;
 }
 
@@ -93,6 +95,7 @@ export function tileParserConfig(settings: ImmersiveMapSettings, glyphs: readonl
     language: labels.language.code,
     fallbackPolicy: labels.fallbackPolicy,
     glyphs,
+    glyphSource: resolvedLabelGlyphs(labels.glyphs),
     options: tileParseOptionsConfig(settings),
   };
 }

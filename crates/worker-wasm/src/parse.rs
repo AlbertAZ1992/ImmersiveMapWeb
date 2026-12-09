@@ -3,13 +3,21 @@
 
 //! The binding of the tile parser a worker runs (`map_worker::tile_parser`):
 //! one call takes a tile's MVT bytes and returns its GPU arena and the
-//! metadata JSON beside it.
+//! metadata JSON beside it. The names are set with the bundled atlases'
+//! glyphs, or with the system's fonts through the worker's canvas
+//! (`system_glyphs`).
+
+use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
+
+use crate::system_glyphs::{DISTANCE_RANGE, EM_TEXELS, GlyphHost, SystemGlyphSource};
 
 #[wasm_bindgen]
 pub struct TileParser {
     inner: map_worker::tile_parser::TileParser,
+    /// The source of the system's glyphs, where the names are set with it.
+    system: Option<Arc<SystemGlyphSource>>,
 }
 
 /// A parsed tile handed to JavaScript.
@@ -17,6 +25,7 @@ pub struct TileParser {
 pub struct ParsedTile {
     arena: Vec<u8>,
     meta: String,
+    glyph_texts: Vec<String>,
 }
 
 #[wasm_bindgen]
@@ -34,6 +43,25 @@ impl ParsedTile {
     pub fn meta(&self) -> String {
         self.meta.clone()
     }
+
+    /// The pieces of text the tile's glyphs name by number, for a tile
+    /// whose names are set with the system's fonts: a glyph of more than
+    /// one character is a piece of this list (`system_glyphs`).
+    #[wasm_bindgen(js_name = takeGlyphTexts)]
+    pub fn take_glyph_texts(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.glyph_texts)
+    }
+}
+
+/// The picture of a glyph the canvas drew, as the atlas keeps it: the
+/// coverage of every pixel in, a byte each, the top row first, and a
+/// distance field of the same size out (`text_layout::distance_field`).
+#[wasm_bindgen(js_name = glyphDistanceField)]
+pub fn glyph_distance_field(coverage: &[u8], width: u32, height: u32) -> Vec<u8> {
+    if coverage.len() != (width as usize) * (height as usize) {
+        return Vec::new();
+    }
+    text_layout::distance_field::distance_field(coverage, width as usize, height as usize, DISTANCE_RANGE)
 }
 
 #[wasm_bindgen]
@@ -41,7 +69,27 @@ impl TileParser {
     /// `config` is the JSON of the parser's configuration. An empty string takes every default.
     #[wasm_bindgen(constructor)]
     pub fn new(config: &str) -> Result<TileParser, JsError> {
-        Ok(TileParser { inner: map_worker::tile_parser::TileParser::new(config).map_err(|e| JsError::new(&e))? })
+        Ok(TileParser { inner: map_worker::tile_parser::TileParser::new(config).map_err(|e| JsError::new(&e))?, system: None })
+    }
+
+    /// The parser whose names are set with the system's fonts, measured by `host`, the worker's canvas.
+    #[wasm_bindgen(js_name = withSystemGlyphs)]
+    pub fn with_system_glyphs(config: &str, host: GlyphHost) -> Result<TileParser, JsError> {
+        let source = Arc::new(SystemGlyphSource::new(host));
+        let inner = map_worker::tile_parser::TileParser::with_glyph_source(config, source.clone()).map_err(|e| JsError::new(&e))?;
+        Ok(TileParser { inner, system: Some(source) })
+    }
+
+    /// Atlas texels per em of the system's glyphs.
+    #[wasm_bindgen(js_name = systemGlyphEmTexels)]
+    pub fn system_glyph_em_texels() -> f32 {
+        EM_TEXELS
+    }
+
+    /// The width of the distance range of the system's glyphs, in texels.
+    #[wasm_bindgen(js_name = systemGlyphDistanceRange)]
+    pub fn system_glyph_distance_range() -> f32 {
+        DISTANCE_RANGE
     }
 
     /// The version of the prepared arena format: part of the disk cache's identity.
@@ -64,7 +112,11 @@ impl TileParser {
     }
 
     pub fn parse(&self, mvt: &[u8], z: i32, x: i32, y: i32) -> Result<ParsedTile, JsError> {
+        if let Some(system) = &self.system {
+            system.begin_tile();
+        }
         let parsed = self.inner.parse(mvt, z, x, y).map_err(|e| JsError::new(&e))?;
-        Ok(ParsedTile { arena: parsed.arena, meta: parsed.meta })
+        let glyph_texts = self.system.as_ref().map(|system| system.take_tile_texts()).unwrap_or_default();
+        Ok(ParsedTile { arena: parsed.arena, meta: parsed.meta, glyph_texts })
     }
 }

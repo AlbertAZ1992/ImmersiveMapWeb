@@ -26,7 +26,7 @@ class FakeWorker extends EventTarget {
 }
 
 const archives: WorkerArchives = { archive: new Blob([]), requestHeaders: {}, overviewEnabled: false, overviewURL: "", cacheEnabled: false };
-const setup: WorkerSetup = { cache: undefined, parse: {} };
+const setup: WorkerSetup = { cache: undefined, parse: {}, glyphs: "baked" };
 const tile = { x: 0, y: 0, z: 0 };
 
 function pipeline(behaviour: typeof FakeWorker.behaviour, workerSetup: WorkerSetup | Promise<WorkerSetup> = setup): WorkerTilePipeline {
