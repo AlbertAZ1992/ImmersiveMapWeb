@@ -145,6 +145,10 @@ export class ScreenLabelSubsystem implements RenderSubsystem {
         f[i + 2] = style.fillColor[2];
         f[i + 3] = 1;
         f[i + 4] = f[i + 5] = f[i + 6] = f[i + 7] = 1;
+        f[i + 8] = style.strokeColor[0];
+        f[i + 9] = style.strokeColor[1];
+        f[i + 10] = style.strokeColor[2];
+        f[i + 11] = 1;
         f[i + 14] = labelOpacityOf(style, draw.labelOpacity);
         parameters.i32[i + 16] = batch.globalLabelStart;
         bind(this.gpu.atlasGroups.poi);
