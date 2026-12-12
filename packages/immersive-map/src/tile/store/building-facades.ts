@@ -1,0 +1,69 @@
+import type { ArenaSlot, ArenaSpan, TileArenaMeta } from "./tile-gpu.ts";
+
+const stride = 12;
+
+/** Keep one vec4 per volume after a copy of the colour table, outside the cached tile. */
+export interface FacadeTable {
+  readonly offset: number;
+  readonly byteCount: number;
+  readonly first: number;
+}
+
+export function facadeTable(meta: TileArenaMeta, slots: ArenaSlot[], bytes: number) {
+  const span = (kind: string) => meta.spans[slots.findIndex((slot) => slot.kind === kind)];
+  const vertices = span("extrudedVertices");
+  const indices = span("extrudedIndices");
+  const styles = span("extrudedStyles");
+  const count = meta.buildingAnchors.length;
+  if (!count || !vertices || !indices || !styles || !indices.indexWidth) return;
+  if (vertices.byteCount !== vertices.elementCount * stride || count > vertices.elementCount) return;
+  if (styles.byteCount < 16 || styles.byteCount % 16 !== 0) return;
+  const table: FacadeTable = {
+    offset: Math.ceil(bytes / 256) * 256,
+    first: styles.byteCount / 16,
+    byteCount: styles.byteCount + count * 16,
+  };
+  return { table, styles, vertices, indices };
+}
+
+function stableSeed(id: string) {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
+  hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
+}
+
+function indexView(arena: ArrayBuffer, span: ArenaSpan) {
+  const Type = span.indexWidth === 2 ? Uint16Array : Uint32Array;
+  return new Type(arena, span.byteOffset, span.byteCount / Type.BYTES_PER_ELEMENT);
+}
+
+/** Vertices carry a building ordinal. Ranges are sorted by feature ID, not ordinal. */
+export function writeFacades(
+  output: ArrayBuffer,
+  arena: ArrayBuffer,
+  meta: TileArenaMeta,
+  layout: NonNullable<ReturnType<typeof facadeTable>>,
+) {
+  const { table, vertices, indices, styles } = layout;
+  const bytes = new Uint8Array(arena, styles.byteOffset, styles.byteCount);
+  new Uint8Array(output, table.offset, styles.byteCount).set(bytes);
+  const records = new Float32Array(output, table.offset + styles.byteCount, meta.buildingAnchors.length * 4);
+  meta.buildingAnchors.forEach(([x, y], i) => {
+    records[i * 4] = x;
+    records[i * 4 + 1] = y;
+  });
+  const words = new Uint16Array(arena, vertices.byteOffset, vertices.byteCount / 2);
+  const signed = new Int16Array(arena, vertices.byteOffset, words.length);
+  for (let i = 0; i < words.length; i += stride / 2) {
+    const field = words[i + 5]! * 4 + 2;
+    if (field < records.length) records[field] = Math.max(records[field]!, signed[i + 2]! * 0.25);
+  }
+  const elements = indexView(arena, indices);
+  for (const [id, start, count] of meta.buildingRanges) {
+    if (!count || start >= elements.length) continue;
+    const ordinal = words[elements[start]! * (stride / 2) + 5];
+    if (ordinal === undefined || ordinal >= records.length / 4) continue;
+    records[ordinal * 4 + 3] = stableSeed(id);
+  }
+}

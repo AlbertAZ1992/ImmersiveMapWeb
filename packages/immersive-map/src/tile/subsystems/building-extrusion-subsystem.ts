@@ -313,6 +313,9 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
     const instances = this.drawn.map(({ placement, heightScale }) => {
       const record = this.writeRecord(context, placement, heightScale, undefined);
       context.drawParameters.f32[record.index + 16] = metersToWorldZ;
+      const table = placement.resident.gpu.facades;
+      context.drawParameters.f32[record.index + 18] = table?.first ?? 0;
+      context.drawParameters.f32[record.index + 19] = table ? (this.state().facadeMode ?? 0) : 0;
       return record.instance;
     });
     const draws = context.drawParameters.bindGroup(this.pipelines.drawLayout);
@@ -437,7 +440,14 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
       group = this.device.createBindGroup({
         label: "extruded styles",
         layout: this.pipelines.extrudedStylesLayout,
-        entries: [{ binding: 0, resource: { buffer: gpu.buffer, offset: geometry.stylesOffset, size: geometry.stylesByteCount } }],
+        entries: [{
+          binding: 0,
+          resource: {
+            buffer: gpu.buffer,
+            offset: gpu.facades?.offset ?? geometry.stylesOffset,
+            size: gpu.facades?.byteCount ?? geometry.stylesByteCount,
+          },
+        }],
       });
       this.styleGroups.set(gpu, group);
     }

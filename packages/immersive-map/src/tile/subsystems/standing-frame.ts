@@ -20,6 +20,7 @@ import type { PlaceTile } from "../placement/place-tile.ts";
 import { TreeFrameUniformLayout, type StandingPipelines } from "../pipelines/standing-pipelines.ts";
 
 export interface StandingFrameState {
+  readonly facadeMode?: number;
   /** The building coverage's placements (`TilePlacementState.buildingPlaceTilesContext`). */
   readonly placements: readonly PlaceTile<FlatResidentTile>[];
   readonly renderSurfaceMode: ViewMode;

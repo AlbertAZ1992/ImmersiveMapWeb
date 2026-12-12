@@ -15,6 +15,8 @@ describe("resolveSettingsRebuild", () => {
   });
 
   it("applies the scene's per-frame groups live", () => {
+    expect(rebuild(base.buildingFacades("day"))).toBe("live");
+    expect(rebuild(base.buildingFacades("night"))).toBe("live");
     expect(rebuild(base.edit((s) => void (s.scene.shadows.isEnabled = !base.scene.shadows.isEnabled)))).toBe("live");
     expect(rebuild(base.edit((s) => void (s.scene.fog.isEnabled = !base.scene.fog.isEnabled)))).toBe("live");
     expect(rebuild(base.edit((s) => void (s.scene.groundFog.isEnabled = !base.scene.groundFog.isEnabled)))).toBe("live");

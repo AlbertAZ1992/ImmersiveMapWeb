@@ -703,6 +703,8 @@ export interface SceneSettings {
    */
   readonly mountainGroundFog: GroundFogSettings | null;
   readonly extrusion: ExtrusionSettings;
+  /** Optional web materials for ordinary extrusions. Omit for plain style colours. */
+  readonly facades?: "plain" | "day" | "dusk" | "night";
   /** The trees of the woods and the parks (`TreeSettings`). */
   readonly trees: TreeSettings;
 }

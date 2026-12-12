@@ -1119,6 +1119,11 @@ export class ImmersiveMapSettings {
     return this.withScene({ extrusion: { buildingsMinimumZoom, riseSeconds } });
   }
 
+  /** Optional wall finish, applied to existing geometry on the next frame. */
+  buildingFacades(facades: NonNullable<SceneSettings["facades"]>): ImmersiveMapSettings {
+    return this.withScene({ facades });
+  }
+
   /**
    * The trees that stand on the woods and the parks of the flat map
    * (`TreeSettings`): whether they draw, the camera zoom they draw from, the

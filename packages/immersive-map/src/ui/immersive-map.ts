@@ -1411,6 +1411,7 @@ export class ImmersiveMapRenderer {
       relief: reliefFrame,
     };
     this.standingState = {
+      facadeMode: { plain: 0, day: 1, dusk: 2, night: 3 }[this.settings.scene.facades ?? "plain"],
       placements: placement.buildingPlaceTilesContext.tilePlacements,
       renderSurfaceMode: presentation.renderSurfaceMode,
       flatRenderState: presentation.flatRenderState,

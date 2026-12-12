@@ -14,6 +14,7 @@
 
 import { type RoadPassRole, type RoadStructureKind, roadPassRoleDrawOrder, roadStructureDrawOrder } from "../drawers/depth-rank.ts";
 import { labelVertexLayout, type TileLabelsMeta } from "./prepared-labels.ts";
+import { facadeTable, writeFacades, type FacadeTable } from "./building-facades.ts";
 
 export type GeometryLayerId = { kind: "ground" } | { kind: "road"; structure: RoadStructureKind; role: RoadPassRole } | { kind: "bridgeOverlay" };
 
@@ -174,6 +175,7 @@ export interface GpuTileLabels {
 }
 
 export interface GpuTile {
+  readonly facades?: FacadeTable | undefined;
   readonly buffer: GPUBuffer;
   readonly byteLength: number;
   readonly ground: GpuGeometryLayer;
@@ -259,14 +261,20 @@ export function createGpuTile(device: GPUDevice, stylesLayout: GPUBindGroupLayou
     if (span.byteOffset % ARENA_SPAN_ALIGNMENT !== 0 || span.byteOffset + span.byteCount > arena.byteLength) throw new Error("arena span out of bounds");
   }
   const labels = readLabelSpans(meta);
-  const size = Math.max(16, Math.ceil(arena.byteLength / 4) * 4);
+  const layout = facadeTable(meta, slots, arena.byteLength);
+  const facades = layout?.table;
+  const size = facades
+    ? facades.offset + facades.byteCount
+    : Math.max(16, Math.ceil(arena.byteLength / 4) * 4);
   const buffer = device.createBuffer({
     label: "tile arena",
     size,
     usage: GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE,
     mappedAtCreation: true,
   });
-  new Uint8Array(buffer.getMappedRange(), 0, arena.byteLength).set(new Uint8Array(arena));
+  const mapped = buffer.getMappedRange();
+  new Uint8Array(mapped, 0, arena.byteLength).set(new Uint8Array(arena));
+  if (layout) writeFacades(mapped, arena, meta, layout);
   buffer.unmap();
 
   const layerIds = geometryLayerIds();
@@ -305,5 +313,8 @@ export function createGpuTile(device: GPUDevice, stylesLayout: GPUBindGroupLayou
   layerIds.forEach((id, i) => {
     if (id.kind === "road") roads.set(roadLayerKey(id.structure, id.role), layers[i]!);
   });
-  return { buffer, byteLength: size, ground: layers[0]!, roads, bridgeOverlay: layers[layers.length - 1]!, labels, meta };
+  return {
+    buffer, byteLength: size, ground: layers[0]!, roads,
+    bridgeOverlay: layers[layers.length - 1]!, labels, meta, facades,
+  };
 }
