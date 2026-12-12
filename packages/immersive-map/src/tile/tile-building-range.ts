@@ -43,7 +43,12 @@ export function tileBuildingRanges(ranges: readonly (readonly [string | number, 
  * buildings in `hiddenFeatureIDs` are left out, ascending, as [start, end).
  * `undefined` when `ranges` holds none of them, and the tile draws whole.
  */
-export function buildingIndexRuns(ranges: TileBuildingRanges, indexCount: number, hiddenFeatureIDs: ReadonlySet<number>): [number, number][] | undefined {
+export function buildingIndexRuns(
+  ranges: TileBuildingRanges,
+  indexCount: number,
+  hiddenFeatureIDs: ReadonlySet<number>,
+  matches?: (id: number, start: number) => boolean,
+): [number, number][] | undefined {
   const count = ranges.featureIDs.length;
   if (hiddenFeatureIDs.size === 0 || count === 0) return undefined;
   const hidden: [number, number][] = [];
@@ -58,7 +63,9 @@ export function buildingIndexRuns(ranges: TileBuildingRanges, indexCount: number
     }
     while (low < count && ranges.featureIDs[low] === featureID) {
       const start = ranges.indexStarts[low]!;
-      hidden.push([start, start + ranges.indexCounts[low]!]);
+      if (!matches || matches(featureID, start)) {
+        hidden.push([start, start + ranges.indexCounts[low]!]);
+      }
       low++;
     }
   }

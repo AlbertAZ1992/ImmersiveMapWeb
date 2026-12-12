@@ -17,6 +17,7 @@ import { SceneModelAnimationMath } from "./scene-model-animation-math.ts";
  * fields the renderer needs to pick and size the mesh.
  */
 export interface PresentedSceneModel {
+  readonly landmark?: ImmersiveMapSceneModel["landmark"];
   readonly id: number;
   readonly source: ImmersiveMapSceneModelSource;
   readonly fitDiameterMeters: number | null;
@@ -189,6 +190,7 @@ class PresentationEntry {
     return {
       id: model.id,
       source: model.source,
+      landmark: model.landmark,
       fitDiameterMeters: model.fitDiameterMeters,
       coordinate: this.displayedCoordinate,
       projectionBasis: this.projectionBasis,

@@ -193,7 +193,7 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
     }
     const withBuildings = (placements as readonly PlaceTile<FlatResidentTile & BuildingAnchorTile>[]).filter((p) => standingGeometry(p.resident.gpu).extruded !== undefined && !waits(p));
     // The buildings the frame's models stand in for, left out of the tiles that hold them.
-    this.hidden.update(this.models?.state.replacedBuildings ?? noneReplaced);
+    this.hidden.update(models?.replacedBuildings ?? noneReplaced, models?.landmarkMasks);
     // Each placement's lifts over the relief, made once a terrain.
     const lifts = this.reliefLifts.update(withBuildings, relief);
     if (relief?.isActive === true) {
@@ -227,7 +227,11 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
   private hiddenTile(resident: FlatResidentTile, geometry: ExtrudedGeometry): HiddenBuildingTile {
     let tile = this.hiddenTiles.get(resident.gpu);
     if (tile === undefined) {
-      tile = { zoom: resident.tile.z, ranges: tileBuildingRanges(resident.gpu.meta.buildingRanges), indexCount: geometry.indexCount, quarterIndexStarts: geometry.quarterIndexStarts };
+      tile = {
+        zoom: resident.tile.z, ranges: tileBuildingRanges(resident.gpu.meta.buildingRanges),
+        indexCount: geometry.indexCount, quarterIndexStarts: geometry.quarterIndexStarts,
+        location: resident.tile, anchors: resident.gpu.meta.buildingAnchors,
+      };
       this.hiddenTiles.set(resident.gpu, tile);
     }
     return tile;

@@ -36,14 +36,16 @@ import type { FrameContext, RenderSubsystem } from "../render/frame-engine.ts";
 import { ShadowCascadeAtlas, type ShadowCascadeSlot } from "../shadows/shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "../shadows/shadow-frame-state.ts";
 import { TileSourceStencilPriority } from "../tile/drawers/depth-rank.ts";
-import type { StandingFrame } from "../tile/subsystems/standing-frame.ts";
+import type { StandingFrame, StandingFrameState } from "../tile/subsystems/standing-frame.ts";
 import type { Vec3 } from "../math/vec.ts";
 import { resolveSceneModelSource, type ResolvedSceneModelSource } from "./immersive-map-scene-model.ts";
 import type { ImmersiveMapSceneModelsController } from "./immersive-map-scene-models-controller.ts";
 import { type ModelPipelines, SCENE_MODEL_DRAW_BYTES } from "./pipelines/model-pipelines.ts";
 import { SceneModelPresentationStateStore } from "./presentation/scene-model-presentation-state-store.ts";
 import type { SceneModelPathAnimationResult } from "./scene-model-render-source.ts";
-import { SceneModelAnchorMath, type SceneModelGroundPlane } from "./scene-model-anchor-math.ts";
+import {
+  landmarkLift, SceneModelAnchorMath, type SceneModelGroundPlane,
+} from "./scene-model-anchor-math.ts";
 import type { SceneModelGpuMesh } from "./scene-model-gpu-mesh.ts";
 import type { SceneModelMeshStore } from "./scene-model-mesh-store.ts";
 import { type SceneModelSelectionEntry, SceneModelSelectionSnapshot } from "./selection/scene-model-selection-snapshot.ts";
@@ -51,6 +53,7 @@ import { makeSceneModelsSnapshot } from "./scene-model-render-source.ts";
 
 /** What the scene models read of the frame being drawn. */
 export interface SceneModelFrameInput {
+  readonly relief?: StandingFrameState["relief"];
   readonly drawWidth: number;
   readonly drawHeight: number;
   readonly projectionView: Mat4;
@@ -63,6 +66,7 @@ export interface SceneModelFrameInput {
 }
 
 interface DrawItem {
+  readonly colors: ReadonlyMap<string, readonly [number, number, number, number]> | undefined;
   readonly mesh: SceneModelGpuMesh;
   readonly modelMatrix: Mat4;
   readonly groundPlane: SceneModelGroundPlane;
@@ -181,12 +185,28 @@ export class SceneModelRenderSubsystem implements RenderSubsystem {
       const key = keyOf[index];
       const mesh = key === undefined ? undefined : ready.get(key);
       if (mesh === undefined) return;
-      const anchor = SceneModelAnchorMath.resolveAnchor(model, mesh.localBounds, constants);
+      const ground = model.landmark && constants.mode === "flat"
+        ? landmarkLift(model.projectionBasis, input.relief) : 0;
+      const anchor = SceneModelAnchorMath.resolveAnchor(model, mesh.localBounds, constants, ground);
       if (!(anchor.boundingSphereRadius > 0)) return;
-      const item: DrawItem = { mesh, modelMatrix: anchor.modelMatrix, groundPlane: anchor.groundPlane, cutsIntoGround: model.cutsIntoGround };
+      const item: DrawItem = {
+        mesh, modelMatrix: anchor.modelMatrix, groundPlane: anchor.groundPlane,
+        cutsIntoGround: model.cutsIntoGround, colors: model.landmark?.colors,
+      };
       if (shadowState !== undefined && this.shadowFrustum.isSphereVisible(anchor.boundingSphereCenter, anchor.boundingSphereRadius)) this.casterItems.push(item);
       if (!anchor.passesHorizonGate || !this.frustum.isSphereVisible(anchor.boundingSphereCenter, anchor.boundingSphereRadius)) return;
       this.drawItems.push(item);
+      const landmark = model.landmark;
+      if (landmark?.replacedBuildingIDs) {
+        const basis = model.projectionBasis;
+        const latitudeScale = Math.hypot(basis.sphereUnit[0], basis.sphereUnit[2]);
+        state.landmarkMasks.push({
+          x: basis.normalizedWorldX,
+          y: (1 - basis.mercatorYNormalized) / 2,
+          radius: landmark.replacementRadiusMeters / (40075016.686 * latitudeScale),
+          ids: landmark.replacedBuildingIDs,
+        });
+      }
       // Built from the drawn item: the hit volume is the geometry this frame put on screen.
       selection.push({ id: model.id, coordinate: model.coordinate, modelMatrix: anchor.modelMatrix, boundsMin: mesh.localBounds.minimum, boundsMax: mesh.localBounds.maximum });
     });
@@ -310,7 +330,9 @@ export class SceneModelRenderSubsystem implements RenderSubsystem {
         for (let i = 0; i < 16; i++) f[base + i] = matrix[i]!;
         const ground = item.groundPlane;
         f.set([ground.surfacePosition[0], ground.surfacePosition[1], ground.surfacePosition[2], 0, ground.up[0], ground.up[1], ground.up[2], 0], base + 16);
-        f.set(submesh.baseColor, base + 24);
+        const name = submesh.materialName;
+        const color = name === undefined ? undefined : item.colors?.get(name);
+        f.set(color ?? submesh.baseColor, base + 24);
         records.push(instance);
       }
     }

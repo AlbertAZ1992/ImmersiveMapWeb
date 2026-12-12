@@ -22,12 +22,35 @@ import type { ResolvedPresentationState } from "../presentation/resolved-present
 import { ImmersiveMapSceneModelSource } from "./immersive-map-scene-model.ts";
 import { SceneModelAnimationMath } from "./presentation/scene-model-animation-math.ts";
 import type { PresentedSceneModel } from "./presentation/scene-model-presentation-state-store.ts";
-import { SceneModelAnchorMath } from "./scene-model-anchor-math.ts";
+import { landmarkLift, SceneModelAnchorMath } from "./scene-model-anchor-math.ts";
 import { makeSceneModelBounds } from "./scene-model-bounds.ts";
 
 const drawWidth = 800;
 const drawHeight = 600;
 const settings = defaultPresentationSettings;
+
+test("landmark stands at the sampled terrain plus its own altitude, also below datum", () => {
+  const { constants } = makeEnvironment(35, 139, 15);
+  const model = makePresented(35, 139, { altitudeMeters: 7 });
+  const basis = model.projectionBasis;
+  const relief = {
+    isActive: true, cameraTerrainZoom: 10, datumMetres: 60, worldUnitsPerMetre: 2,
+    drawnMetres(point: [number, number], zoom: number) {
+      const radians = Math.PI / 180;
+      expect(point).toEqual(ImmersiveMapProjection.worldMercator(35 * radians, 139 * radians));
+      expect(zoom).toBe(10);
+      return 53;
+    },
+  };
+  const lift = landmarkLift(basis, relief);
+  expect(lift).toBe(-14);
+  expect(landmarkLift(basis, { ...relief, drawnMetres: () => undefined })).toBe(0);
+  expect(landmarkLift(basis, { ...relief, isActive: false })).toBe(0);
+  const first = SceneModelAnchorMath.resolveAnchor(model, unitBounds, constants);
+  const raised = SceneModelAnchorMath.resolveAnchor(model, unitBounds, constants, lift);
+  expect(translation(raised.modelMatrix)[2]).toBeCloseTo(translation(first.modelMatrix)[2] + lift);
+  expect(raised.groundPlane.surfacePosition[2]).toBeCloseTo(lift);
+});
 const unitBounds = makeSceneModelBounds([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]);
 
 interface Environment {

@@ -92,6 +92,14 @@ export class ReplacedBuildings {
 
 const emptyIds: ReadonlySet<number> = new Set();
 
+/** A single model's replacement area in normalized Mercator coordinates (north at y=0). */
+export interface LandmarkMask {
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly ids: ReadonlyMap<number, ReadonlySet<number>>;
+}
+
 /**
  * The models' part of one frame. The scene models' subsystem starts it
  * over each frame and the model tiles' subsystem adds to it, both before
@@ -116,6 +124,7 @@ export class SceneModelFrameState {
    * with neither.
    */
   replacedBuildings: ReplacedBuildings = ReplacedBuildings.none;
+  landmarkMasks: LandmarkMask[] = [];
   /** At least one model draws in the world pass this frame. */
   hasDrawnModels = false;
   /**
@@ -164,6 +173,7 @@ export class SceneModelFrameState {
     this.hasMovingShadowCasters = false;
     this.staticShadowCasters = [];
     this.replacedBuildings = ReplacedBuildings.none;
+    this.landmarkMasks = [];
     this.hasDrawnModels = false;
     this.pendingModelTiles = new Set();
     this.baseMapZoom = Number.POSITIVE_INFINITY;

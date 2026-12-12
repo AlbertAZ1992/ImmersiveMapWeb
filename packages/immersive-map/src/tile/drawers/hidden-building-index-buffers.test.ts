@@ -75,6 +75,23 @@ function hiding(buffers: HiddenBuildingIndexBuffers<object>, owner: object, tile
 }
 
 describe("HiddenBuildingIndexBuffers", () => {
+  it("leaves distant polygons of the same feature and restores the tower when removed", () => {
+    const { buffers } = makeBuffers();
+    const owner = {};
+    const tile: ReturnType<typeof makeTile> = {
+      ...makeTile(), location: { x: 0, y: 0 },
+      anchors: [[2048,2048],[0,0],[1800,1800]],
+      ranges: tileBuildingRanges([[1,9,3],[7,0,3],[7,3,6]]),
+    };
+    const center = 0.5 / 2 ** 15;
+    const mask = { ids: new Map([[15,new Set([7])]]), x:center,y:center,radius:0.000001 };
+    buffers.update(ReplacedBuildings.none,[mask]);
+    expect(contents(buffers.indices(owner,tile),tile).indices).toEqual([3,4,5,6,7,8,9,10,11]);
+    buffers.update(ReplacedBuildings.none,[{...mask,x:0.5}]);
+    expect(buffers.indices(owner,tile).kind).toBe("whole");
+    buffers.update(ReplacedBuildings.none);
+    expect(buffers.indices(owner,tile).kind).toBe("whole");
+  });
   it("copies the runs one after another", () => {
     const source = Array.from({ length: 12 }, (_, i) => 100 + i);
     const layout = workingLayout([[0, 2], [5, 8], [11, 12]], []);

@@ -55,6 +55,8 @@ export const ImmersiveMapSceneModelSource = Object.freeze({
  * convention, and USD's in Swift).
  */
 export interface ImmersiveMapSceneModel {
+  /** An anchored landmark. Ordinary scene models keep their absolute altitude. */
+  readonly landmark?: LandmarkPlacement;
   /** A whole number up to 2^53, unique among the map's models. */
   readonly id: number;
   readonly source: ImmersiveMapSceneModelSource;
@@ -86,8 +88,18 @@ export interface ImmersiveMapSceneModel {
   readonly cutsIntoGround: boolean;
 }
 
-/** What a model is made from: the id, the source and the coordinate, the rest at its default. */
+/** Per-instance overrides for landmarks drawn directly from an asset. */
+interface LandmarkPlacement {
+  /** Only replace building parts anchored inside this distance of the model. */
+  readonly replacementRadiusMeters: number;
+  /** Vector feature ids grouped by source tile zoom, in the active tile schema. */
+  readonly replacedBuildingIDs?: ReadonlyMap<number, ReadonlySet<number>>;
+  /** Named glTF materials, applied per instance without reloading the mesh. */
+  readonly colors?: ReadonlyMap<string, readonly [number, number, number, number]>;
+}
+
 export interface ImmersiveMapSceneModelOptions {
+  readonly landmark?: LandmarkPlacement;
   readonly id: number;
   readonly source: ImmersiveMapSceneModelSource | string;
   readonly coordinate: GeoCoordinate;
@@ -114,6 +126,7 @@ function make(options: ImmersiveMapSceneModelOptions): ImmersiveMapSceneModel {
     scale: options.scale ?? 1,
     fitDiameterMeters: options.fitDiameterMeters ?? null,
     cutsIntoGround: options.cutsIntoGround ?? false,
+    ...(options.landmark && { landmark: options.landmark }),
   });
 }
 

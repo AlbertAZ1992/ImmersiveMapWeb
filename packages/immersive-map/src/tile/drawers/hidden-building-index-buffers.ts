@@ -30,7 +30,7 @@
  * pass and the shadow casters draw the same tiles and share the buffers.
  */
 
-import type { ReplacedBuildings } from "../../render/core/scene-model-frame-state.ts";
+import type { LandmarkMask, ReplacedBuildings } from "../../render/core/scene-model-frame-state.ts";
 import { quarterCount } from "../tile-quarters.ts";
 import { buildingIndexRuns, type TileBuildingRanges } from "../tile-building-range.ts";
 
@@ -97,6 +97,8 @@ export function copyRuns(layout: WorkingLayout): Uint32Array {
 
 /** The tile whose buildings an entry answers for: its ranges, its index count and quarter starts, its zoom. */
 export interface HiddenBuildingTile {
+  readonly location?: { x: number; y: number };
+  readonly anchors?: readonly (readonly [number, number])[];
   readonly zoom: number;
   readonly ranges: TileBuildingRanges;
   readonly indexCount: number;
@@ -117,11 +119,42 @@ interface Entry {
 const whole: HiddenBuildingIndices = { kind: "whole" };
 const none: HiddenBuildingIndices = { kind: "none" };
 
+function sameMasks(a: readonly LandmarkMask[], b: readonly LandmarkMask[]): boolean {
+  return a.length === b.length && a.every((v,i) =>
+    v.ids === b[i]!.ids && v.x === b[i]!.x && v.y === b[i]!.y && v.radius === b[i]!.radius);
+}
+
+/** Source features can group distant polygons. Pair anchors with ranges in draw order. */
+function localRuns(
+  tile: HiddenBuildingTile, globalIDs: ReadonlySet<number>, masks: readonly LandmarkMask[],
+) {
+  const { location, anchors, ranges, zoom } = tile;
+  if (!location || !anchors || anchors.length !== ranges.indexStarts.length) {
+    return buildingIndexRuns(ranges, tile.indexCount, globalIDs);
+  }
+  const ids = new Set(globalIDs);
+  for (const mask of masks) {
+    for (const id of mask.ids.get(zoom) ?? []) ids.add(id);
+  }
+  let ordinals: Map<number,number> | undefined;
+  return buildingIndexRuns(ranges, tile.indexCount, ids, (id, start) => {
+    if (globalIDs.has(id)) return true;
+    ordinals ??= new Map(Array.from(ranges.indexStarts).sort((a,b) => a-b)
+      .map((value,index) => [value,index]));
+    const [u,v] = anchors[ordinals.get(start)!]!;
+    const x = (location.x + u / 4096) / 2 ** zoom;
+    const y = (location.y + 1 - v / 4096) / 2 ** zoom;
+    return masks.some(mask => mask.ids.get(zoom)?.has(id) &&
+      Math.hypot(mask.x - x, mask.y - y) <= mask.radius);
+  });
+}
+
 export class HiddenBuildingIndexBuffers<Owner extends object> {
   /** The fewest entries worth a sweep for the ones of released tiles. */
   static readonly minimumSweepEntryCount = 64;
   private sweepEntryCount = HiddenBuildingIndexBuffers.minimumSweepEntryCount;
   private replaced: ReplacedBuildings | undefined;
+  private masks: readonly LandmarkMask[] = [];
   private isHidingNothing = true;
   /** The ids left out of the map tiles of each zoom asked for, worked out once per change. */
   private hiddenIDsByZoom = new Map<number, ReadonlySet<number>>();
@@ -141,9 +174,11 @@ export class HiddenBuildingIndexBuffers<Owner extends object> {
    * buildings hidden does here. With nothing hidden the last buildings are
    * kept, and the working buffers with them, for the models' return.
    */
-  update(replaced: ReplacedBuildings): void {
-    this.isHidingNothing = replaced.isEmpty;
-    if (this.isHidingNothing || (this.replaced !== undefined && replaced.equals(this.replaced))) return;
+  update(replaced: ReplacedBuildings, masks: readonly LandmarkMask[] = []): void {
+    this.isHidingNothing = replaced.isEmpty && masks.length === 0;
+    if (this.isHidingNothing) return;
+    if (this.replaced && replaced.equals(this.replaced) && sameMasks(masks,this.masks)) return;
+    this.masks = masks;
     this.replaced = replaced;
     this.hiddenIDsByZoom.clear();
     this.generation++;
@@ -159,7 +194,8 @@ export class HiddenBuildingIndexBuffers<Owner extends object> {
       hiddenIDs = this.replaced.ids(tile.zoom);
       this.hiddenIDsByZoom.set(tile.zoom, hiddenIDs);
     }
-    const runs = buildingIndexRuns(tile.ranges, tile.indexCount, hiddenIDs);
+    const runs = this.masks.length ? localRuns(tile, hiddenIDs, this.masks)
+      : buildingIndexRuns(tile.ranges, tile.indexCount, hiddenIDs);
     if (entry !== undefined && sameRuns(entry.runs, runs)) {
       // Another set of hidden buildings that takes the same ones out of
       // this tile: its working buffer stands.

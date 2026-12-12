@@ -493,6 +493,7 @@ interface GltfTextureInfo {
 }
 
 interface GltfMaterial {
+  name?: string;
   pbrMetallicRoughness?: { baseColorFactor?: number[]; baseColorTexture?: GltfTextureInfo };
 }
 
@@ -939,7 +940,7 @@ async function parseGltf<Image>(source: SceneModelAssetSource, io: SceneModelAss
       }
       baseColorImage = await promise;
     }
-    return { baseColor, baseColorImage };
+    return { baseColor, baseColorImage, ...(material?.name && { name: material.name }) };
   };
   for (const { builder } of instances) {
     for (const submesh of builder.submeshes) {

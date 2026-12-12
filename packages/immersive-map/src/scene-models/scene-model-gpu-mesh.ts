@@ -27,6 +27,7 @@ import mipSource from "./shaders/scene-model-mip.wgsl?raw";
 import type { SceneModelStoreMesh } from "./scene-model-mesh-store.ts";
 
 export interface SceneModelGpuSubmesh {
+  readonly materialName?: string | undefined;
   readonly firstIndex: number;
   readonly indexCount: number;
   readonly baseColor: readonly [number, number, number, number];
@@ -125,7 +126,13 @@ export class SceneModelGpuMeshFactory {
           }
           textureGroup = entry.group;
         }
-        return { firstIndex: submesh.firstIndex, indexCount: submesh.indexCount, baseColor: submesh.material.baseColor, textureGroup };
+        return {
+          firstIndex: submesh.firstIndex,
+          indexCount: submesh.indexCount,
+          baseColor: submesh.material.baseColor,
+          materialName: submesh.material.name,
+          textureGroup,
+        };
       }),
     }));
     device.queue.submit([encoder.finish()]);

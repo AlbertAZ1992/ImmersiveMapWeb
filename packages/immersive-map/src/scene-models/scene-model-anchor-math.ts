@@ -38,6 +38,25 @@ export interface SceneModelAnchor {
   readonly passesHorizonGate: boolean;
 }
 
+interface LandmarkRelief {
+  readonly isActive: boolean;
+  readonly cameraTerrainZoom: number;
+  readonly datumMetres: number;
+  readonly worldUnitsPerMetre: number;
+  drawnMetres(point: [number, number], zoom: number): number | undefined;
+}
+
+/** Use the same exaggeration, datum and render units as the buildings in this frame. */
+export function landmarkLift(
+  basis: PresentedSceneModel["projectionBasis"],
+  relief?: LandmarkRelief,
+): number {
+  if (!relief?.isActive) return 0;
+  const y = (1 - basis.mercatorYNormalized) / 2;
+  const height = relief.drawnMetres([basis.normalizedWorldX, y], relief.cameraTerrainZoom);
+  return height === undefined ? 0 : (height - relief.datumMetres) * relief.worldUnitsPerMetre;
+}
+
 const yUpToZUp = Matrix.rotationMatrixX(mat4Identity(), Math.PI / 2);
 const orientationScratch = mat4Identity();
 const scaleScratch = mat4Identity();
@@ -51,14 +70,21 @@ const centerScratch = [0, 0, 0, 0];
  * precision. The GPU side rounds the matrix to f32 when it writes it.
  */
 export const SceneModelAnchorMath = Object.freeze({
-  resolveAnchor(presented: PresentedSceneModel, bounds: SceneModelBounds, constants: GeoScreenProjectionFrameConstants): SceneModelAnchor {
+  resolveAnchor(
+    presented: PresentedSceneModel,
+    bounds: SceneModelBounds,
+    constants: GeoScreenProjectionFrameConstants,
+    groundLift = 0,
+  ): SceneModelAnchor {
     const frame = GeoSurfaceFrameMath.resolve(presented.projectionBasis, constants);
 
     const fitDiameterMeters = presented.fitDiameterMeters;
     const fitScale = fitDiameterMeters !== null && fitDiameterMeters > 0 ? fitDiameterMeters / bounds.maxExtent : 1;
     const scale = frame.unitsPerMeter * presented.scale * fitScale;
     const lift = presented.altitudeMeters * frame.unitsPerMeter;
-    const position = frame.worldPosition;
+    const position: Vec3 = groundLift === 0 ? frame.worldPosition : [
+      frame.worldPosition[0], frame.worldPosition[1], frame.worldPosition[2] + groundLift,
+    ];
     const up = frame.up;
 
     // Column-vector composition, rightmost first: uniform scale in asset

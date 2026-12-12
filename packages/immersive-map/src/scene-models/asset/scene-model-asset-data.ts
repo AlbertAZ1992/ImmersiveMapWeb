@@ -18,6 +18,7 @@ export interface SceneModelImage {
 
 /** A submesh's look: the constant color and the optional picture it multiplies. */
 export interface SceneModelAssetMaterial<Image = SceneModelImage> {
+  readonly name?: string;
   /**
    * Linear multiplier of the picture (or the color itself without one), as
    * glTF's `baseColorFactor`. Components 0...1, alpha last.
