@@ -33,6 +33,13 @@ function stableSeed(id: string) {
   return ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
 }
 
+// XY coordinates use quarter units in a 4096-unit tile. Clipped volumes keep
+// their original feature seed because their local anchors differ across neighbours.
+function touchesEdge(x: number, y: number) {
+  const limit = 4 * 4096;
+  return x <= 0 || y <= 0 || x >= limit || y >= limit;
+}
+
 function indexView(arena: ArrayBuffer, span: ArenaSpan) {
   const Type = span.indexWidth === 2 ? Uint16Array : Uint32Array;
   return new Type(arena, span.byteOffset, span.byteCount / Type.BYTES_PER_ELEMENT);
@@ -55,15 +62,23 @@ export function writeFacades(
   });
   const words = new Uint16Array(arena, vertices.byteOffset, vertices.byteCount / 2);
   const signed = new Int16Array(arena, vertices.byteOffset, words.length);
+  const edges = new Uint8Array(meta.buildingAnchors.length);
   for (let i = 0; i < words.length; i += stride / 2) {
+    if (touchesEdge(signed[i]!, signed[i + 1]!)) edges[words[i + 5]!] = 1;
     const field = words[i + 5]! * 4 + 2;
     if (field < records.length) records[field] = Math.max(records[field]!, signed[i + 2]! * 0.25);
   }
   const elements = indexView(arena, indices);
-  for (const [id, start, count] of meta.buildingRanges) {
+  const ranges = meta.buildingRanges;
+  for (let i = 0; i < ranges.length; i++) {
+    const [id, start, count] = ranges[i]!;
     if (!count || start >= elements.length) continue;
     const ordinal = words[elements[start]! * (stride / 2) + 5];
     if (ordinal === undefined || ordinal >= records.length / 4) continue;
-    records[ordinal * 4 + 3] = stableSeed(id);
+    // A single multipart feature may contain an entire neighbourhood.
+    const grouped = ranges[i - 1]?.[0] === id || ranges[i + 1]?.[0] === id;
+    const [x, y] = meta.buildingAnchors[ordinal]!;
+    const key = grouped && !edges[ordinal] ? id + "/" + Math.round(x) + "/" + Math.round(y) : id;
+    records[ordinal * 4 + 3] = stableSeed(key);
   }
 }

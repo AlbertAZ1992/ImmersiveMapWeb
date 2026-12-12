@@ -54,6 +54,28 @@ describe("facade table", () => {
     expect(records(sample)[7]).toBe(0);
   });
 
+  it.each([2, 4] as const)("separates grouped interior buildings with %i-byte indices", (width) => {
+    const sample = tile(width);
+    sample.meta.buildingRanges = [["22", 0, 3], ["22", 3, 3]];
+    const positions = new Int16Array(sample.arena);
+    for (let i = 0; i < 6; i++) {
+      positions[i * 6] = 120 + i;
+      positions[i * 6 + 1] = 400;
+    }
+    const data = records(sample);
+    expect(data[3]).not.toBe(data[7]);
+    sample.meta.buildingRanges.reverse();
+    expect(records(sample)).toEqual(data);
+
+    // A clipped piece keeps its ID seed even if the neighbour has no other pieces.
+    positions[0] = 0;
+    positions[18] = 4096 * 4;
+    const clipped = records(sample);
+    expect(clipped[3]).toEqual(clipped[7]);
+    sample.meta.buildingRanges = [["22", 0, 3]];
+    expect(records(sample)[3]).toEqual(clipped[3]);
+  });
+
   it("skips unpopulated or incompatible vertex data", () => {
     const { meta, arena } = tile(2);
     meta.spans[0]!.byteCount = 64;
