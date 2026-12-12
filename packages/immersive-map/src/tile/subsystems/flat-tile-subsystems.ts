@@ -28,6 +28,7 @@ import { visibleTileKey } from "../placement/place-tile.ts";
 import type { GroundReliefFrame } from "../relief/frame/ground-relief-frame.ts";
 import type { GroundReliefGpu } from "../relief/frame/ground-relief-gpu.ts";
 import type { GroundRelief } from "../relief/lifts/ground-relief.ts";
+export type { GroundRelief, GroundReliefGpu };
 
 /** What the tile subsystems read of a frame: its placements and the surface they lie on. */
 export interface TileFrameState {

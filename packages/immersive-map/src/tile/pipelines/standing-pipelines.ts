@@ -30,7 +30,7 @@ import extruded from "../shaders/tile-extruded.wgsl?raw";
 import trees from "../shaders/trees.wgsl?raw";
 import { TileSourceStencilPriority } from "../drawers/depth-rank.ts";
 import { TreeModelContents } from "../trees/tree-model.ts";
-import type { TilePipelineContext } from "./tile-pipeline.ts";
+import { FlatTilePipelines, type TilePipelineContext } from "./tile-pipeline.ts";
 import { stageEntry } from "../../render/core/stage-constants.ts";
 
 /** The 12-byte extruded vertex (the Swift `ExtrudedVertexIn`). */
@@ -145,6 +145,7 @@ export class StandingPipelines {
     private readonly context: TilePipelineContext,
     /** The per-draw records' layout (`FlatTilePipelines.drawLayout`). */
     readonly drawLayout: GPUBindGroupLayout,
+    private readonly reliefLayout: GPUBindGroupLayout,
   ) {
     const { device } = context;
     const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
@@ -237,10 +238,15 @@ export class StandingPipelines {
     const prefix = [shadowLibrary, groundFog, standingFrame].join("\n");
     const extrudedCode = prefix + "\n" + extruded;
     const extrudedModule = device.createShaderModule({ label: "tile extruded", code: extrudedCode });
-    const treeModule = device.createShaderModule({ label: "trees", code: prefix + "\n" + trees });
+    const treeCode = [prefix, FlatTilePipelines.reliefShader, trees].join("\n");
+    const treeModule = device.createShaderModule({ label: "trees", code: treeCode });
     const worldLayout = device.createPipelineLayout({ bindGroupLayouts: [this.standingFrameLayout, this.drawLayout, this.extrudedStylesLayout, this.liftsLayout] });
     const casterLayout = device.createPipelineLayout({ bindGroupLayouts: [this.emptyLayout, this.drawLayout, this.emptyLayout, this.liftsLayout] });
-    const treeLayout = device.createPipelineLayout({ bindGroupLayouts: [this.standingFrameLayout, this.treeTileLayout] });
+    const treeLayout = device.createPipelineLayout({
+      bindGroupLayouts: [
+        this.standingFrameLayout, this.treeTileLayout, this.emptyLayout, this.reliefLayout,
+      ],
+    });
     const multisample = { count: sampleCount };
     // The walls and the lids are wound clockwise (the exterior ring is
     // forced clockwise by the parser), so their front face is clockwise.

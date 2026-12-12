@@ -375,8 +375,8 @@ export function extrusionSettings(options: Options<ExtrusionSettings> = {}): Ext
  * fills grow them, how far apart and how tall is the style's (`TreeStyles`
  * of the theme): this is when and how many. The trees draw from the tiles
  * the buildings draw from and rise out of the ground with them
- * (`ExtrusionSettings.riseSeconds`). They stand on the plane, since at
- * their zooms the ground relief is not drawn. Each lays a soft disc of
+ * (`ExtrusionSettings.riseSeconds`). Trees follow the displacement of
+ * the ground beneath their trunks. Each lays a soft disc of
  * shadow on the ground under its crown, away from the sun, with the
  * darkening of `ShadowSettings` and none while the shadows are off. On by
  * default.

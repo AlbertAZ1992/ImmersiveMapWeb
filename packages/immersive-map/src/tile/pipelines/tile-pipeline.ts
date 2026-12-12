@@ -103,6 +103,7 @@ export interface TilePipelineContext {
 }
 
 export class FlatTilePipelines {
+  static readonly reliefShader = relief_;
   readonly frameLayout: GPUBindGroupLayout;
   readonly drawLayout: GPUBindGroupLayout;
   readonly stylesLayout: GPUBindGroupLayout;

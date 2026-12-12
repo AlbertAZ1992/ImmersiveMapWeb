@@ -41,7 +41,10 @@ import type { TreeModelStore } from "../trees/tree-model-store.ts";
 import { visibleQuarters } from "../visibility/quarter-frustum.ts";
 import { squaresOverlap, standingCeiling, type StandingFrame, type StandingFrameState } from "./standing-frame.ts";
 
+import type { GroundRelief, GroundReliefGpu } from "./flat-tile-subsystems.ts";
+
 interface TreeItem {
+  readonly ground: GroundRelief | undefined;
   readonly placement: PlaceTile<FlatResidentTile>;
   readonly trees: TreeInstances;
   /** Half-open runs of the tile's trees this frame. */
@@ -72,6 +75,7 @@ export class TreeSubsystem implements RenderSubsystem {
     private readonly light: () => SceneLightSettings,
     private readonly palette: () => ImmersiveMapTreePalette,
     private readonly state: () => StandingFrameState,
+    private readonly reliefGpu: GroundReliefGpu,
   ) {
     [this.tileBuffer, this.tileGroup] = this.makeTileBuffer(16);
   }
@@ -82,7 +86,7 @@ export class TreeSubsystem implements RenderSubsystem {
   }
 
   update(context: FrameContext): void {
-    const { placements, renderSurfaceMode, timeSeconds } = this.state();
+    const { placements, renderSurfaceMode, timeSeconds, relief } = this.state();
     const zoom = context.planningZoom;
     const isRaised = this.settings.isEnabled && renderSurfaceMode === "flat" && zoom >= this.settings.minimumZoom && this.modelStore.mesh !== undefined;
     const drawn = isRaised ? placements.filter((p) => standingGeometry(p.resident.gpu).trees !== undefined) : [];
@@ -108,7 +112,9 @@ export class TreeSubsystem implements RenderSubsystem {
       const quarters = visibleQuarters(projectionView, ox, oy, size, ceiling, placement.quarters, trees.quarterStarts.length === 5);
       if (quarters === 0) continue;
       const ranges = treeInstanceRanges(trees.count, trees.quarterStarts, quarters, share);
-      if (ranges.length > 0) this.items.push({ placement, trees, ranges, riseScale: scale });
+      if (ranges.length === 0) continue;
+      const ground = placement.displacement && relief?.relief(tile, placement.displacement);
+      this.items.push({ placement, trees, ranges, riseScale: scale, ground });
     }
   }
 
@@ -137,11 +143,23 @@ export class TreeSubsystem implements RenderSubsystem {
       f[base + 13] = oy;
       f[base + 15] = 1;
       f[base + 16] = item.riseScale / mesh.contents.heightMetres;
+      f[base + 17] = item.ground ? 1 : 0;
     });
     this.device.queue.writeBuffer(this.tileBuffer, 0, f, 0, this.items.length * SLOT_FLOATS);
     const contents = mesh.contents;
     writeTreeFrameUniform(this.frameStaging, this.light().direction, this.palette(), contents.radiusMetres * TreeCrown.radiusShare, contents.heightMetres * TreeCrown.centreHeightShare);
     this.device.queue.writeBuffer(this.frame.treeFrameBuffer, 0, this.frameStaging);
+  }
+
+  private bindTile(pass: GPURenderPassEncoder, item: TreeItem, slot: number): void {
+    pass.setBindGroup(1, this.tileGroup, [slot * TREE_TILE_SLOT_BYTES]);
+    const { relief, flatRenderState } = this.state();
+    if (!item.ground || !relief) {
+      this.reliefGpu.bindEmpty(pass, 3);
+      return;
+    }
+    const tile = item.placement.resident.tile;
+    this.reliefGpu.bind(pass, 3, item.ground, undefined, tile, relief, flatRenderState.renderMapSize);
   }
 
   encode(layer: RenderLayer, pass: GPURenderPassEncoder): void {
@@ -152,10 +170,11 @@ export class TreeSubsystem implements RenderSubsystem {
       const level = levels[Math.min(Math.max(this.level, 0), levels.length - 1)]!;
       pass.setPipeline(this.pipelines.tree);
       pass.setBindGroup(0, this.frame.bindGroup());
+      pass.setBindGroup(2, this.pipelines.emptyGroup);
       pass.setVertexBuffer(0, mesh.buffer, level.vertexOffset, level.vertexCount * 20);
       pass.setIndexBuffer(mesh.buffer, "uint16", level.indexOffset, level.indexCount * 2);
       this.items.forEach((item, slot) => {
-        pass.setBindGroup(1, this.tileGroup, [slot * TREE_TILE_SLOT_BYTES]);
+        this.bindTile(pass, item, slot);
         pass.setVertexBuffer(1, item.placement.resident.gpu.buffer, item.trees.byteOffset, item.trees.count * TREE_INSTANCE_STRIDE);
         pass.setStencilReference(TileSourceStencilPriority.reference(item.placement.resident.tile.z) | TileSourceStencilPriority.surfaceMaskBit);
         for (const [start, end] of item.ranges) pass.drawIndexed(level.indexCount, end - start, 0, 0, start);
@@ -166,8 +185,9 @@ export class TreeSubsystem implements RenderSubsystem {
     if (layer !== "flatMapRoads" || !this.frame.shadows.frameState || this.frame.shadows.frameState.shadowUniform.strength <= 0) return;
     pass.setPipeline(this.pipelines.treeShadow);
     pass.setBindGroup(0, this.frame.bindGroup());
+    pass.setBindGroup(2, this.pipelines.emptyGroup);
     this.items.forEach((item, slot) => {
-      pass.setBindGroup(1, this.tileGroup, [slot * TREE_TILE_SLOT_BYTES]);
+      this.bindTile(pass, item, slot);
       pass.setVertexBuffer(0, item.placement.resident.gpu.buffer, item.trees.byteOffset, item.trees.count * TREE_INSTANCE_STRIDE);
       for (const [start, end] of item.ranges) pass.draw(6, end - start, 0, start);
     });

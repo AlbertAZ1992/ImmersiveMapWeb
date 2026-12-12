@@ -479,7 +479,7 @@ export class ImmersiveMapRenderer {
       const pipelineContext = { device: gpu.device, colorFormat: gpu.colorFormat, depthStencilFormat: gpu.depthStencilFormat, sampleCount };
       const pipelines = new FlatTilePipelines(pipelineContext);
       const spherePipelines = new SphereTilePipelines(pipelineContext, pipelines, gpu.capabilities.clipDistances);
-      const standingPipelines = new StandingPipelines(pipelineContext, pipelines.drawLayout);
+      const standingPipelines = new StandingPipelines(pipelineContext, pipelines.drawLayout, pipelines.reliefLayout);
       const rasterPipeline = RasterTilePipeline.start(pipelineContext, pipelines, settings.tiles.rasterization, gpu.capabilities.clipDistances);
       // The atlas the system's glyphs are drawn into as the map shows them, none with the baked glyphs.
       glyphAtlas = settings.data.labels.isEnabled && resolvedLabelGlyphs(settings.data.labels.glyphs) === "system" ? new SystemGlyphAtlas(gpu.device) : undefined;
@@ -667,6 +667,7 @@ export class ImmersiveMapRenderer {
       () => this.settings.scene.light,
       () => themeTreePalette(this.settings.data.mapStyle.theme),
       standingState,
+      this.reliefGpu,
     );
     this.engine.register(this.trees);
     this.engine.register(new GlobeVectorSurfaceSubsystem(spherePipelines, tileState));
