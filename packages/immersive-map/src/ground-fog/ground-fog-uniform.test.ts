@@ -22,6 +22,18 @@ function uniform(settings: ImmersiveMapSettings, surface: ViewMode = "flat", zoo
 }
 
 describe("GroundFogUniform", () => {
+  test("cloud shade is bounded and affects only the live uniform", () => {
+    expect(uniform(base).startSoftness[3]).toBe(0);
+    for (const [value, expected] of [[0.08, 0.08], [-1, 0], [2, 1], [NaN, 0]] as const) {
+      const scene = base.edit((draft) => {
+        draft.scene.cloudShade = value;
+      });
+      expect(uniform(scene).startSoftness[3]).toBe(expected);
+      expect(uniform(scene.groundFog({ isEnabled: false })).startSoftness[3]).toBe(0);
+      expect(scene.data.mapStyle).toEqual(base.data.mapStyle);
+    }
+  });
+
   test("the relief's altitude reaches the shader", () => {
     expect(base.scene.groundFog.heightsFromSeaLevel).toBe(true);
     expect(base.scene.groundFog.baseAltitudeMeters).toBe(0);

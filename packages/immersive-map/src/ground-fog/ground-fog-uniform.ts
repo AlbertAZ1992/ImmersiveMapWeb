@@ -32,7 +32,7 @@ export interface GroundFogUniform {
   /**
    * The start's softness in meters, the altitude of the plane the ground is
    * drawn from (0 off the relief or with the heights from the plane), the
-   * altitude the density is stated at, and padding.
+   * altitude the density is stated at, and the live cloud shade on land.
    */
   readonly startSoftness: Vec4;
 }
@@ -168,12 +168,18 @@ export const GroundFogUniform = {
       return GroundFogUniform.disabled;
     }
     const eye = input.cameraEye;
+    const shade = settings.scene.cloudShade ?? 0;
     return {
       colorAndDensity: [air.color[0], air.color[1], air.color[2], air.densityPerMeter],
       eyeAndMetersPerUnit: [eye[0], eye[1], eye[2], 1 / unitsPerMeter],
       parameters: [Math.max(air.heightMeters, 1e-3), air.startDistanceMeters, maximumOpacity, strength],
       skyColorAndGradient: [sky.skyColor[0], sky.skyColor[1], sky.skyColor[2], air.skyGradient],
-      startSoftness: [air.startSoftnessMeters, air.datumShare * (input.datumMetres ?? 0), air.baseAltitudeMeters, 0],
+      startSoftness: [
+        air.startSoftnessMeters,
+        air.datumShare * (input.datumMetres ?? 0),
+        air.baseAltitudeMeters,
+        Number.isFinite(shade) ? Math.max(0, Math.min(1, shade)) : 0,
+      ],
     };
   },
 

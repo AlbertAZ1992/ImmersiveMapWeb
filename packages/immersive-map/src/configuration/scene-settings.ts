@@ -702,6 +702,8 @@ export interface SceneSettings {
    * where the country can be read: off it the air is `groundFog`.
    */
   readonly mountainGroundFog: GroundFogSettings | null;
+  /** Live attenuation of direct light on vector land and roads, from zero to one. */
+  readonly cloudShade?: number;
   readonly extrusion: ExtrusionSettings;
   /** Optional web materials for ordinary extrusions. Omit for plain style colours. */
   readonly facades?: "plain" | "day" | "dusk" | "night";
