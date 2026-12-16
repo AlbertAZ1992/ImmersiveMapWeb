@@ -63,7 +63,7 @@ import { ExtrusionRise } from "../../utils/extrusion-rise.ts";
 import type { FlatRenderState } from "../../presentation/resolved-presentation-state.ts";
 import type { ViewMode } from "../../camera/view-mode.ts";
 import type { ModelPipelines } from "../pipelines/model-pipelines.ts";
-import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
+import type { ModelSelection, ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
 import type { ModelTileDetail } from "./model-tile-detail.ts";
 import { modelTilePlacement, wantedModelTiles } from "./model-tile-placement.ts";
 import { type ModelTileDetailZooms, modelTileDetailAtZoom, modelTileZoomOfDetail, planModelTiles } from "./model-tile-planner.ts";
@@ -97,6 +97,7 @@ export interface ModelTileDrawSettings {
 }
 
 interface DrawItem {
+  readonly selected: ModelSelection;
   readonly mesh: ModelTileMesh;
   /** The stored positions into the flat world, lowered while the tile comes up out of the ground. */
   readonly model: Mat4;
@@ -227,10 +228,12 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     for (const placeIn of drawn) {
       const mesh = meshesByTile.get(tileKey(placeIn.tile));
       if (mesh === undefined) continue;
-      // Drawn, in view or not: its buildings go.
+      const selected = mesh.selection.select(mesh, state.overriddenArchiveIDs);
+      if (!selected) continue;
+      // Only retained models can hide vector buildings.
       if (!namedTiles.has(mesh)) {
         namedTiles.add(mesh);
-        replaced = replaced.union(mesh.replacedBuildingIDs);
+        replaced = replaced.union(selected.replacedBuildingIDs);
       }
       const worldWrap = placeIn.worldWrap;
       const placement = modelTilePlacement(mesh.tile, worldWrap, input.flatRenderState);
@@ -253,7 +256,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
         placement.origin[1] + mesh.boundsMaximum[1] * placement.scale,
       ] as const;
       const isRising = heightScale < 1;
-      const item: DrawItem = { mesh, model, isRising, caster: { resident: mesh, placeIn, quarters: quartersAll }, footprint, runs: [], drawsCulled: false, triangleCount: 0 };
+      const item: DrawItem = { mesh, selected, model, isRising, caster: { resident: selected, placeIn, quarters: quartersAll }, footprint, runs: [], drawsCulled: false, triangleCount: 0 };
       // A tile casts once it has risen.
       if (!isRising && shadowState !== undefined && this.shadowFrustum.isSphereVisible(center, radius)) {
         this.casterItems.push(item);
@@ -281,7 +284,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
       item.triangleCount = item.runs[1]!;
     } else {
       mat4Multiply(this.composed, projectionView, item.model);
-      item.runs = visibleModelRuns(mesh.models, mesh.boundsMinimum, mesh.boundsMaximum, this.composed, context.drawWidth, context.drawHeight, grid);
+      item.runs = visibleModelRuns(item.selected.models, mesh.boundsMinimum, mesh.boundsMaximum, this.composed, context.drawWidth, context.drawHeight, grid);
       item.triangleCount = runTriangleCount(item.runs);
     }
     if (item.triangleCount === 0) return;
@@ -381,7 +384,13 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
       pass.setBindGroup(1, context.drawParameters.bindGroup(this.pipelines.standingDrawLayout));
       pass.setVertexBuffer(0, item.mesh.vertexBuffer);
       pass.setIndexBuffer(item.mesh.indexBuffer, "uint32");
-      pass.drawIndexed(item.mesh.indexCount, 1, 0, 0, instance);
+      if (item.selected === item.mesh) {
+        pass.drawIndexed(item.mesh.indexCount, 1, 0, 0, instance);
+      } else {
+        for (const part of item.selected.models) {
+          pass.drawIndexed(part.indexCount, 1, part.firstIndex, 0, instance);
+        }
+      }
     }
   }
 

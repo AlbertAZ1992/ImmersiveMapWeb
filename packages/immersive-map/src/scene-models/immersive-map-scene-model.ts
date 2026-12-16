@@ -94,6 +94,8 @@ interface LandmarkPlacement {
   readonly replacementRadiusMeters: number;
   /** Vector feature ids grouped by source tile zoom, in the active tile schema. */
   readonly replacedBuildingIDs?: ReadonlyMap<number, ReadonlySet<number>>;
+  /** Archive model to omit only while this landmark is drawn. */
+  readonly archiveModelID?: string;
   /** Named glTF materials, applied per instance without reloading the mesh. */
   readonly colors?: ReadonlyMap<string, readonly [number, number, number, number]>;
 }

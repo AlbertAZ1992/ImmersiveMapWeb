@@ -20,7 +20,6 @@
  */
 
 import type { Tile } from "../../tile/tile.ts";
-import type { ModelTileCullModel } from "./model-tile-culling.ts";
 import type { ModelTileStoreMesh } from "./model-tile-store.ts";
 import type { DecodedModelTile, ModelTileMeta, ModelTileTextureMode } from "./model-tile-worker-protocol.ts";
 
@@ -38,7 +37,8 @@ export class ModelTileMesh implements ModelTileStoreMesh {
    * with its box (`visibleModelRuns`), or none when the table does not cut
    * the index buffer into whole triangles: the tile then draws whole.
    */
-  readonly models: readonly ModelTileCullModel[];
+  readonly models: readonly ArchiveModel[];
+  readonly selection = new ModelSelectionCache();
   /** The vertices' stored positions into tile space: the first matrix a vertex of the tile takes, column-major. */
   readonly positionMatrix: Float64Array;
   /** What the tile holds on the GPU, the cost the store budgets by. */
@@ -88,8 +88,8 @@ export class ModelTileMesh implements ModelTileStoreMesh {
  * buffer (the format does not promise it, and a range cut mid-triangle
  * would draw other triangles than the tile's).
  */
-export function cullModels(meta: Pick<ModelTileMeta, "indexCount" | "models">): ModelTileCullModel[] {
-  const models = meta.models.map((m) => ({ firstIndex: m.firstIndex, indexCount: m.indexCount, boundsMinimum: m.boundsMinimum, boundsMaximum: m.boundsMaximum }));
+export function cullModels(meta: Pick<ModelTileMeta, "indexCount" | "models">): ArchiveModel[] {
+  const models = [...meta.models];
   const isWhole = models.every((m) => m.firstIndex % 3 === 0 && m.indexCount % 3 === 0 && m.firstIndex + m.indexCount <= meta.indexCount);
   return isWhole ? models.sort((a, b) => a.firstIndex - b.firstIndex) : [];
 }
@@ -272,4 +272,36 @@ export class ModelTileUploader {
 
 function align4(value: number): number {
   return Math.ceil(value / 4) * 4;
+}
+
+type ArchiveModel = ModelTileMeta["models"][number];
+
+export interface ModelSelection {
+  readonly models: readonly ArchiveModel[];
+  readonly replacedBuildingIDs: ReadonlyMap<number, ReadonlySet<number>>;
+}
+
+// Retain a stable object for shadow reuse while the same models are visible.
+export class ModelSelectionCache {
+  private last?: ModelSelection;
+
+  select(tile: ModelSelection, hidden: ReadonlySet<string>): ModelSelection | null {
+    if (!hidden.size || !tile.models.some((m) => hidden.has(m.id))) return tile;
+    const models = tile.models.filter((m) => !hidden.has(m.id));
+    if (!models.length) return null;
+    const prior = this.last;
+    if (prior && models.length === prior.models.length &&
+        models.every((model, i) => model === prior.models[i])) return prior;
+
+    const replaced = new Map<number, Set<number>>();
+    for (const model of models) {
+      for (const [zoom, ids] of Object.entries(model.replacedBuildingIds ?? {})) {
+        const group = replaced.get(Number(zoom)) ?? new Set<number>();
+        for (const id of ids) group.add(id);
+        replaced.set(Number(zoom), group);
+      }
+    }
+    this.last = { models, replacedBuildingIDs: replaced };
+    return this.last;
+  }
 }

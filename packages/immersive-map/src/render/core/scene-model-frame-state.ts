@@ -125,6 +125,7 @@ export class SceneModelFrameState {
    */
   replacedBuildings: ReplacedBuildings = ReplacedBuildings.none;
   landmarkMasks: LandmarkMask[] = [];
+  readonly overriddenArchiveIDs = new Set<string>();
   /** At least one model draws in the world pass this frame. */
   hasDrawnModels = false;
   /**
@@ -174,6 +175,7 @@ export class SceneModelFrameState {
     this.staticShadowCasters = [];
     this.replacedBuildings = ReplacedBuildings.none;
     this.landmarkMasks = [];
+    this.overriddenArchiveIDs.clear();
     this.hasDrawnModels = false;
     this.pendingModelTiles = new Set();
     this.baseMapZoom = Number.POSITIVE_INFINITY;

@@ -197,6 +197,7 @@ export class SceneModelRenderSubsystem implements RenderSubsystem {
       if (!anchor.passesHorizonGate || !this.frustum.isSphereVisible(anchor.boundingSphereCenter, anchor.boundingSphereRadius)) return;
       this.drawItems.push(item);
       const landmark = model.landmark;
+      if (landmark?.archiveModelID) state.overriddenArchiveIDs.add(landmark.archiveModelID);
       if (landmark?.replacedBuildingIDs) {
         const basis = model.projectionBasis;
         const latitudeScale = Math.hypot(basis.sphereUnit[0], basis.sphereUnit[2]);

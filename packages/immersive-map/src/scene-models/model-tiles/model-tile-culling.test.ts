@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { type ModelTileCullModel, runTriangleCount, sampleGrid, spanHoldsSample, visibleModelRuns } from "./model-tile-culling.ts";
-import { cullModels } from "./model-tile-mesh.ts";
+import { cullModels, ModelSelectionCache } from "./model-tile-mesh.ts";
 import { cullKey, keysEqual } from "./model-tile-triangle-culler.ts";
 
 /**
@@ -78,6 +78,25 @@ describe("visibleModelRuns", () => {
 
 describe("cullModels", () => {
   const model = (firstIndex: number, indexCount: number) => ({ id: "", firstIndex, indexCount, boundsMinimum: [0, 0, 0] as const, boundsMaximum: [1, 1, 1] as const, latitude: 0, longitude: 0, altitudeMeters: 0 });
+
+  it("keeps adjacent models and their own building masks when one landmark draws", () => {
+    const tower = { ...model(0, 3), id: "tower", replacedBuildingIds: { 14: [101, 102] } };
+    const cafe = { ...model(3, 6), id: "cafe", replacedBuildingIds: { 14: [102, 103] } };
+    const tile = {
+      models: [tower, cafe],
+      replacedBuildingIDs: new Map([[14, new Set([101, 102, 103])]]),
+    };
+    const cache = new ModelSelectionCache();
+    expect(cache.select(tile, new Set())).toBe(tile);
+    expect(cache.select(tile, new Set(["other"]))).toBe(tile);
+    const kept = cache.select(tile, new Set(["tower"]));
+    expect(kept?.models).toEqual([cafe]);
+    expect(kept?.replacedBuildingIDs.get(14)).toEqual(new Set([102, 103]));
+    expect(cache.select(tile, new Set(["tower", "other"]))).toBe(kept);
+    expect(cache.select(tile, new Set(["tower", "cafe"]))).toBeNull();
+    expect(cache.select(tile, new Set(["cafe"]))?.models).toEqual([tower]);
+    expect(cache.select(tile, new Set())).toBe(tile);
+  });
 
   it("takes the models in the index buffer's order", () => {
     expect(cullModels({ indexCount: 9, models: [model(6, 3), model(0, 6)] }).map((m) => m.firstIndex)).toEqual([0, 6]);
