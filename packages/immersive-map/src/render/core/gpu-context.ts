@@ -81,6 +81,8 @@ export async function acquireGpuDevice(
         maxBufferSize: adapter.limits.maxBufferSize,
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
         maxTextureArrayLayers: adapter.limits.maxTextureArrayLayers,
+        // The canvas is a texture: without this a still is held to the 8192 default and larger ones come back blank.
+        maxTextureDimension2D: adapter.limits.maxTextureDimension2D,
       };
       const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
       // A stale adapter gives a device that is lost from the start: its promise is already settled.

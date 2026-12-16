@@ -1281,6 +1281,11 @@ export class ImmersiveMapRenderer {
     });
   }
 
+  /** @internal The largest canvas side this map's GPU device draws. */
+  get maxTextureDimension2D(): number {
+    return this.gpu.device.limits.maxTextureDimension2D;
+  }
+
   /**
    * @internal One frame of an export's map at `time` seconds of its scene
    * clock: what the frame left to settle, `undefined` when it could not draw

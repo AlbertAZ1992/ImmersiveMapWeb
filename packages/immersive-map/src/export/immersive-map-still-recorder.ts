@@ -155,6 +155,11 @@ async function captureSettledStill<Output>(
     throw new ImmersiveMapStillCaptureError("resourcesUnavailable", (error as Error).message, { cause: error });
   }
   try {
+    // A canvas past the device's texture limit draws nothing and still encodes: refuse it instead.
+    const limit = session.map.maxTextureDimension2D;
+    if (configuration.width > limit || configuration.height > limit) {
+      throw new ImmersiveMapStillCaptureError("invalidConfiguration", `${configuration.width}×${configuration.height} exceeds this GPU's ${limit}px texture limit`);
+    }
     await settle(session, configuration, signal);
     // The frame read back, drawn at a time that does not depend on how long
     // settling took, and once more so what the last pass staged is in it.
