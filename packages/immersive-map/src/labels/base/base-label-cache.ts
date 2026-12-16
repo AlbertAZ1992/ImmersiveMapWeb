@@ -42,6 +42,13 @@ export interface LabelSourceTile {
   readonly tile: Tile;
   readonly gpu: GpuTile;
   readonly textLabels: TileTextLabels;
+  /**
+   * False while the glyphs of the tile's names are still being drawn
+   * (`SystemGlyphAtlas.place`): its label vertices are not at their
+   * pictures yet, so no frame reads its labels until then. A tile
+   * without the field has its text ready.
+   */
+  isTextReady?: boolean;
 }
 
 /**

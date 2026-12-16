@@ -23,7 +23,7 @@ export const groundReliefEncodings: readonly GroundReliefEncoding[] = Object.fre
  * `ImmersiveMapSettings.groundRelief(...)`.
  *
  * ```ts
- * ImmersiveMapSettings.default
+ * ImmersiveMapSettings.fromStyleFile(dayStyleFile)
  *   .terrain(ImmersiveMapTerrainSource.make({
  *     tileURLTemplate: "https://terrain.example.com/{z}/{x}/{y}.png",
  *     encoding: "mapbox",
@@ -31,8 +31,6 @@ export const groundReliefEncodings: readonly GroundReliefEncoding[] = Object.fre
  *   }))
  *   .groundRelief({ isEnabled: true });
  * ```
- *
- * The default is `ImmersiveMapTerrainSource.mapterhorn`.
  */
 export interface ImmersiveMapTerrainSource {
   /**
@@ -53,21 +51,8 @@ export interface ImmersiveMapTerrainSource {
   readonly credit: string | null;
 }
 
-/** The fields of a terrain source, the template alone required. */
-export interface ImmersiveMapTerrainSourceOptions {
-  readonly tileURLTemplate: string;
-  /** Terrarium by default. */
-  readonly encoding?: GroundReliefEncoding | undefined;
-  /** None by default. */
-  readonly credit?: string | null | undefined;
-}
-
-function make(options: ImmersiveMapTerrainSourceOptions): ImmersiveMapTerrainSource {
-  return Object.freeze({
-    tileURLTemplate: options.tileURLTemplate,
-    encoding: options.encoding ?? "terrarium",
-    credit: options.credit ?? null,
-  });
+function make(options: ImmersiveMapTerrainSource): ImmersiveMapTerrainSource {
+  return Object.freeze({ tileURLTemplate: options.tileURLTemplate, encoding: options.encoding, credit: options.credit });
 }
 
 /** The terrain sources. */

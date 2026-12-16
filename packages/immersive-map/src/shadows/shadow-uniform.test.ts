@@ -6,13 +6,13 @@
 // uniform, the slots, the mask's uniform and size, the gate.
 
 import { describe, expect, test } from "vitest";
-import { groundReliefSettings } from "../configuration/tile-settings.ts";
 import { type Mat4, Matrix, mat4Identity, mat4Multiply } from "../math/matrix.ts";
 import { GroundShadowMask, GroundShadowMaskUniformLayout, writeGroundShadowMaskUniform } from "./ground-shadow-mask.ts";
 import { ShadowCascadeAtlas, shadowCascadeSlots } from "./shadow-cascade-atlas.ts";
 import type { ShadowFrameState } from "./shadow-frame-state.ts";
 import { ShadowPassGateResolver } from "./shadow-pass-gate.ts";
 import { ShadowCascadeUniform, ShadowUniform, ShadowUniformLayout, writeShadowUniform } from "./shadow-uniform.ts";
+import { groundReliefSettings } from "../testing/day-settings.ts";
 
 describe("ShadowUniformLayout", () => {
   test("the cascade's offsets are WGSL's natural layout", () => {
@@ -132,6 +132,6 @@ describe("ShadowPassGateResolver", () => {
 
   test("the mountains alone gate on", () => {
     expect(ShadowPassGateResolver.resolve(state, { hasBuildingCasters: false, hasModelCasters: false, hasTerrainCasters: true })).toBe(state);
-    expect(groundReliefSettings().castsShadows, "on by default").toBe(true);
+    expect(groundReliefSettings().castsShadows, "on in the day's file").toBe(true);
   });
 });

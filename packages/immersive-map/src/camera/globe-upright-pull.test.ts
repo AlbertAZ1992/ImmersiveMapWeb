@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { defaultCameraSettings, type GlobeUprightPullSettings, globeUprightPull } from "../configuration/camera-settings.ts";
+import { type GlobeUprightPullSettings } from "../configuration/camera-settings.ts";
 import { CameraBearingConstraint, type CameraConstraints, CameraPitchConstraint } from "./camera-constraint-resolver.ts";
 import { GlobeUprightPull, type GlobeUprightWindow } from "./globe-upright-pull.ts";
 import type { ViewMode } from "./view-mode.ts";
+import { daySettings, globeUprightPull } from "../testing/day-settings.ts";
 
 describe("GlobeUprightPull", () => {
   const constraints: CameraConstraints = {
@@ -22,8 +23,8 @@ describe("GlobeUprightPull", () => {
     return GlobeUprightPull.window(zoom, settings, renderSurfaceMode, customConstraints);
   }
 
-  test("the pull is on by default", () => {
-    expect(defaultCameraSettings.globeUprightPull).toEqual(globeUprightPull());
+  test("the pull is on in the day's file", () => {
+    expect(daySettings.data.camera.globeUprightPull).toEqual(globeUprightPull());
   });
 
   test("the window is upright at the lower bound and below it", () => {

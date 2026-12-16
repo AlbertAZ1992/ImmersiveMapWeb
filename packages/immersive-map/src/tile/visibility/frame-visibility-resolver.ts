@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { CameraFrameState } from "../../camera/frame-camera-state-resolver.ts";
-import { type CoverageSettings, resolvedMaximumZoomLevel } from "../../configuration/tile-settings.ts";
+import { type TileSettings, resolvedMaximumZoomLevel } from "../../configuration/tile-settings.ts";
 import type { ClosedRange } from "../../math/closed-range.ts";
 import type { ResolvedPresentationState } from "../../presentation/resolved-presentation-state.ts";
 import { FlatRingRules } from "./flat-ring-rules.ts";
@@ -16,8 +16,8 @@ import type { VisibleContentState } from "./visible-content-state.ts";
 export interface FrameVisibilityInputs {
   readonly cameraFrameState: CameraFrameState;
   readonly resolvedPresentation: ResolvedPresentationState;
-  /** `settings.tiles.coverage`. */
-  readonly coverage: CoverageSettings;
+  /** `settings.tiles`: the coverage, and the depth the tiles by address go to. */
+  readonly tiles: Pick<TileSettings, "coverage" | "network">;
   /** The debug panel's sets, `RingRuleSets.default` when left out. */
   readonly ruleSets?: RingRuleSets;
   /** How far the relief falls and rises about the plane, in world units, `undefined` off the relief. */
@@ -69,7 +69,8 @@ export class FrameVisibilityResolver {
   }
 
   resolve(inputs: FrameVisibilityInputs): VisibleContentState {
-    const { cameraFrameState, resolvedPresentation, coverage } = inputs;
+    const { cameraFrameState, resolvedPresentation, tiles } = inputs;
+    const coverage = tiles.coverage;
     // The planning zoom, not the camera's: over the terrain the camera's
     // zoom follows the ground under the point it looks at, and a coverage
     // planned by it would reshuffle its rings with every slope a drag
@@ -77,7 +78,7 @@ export class FrameVisibilityResolver {
     const zoomPlan = TileCoverageZoomPolicy.resolve(
       cameraFrameState.planningZoom + (coverage.zoomBias ?? 0),
       resolvedPresentation.renderSurfaceMode,
-      resolvedMaximumZoomLevel(coverage),
+      resolvedMaximumZoomLevel(tiles),
     );
     // The frame is drawn by the rules of the set its planning zoom falls in.
     // Not the target zoom: that stops at the tileset's deepest zoom, and a
@@ -114,7 +115,7 @@ export class FrameVisibilityResolver {
     const camera = inputs.cameraFrameState.mapCameraState;
     const globe = inputs.resolvedPresentation.globeRenderState.globeUniform;
     return (
-      print.rasterBandMarginShare === inputs.coverage.rasterBandMarginShare &&
+      print.rasterBandMarginShare === inputs.tiles.coverage.rasterBandMarginShare &&
       print.reliefLow === inputs.reliefHeights?.lowerBound &&
       print.reliefHigh === inputs.reliefHeights?.upperBound &&
       print.centerX === camera.centerWorldMercator[0] &&
@@ -139,7 +140,7 @@ export class FrameVisibilityResolver {
     const globe = inputs.resolvedPresentation.globeRenderState.globeUniform;
     // Stored only when the coverage was resolved anew, which is rare next to the frames that reuse it.
     this.fingerprint = {
-      rasterBandMarginShare: inputs.coverage.rasterBandMarginShare,
+      rasterBandMarginShare: inputs.tiles.coverage.rasterBandMarginShare,
       reliefLow: inputs.reliefHeights?.lowerBound,
       reliefHigh: inputs.reliefHeights?.upperBound,
       centerX: camera.centerWorldMercator[0],

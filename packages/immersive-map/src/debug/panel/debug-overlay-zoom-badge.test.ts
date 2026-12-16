@@ -4,8 +4,8 @@
 // Ported from the Swift `DebugOverlayZoomBadgeTests`.
 
 import { describe, expect, test } from "vitest";
-import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
 import { DebugOverlayZoomBadge } from "./debug-overlay-zoom-badge.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 describe("DebugOverlayZoomBadge", () => {
   test("the badge reads both zooms to two places", () => {
@@ -24,11 +24,11 @@ describe("DebugOverlayZoomBadge", () => {
     expect(DebugOverlayZoomBadge.size({ width: 95.2, height: 52.1 })).toEqual({ width: 120, height: 65 });
   });
 
-  /** Shown with the panel by default, and an omitted value leaves it as configured. */
+  /** Shown with the panel in the day's file, and an omitted value leaves it as configured. */
   test("the debug panel modifier sets the badge", () => {
-    expect(ImmersiveMapSettings.default.debugPanel().debug.showsZoomBadge).toBe(true);
-    const off = ImmersiveMapSettings.default.debugPanel(true, { zoomBadge: false });
+    expect(daySettings.debugPanel(true).debug.showsZoomBadge).toBe(true);
+    const off = daySettings.debugPanel(true, { zoomBadge: false });
     expect(off.debug.showsZoomBadge).toBe(false);
-    expect(off.debugPanel().debug.showsZoomBadge).toBe(false);
+    expect(off.debugPanel(true).debug.showsZoomBadge).toBe(false);
   });
 });

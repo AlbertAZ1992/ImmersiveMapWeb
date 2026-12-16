@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { defaultCameraSettings } from "../configuration/camera-settings.ts";
 import type { Vec2 } from "../math/vec.ts";
 import { CameraStateController } from "./camera-state-controller.ts";
 import { GlobeCameraProximity } from "./globe-camera-proximity.ts";
 import { ImmersiveMapCameraPosition } from "./immersive-map-camera-position.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 function expectClose(actual: number, expected: number, accuracy: number): void {
   expect(Math.abs(actual - expected), `${actual} vs ${expected}`).toBeLessThanOrEqual(accuracy);
@@ -21,7 +21,7 @@ function expectClose(actual: number, expected: number, accuracy: number): void {
  */
 describe("CameraStateController pan", () => {
   function panDelta(latitudeDegrees: number, zoom: number, transition: number): Vec2 {
-    const controller = new CameraStateController(defaultCameraSettings);
+    const controller = new CameraStateController(daySettings.data.camera);
     controller.setCameraPosition(ImmersiveMapCameraPosition.make(latitudeDegrees, 0, zoom, 0, 0));
     const before = controller.cameraState.centerWorldMercator;
     controller.pan(10, 10, transition);
@@ -31,7 +31,7 @@ describe("CameraStateController pan", () => {
 
   /** Angular latitude delta from a small vertical pan on the globe. */
   function angularLatitudeDelta(latitudeDegrees: number): number {
-    const controller = new CameraStateController(defaultCameraSettings);
+    const controller = new CameraStateController(daySettings.data.camera);
     controller.setCameraPosition(ImmersiveMapCameraPosition.make(latitudeDegrees, 0, 4, 0, 0));
     const latitudeBefore = controller.getLatLonRad().latRad;
     controller.pan(0, 1, 0);

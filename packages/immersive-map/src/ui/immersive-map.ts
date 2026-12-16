@@ -21,11 +21,13 @@ import { groundFlatteningGrid, resolvedGroundFlatteningFromTileZoom, resolvedMax
 import { TileArchiveDepths } from "../tile/loading/archive-depths.ts";
 import { tileSourceDepth, tileSourceRevision, workerTileSource } from "../tile/loading/tile-source.ts";
 import { initFrameWasm } from "../frame/frame-wasm.ts";
+import { TilePaletteFrame } from "../tile/palette/tile-palette.ts";
 import type { ImmersiveMapCameraPosition } from "../camera/immersive-map-camera-position.ts";
 import { writeGpuCameraUniform, CAMERA_UNIFORM_BYTE_LENGTH } from "../camera/camera-uniform.ts";
 import { RenderCamera } from "../camera/render-camera.ts";
 import { AnimatedZoom } from "../camera/animated-zoom.ts";
 import { airHandover } from "../configuration/presentation-settings.ts";
+import { deepEqual } from "../configuration/deep.ts";
 import { GlobeFrameConstants } from "../globe/globe-frame-constants.ts";
 import { GlobeFrameUniformLayout, writeGlobeFrameUniform } from "../globe/globe-frame-uniform.ts";
 import { GlobeLight } from "../globe/globe-light.ts";
@@ -33,7 +35,7 @@ import { GlobeCapSubsystem, GlobeVectorSurfaceSubsystem } from "../globe/globe-r
 import { GlobeSunDirection } from "../globe/globe-sun-direction.ts";
 import { type Mat4, mat4Multiply } from "../math/matrix.ts";
 import { SphereTilePipelines } from "../tile/pipelines/tile-sphere-pipeline.ts";
-import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
+import { ImmersiveMapSettings, type ImmersiveMapSettingsSource } from "../configuration/immersive-map-settings.ts";
 import { type GpuContext, createGpuContext } from "../render/core/gpu-context.ts";
 import { frameClearColor } from "../render/frame-clear-color.ts";
 import { type FrameSetup, FrameEngine } from "../render/frame-engine.ts";
@@ -41,11 +43,11 @@ import type { SceneFrameState } from "../render/scene-frame-state.ts";
 import type { ResolvedPresentationState } from "../presentation/resolved-presentation-state.ts";
 import { HorizonRenderSubsystem } from "../horizon/horizon-render-subsystem.ts";
 import { StarfieldRenderSubsystem } from "../starfield/starfield-render-subsystem.ts";
-import { themeBaseColors } from "../style/theme.ts";
+import { type ImmersiveMapBaseColors, themeBaseColors } from "../style/theme.ts";
 import { OVERVIEW_FADE_BYTES, writeOverviewFade } from "../tile/drawers/flat-map-surface-drawer.ts";
 import { defaultMaxConcurrentDiskLoads, TileLoader } from "../tile/loading/tile-loader.ts";
 import { labelAtlasGlyphs, type LabelAtlasGlyphs, preparedTileCacheNamespace, tileParserConfig } from "../tile/loading/tile-parser-config.ts";
-import { bundledOverviewURL } from "../tile/overview/overview-tile-source.ts";
+import { resolvedOverviewSource } from "../tile/overview/overview-source.ts";
 import { PlacementPipeline } from "../tile/pipelines/placement-pipeline.ts";
 import { FlatTilePipelines } from "../tile/pipelines/tile-pipeline.ts";
 import { BuildingCoveragePlanner } from "../tile/placement/building-coverage-planner.ts";
@@ -69,7 +71,7 @@ import { RenderLoopDriver } from "./render-loop-pacing.ts";
 import type { CameraFrameState } from "../camera/frame-camera-state-resolver.ts";
 import { LabelGpu } from "../labels/drawers/label-gpu.ts";
 import { SYSTEM_GLYPH_DISTANCE_RANGE, SYSTEM_GLYPH_EM_TEXELS } from "../labels/glyphs/system-glyph.ts";
-import { SystemGlyphAtlas, type SystemGlyphLease } from "../labels/glyphs/system-glyph-atlas.ts";
+import { type PlacedLabelVertices, SystemGlyphAtlas, type SystemGlyphLease } from "../labels/glyphs/system-glyph-atlas.ts";
 import { resolvedLabelGlyphs } from "../configuration/label-settings.ts";
 import { BaseLabelPrepare, type LabelFrameInput } from "../labels/subsystems/base-label-prepare.ts";
 import { type LabelDrawFrame, ScreenLabelSubsystem, type SurfaceLabelFrame, SurfaceLabelSubsystem } from "../labels/subsystems/label-render-subsystems.ts";
@@ -132,8 +134,13 @@ import { TileTraceLoaderObserver, type TileTraceRecorder } from "../render/debug
 export interface ImmersiveMapOptions {
   /** The element the map's canvas fills. */
   readonly container: HTMLElement;
-  /** `ImmersiveMapSettings.default` when left out. */
-  readonly settings?: ImmersiveMapSettings;
+  /**
+   * What the map draws by: a style file's bytes (`dayStyleFile`,
+   * `nightStyleFile`, a file of the studio's), or settings made of one
+   * (`ImmersiveMapSettings.fromStyleFile(file)` and its modifiers). A map
+   * has no settings of its own, so there is no map without them.
+   */
+  readonly settings: ImmersiveMapSettingsSource;
   /** A PMTiles archive in place of the settings' (`ImmersiveMapSettings.tileArchive`), resolved against the page. */
   readonly url?: string;
   /** Where the camera opens, the renderer's own start (Moscow's centre) when left out. */
@@ -299,6 +306,10 @@ export class ImmersiveMapRenderer {
   private readonly groundFogBuffer: GPUBuffer;
   private readonly groundFogStaging = new Float32Array(GroundFogUniform.byteLength / 4);
   private readonly globeBuffer: GPUBuffer;
+  /** The frame's palette: the colours the tiles name, written each frame. */
+  private readonly palette: TilePaletteFrame;
+  /** What no tile paints, at the zoom of the frame last prepared. */
+  private baseColors: ImmersiveMapBaseColors;
   private readonly globeStaging = new Float32Array(GlobeFrameUniformLayout.byteLength / 4);
   private readonly gpuCameraMatrix: Mat4 = new Float64Array(16);
   /** The tile pipelines' frame group, built again when a shadow texture is made again. */
@@ -325,6 +336,10 @@ export class ImmersiveMapRenderer {
   /** What the starfield and the horizon read of the frame being drawn. */
   private sceneState: SceneFrameState | undefined;
   private readonly rasterTiles: RasterTileSubsystem;
+  /** The rasterization settings the raster tiles are sampled by, or are being compiled for. */
+  private rasterization: ImmersiveMapSettings["tiles"]["rasterization"];
+  /** The raster tiles' pipeline for other rasterization settings (`RasterTilePipeline.resampled`). */
+  private readonly resampleRaster: (rasterization: ImmersiveMapSettings["tiles"]["rasterization"]) => RasterTilePipeline;
   private readonly placementStencil: PlacementStencilSubsystem;
   private readonly globeCaps: GlobeCapSubsystem;
   /** The labels' GPU resources and the frame's label decisions, `undefined` with the labels off. */
@@ -340,6 +355,10 @@ export class ImmersiveMapRenderer {
   private labelInput: Omit<LabelFrameInput, "buildingRise" | "buildingRiseSignature"> | undefined;
   private labelDraw: LabelDrawFrame | undefined;
   private surfaceLabelFrame: SurfaceLabelFrame | undefined;
+  /** The labels are off and every one of them has faded out: the label work waits for them to show again. */
+  private labelsFadedOut = false;
+  /** The last frame placed the labels with the labels off. */
+  private labelsPlacedHidden = false;
   /** The globe's constants of the frame being drawn, for the labels' projection on the sphere. */
   private globeConstants: GlobeFrameConstants | undefined;
   private frameNumber = 0;
@@ -381,12 +400,14 @@ export class ImmersiveMapRenderer {
   /** The pins' GPU resources and renderer, `undefined` while their pipelines compile. */
   private pinsGpu: PinsGpu | undefined;
   private pinsRenderer: PinsRenderer | undefined;
+  /** The pins' shape, which their pipelines were built over. */
+  private pinShape: PinShapeResource | undefined;
   /** The label atlases' texels per em and the tile grid's glyphs, once the atlases' metrics are read. */
   private atlasEmTexels: { readonly bold: number; readonly thin: number } = { bold: 1, thin: 1 };
-  /** The glyphs each prepared tile holds in the atlas, from their placing to its upload. */
-  private readonly glyphLeases = new Map<PreparedTilePayload, SystemGlyphLease>();
   /** The glyphs each tile on the GPU holds in the atlas, given back when it goes. */
   private readonly tileGlyphs = new Map<MapTile, SystemGlyphLease>();
+  /** The tiles whose buffers are destroyed: one that went while its glyphs were drawn has nothing to place. */
+  private readonly goneTiles = new WeakSet<MapTile>();
   private tileGridAtlas: TileGridAtlas | undefined;
   private readonly pinSelection: PinSelection;
   private readonly pinTapListeners = new Set<(event: ImmersiveMapPinTapEvent) => void>();
@@ -451,7 +472,7 @@ export class ImmersiveMapRenderer {
    * later, and the tiles read meanwhile land then.
    */
   private static async build(options: ImmersiveMapBuildOptions): Promise<ImmersiveMapRenderer> {
-    let settings = options.settings ?? ImmersiveMapSettings.default;
+    let settings = ImmersiveMapSettings.of(options.settings);
     if (options.url !== undefined) settings = settings.tileArchive(options.url, settings.tiles.network.tileRequestHeaders);
     // The coverage plans by the archive's depth as last read (the Swift `resolvingArchiveDepth`).
     settings = settings.resolvingArchiveDepth(tileSourceDepth(settings.tiles.network, location.href, new TileArchiveDepths()));
@@ -482,9 +503,9 @@ export class ImmersiveMapRenderer {
       const standingPipelines = new StandingPipelines(pipelineContext, pipelines.drawLayout, pipelines.reliefLayout);
       const rasterPipeline = RasterTilePipeline.start(pipelineContext, pipelines, settings.tiles.rasterization, gpu.capabilities.clipDistances);
       // The atlas the system's glyphs are drawn into as the map shows them, none with the baked glyphs.
-      glyphAtlas = settings.data.labels.isEnabled && resolvedLabelGlyphs(settings.data.labels.glyphs) === "system" ? new SystemGlyphAtlas(gpu.device) : undefined;
+      glyphAtlas = settings.data.labels.isPrepared && resolvedLabelGlyphs(settings.data.labels.glyphs) === "system" ? new SystemGlyphAtlas(gpu.device) : undefined;
       // The labels' atlases and pipelines, none with the labels off.
-      labelGpuLoading = settings.data.labels.isEnabled
+      labelGpuLoading = settings.data.labels.isPrepared
         ? LabelGpu.create({
             ...pipelineContext,
             clipDistances: gpu.capabilities.clipDistances,
@@ -573,6 +594,8 @@ export class ImmersiveMapRenderer {
     this.overviewFadeBuffer = device.createBuffer({ label: "overview fade", size: OVERVIEW_FADE_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.groundFogBuffer = device.createBuffer({ label: "ground fog", size: GroundFogUniform.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.globeBuffer = device.createBuffer({ label: "globe", size: GlobeFrameUniformLayout.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.palette = new TilePaletteFrame(device);
+    this.baseColors = themeBaseColors(this.settings.data.mapStyle.theme, 0);
     this.shadows = new ShadowFrameRuntime(device);
     // The ground relief: the terrain store, its frame state and its GPU side
     // (the occlusion of the sky is computed on the GPU).
@@ -617,7 +640,7 @@ export class ImmersiveMapRenderer {
     this.engine.register(new GroundShadowMaskSubsystem(device, this.shadows.resources));
     // What stands on the flat map: the buildings, then the trees in their
     // layer. Their frame group carries the camera, the fogs and the shadows.
-    this.standingFrame = new StandingFrame(device, standingPipelines, this.cameraBuffer, this.groundFogBuffer, this.shadows, GroundFogUniform.byteLength);
+    this.standingFrame = new StandingFrame(device, standingPipelines, this.cameraBuffer, this.groundFogBuffer, this.shadows, this.palette.buffer, GroundFogUniform.byteLength);
     // The models before the buildings: the buildings leave out the ones a
     // drawn model stands in for, and wait for the model tiles on their way.
     this.models = new ImmersiveMapModelRuntime({
@@ -637,7 +660,7 @@ export class ImmersiveMapRenderer {
       },
     });
     this.models.register(this.engine);
-    this.buildings = new BuildingExtrusionSubsystem(device, standingPipelines, this.standingFrame, settings.scene.extrusion, standingState, {
+    this.buildings = new BuildingExtrusionSubsystem(device, standingPipelines, this.standingFrame, () => this.settings.scene.extrusion, standingState, {
       state: this.models.state,
       isLive: (resident) => this.gpuTiles.get(tileKey(resident.tile))?.gpu === resident.gpu,
     });
@@ -647,7 +670,10 @@ export class ImmersiveMapRenderer {
     this.engine.register(this.placementStencil);
     // The far rings' textures, then the vector ground, on either surface:
     // each source paints the ground its mark names, in whatever order.
-    this.rasterTiles = new RasterTileSubsystem(device, rasterPipeline, tileState, () => themeBaseColors(this.settings.data.mapStyle.theme).map, this.reliefGpu, flattening);
+    this.rasterTiles = new RasterTileSubsystem(device, rasterPipeline, tileState, () => this.baseColors.map, this.reliefGpu, flattening);
+    this.rasterization = settings.tiles.rasterization;
+    this.resampleRaster = (rasterization) =>
+      this.rasterTiles.currentPipeline.resampled({ device, colorFormat: gpu.colorFormat, depthStencilFormat: gpu.depthStencilFormat, sampleCount }, pipelines, rasterization, gpu.capabilities.clipDistances);
     this.engine.register(this.rasterTiles);
     this.engine.register(new FlatMapSurfaceSubsystem(pipelines, tileState, this.reliefGpu));
     // The mountains' shadows, into the shadow map's windows as the buildings'.
@@ -662,8 +688,8 @@ export class ImmersiveMapRenderer {
       standingPipelines,
       this.standingFrame,
       this.treeModels,
-      settings.scene.trees,
-      settings.scene.extrusion.riseSeconds,
+      () => this.settings.scene.trees,
+      () => this.settings.scene.extrusion.riseSeconds,
       () => this.settings.scene.light,
       () => themeTreePalette(this.settings.data.mapStyle.theme),
       standingState,
@@ -685,7 +711,7 @@ export class ImmersiveMapRenderer {
     });
     this.layers = this.layerRuntime.controller;
     this.engine.register(this.layerRuntime.subsystem);
-    this.globeCaps = new GlobeCapSubsystem(pipelineContextOf(gpu, sampleCount), pipelines, tileState, () => themeBaseColors(this.settings.data.mapStyle.theme));
+    this.globeCaps = new GlobeCapSubsystem(pipelineContextOf(gpu, sampleCount), pipelines, tileState, () => this.baseColors);
     this.engine.register(this.globeCaps);
     this.engine.register(new HorizonRenderSubsystem(sceneGpu, sceneState));
     // The labels: the names painted on the map in the world pass, and the
@@ -765,7 +791,7 @@ export class ImmersiveMapRenderer {
         container: options.container,
         camera: this.camera,
         ...(options.camera === undefined ? {} : { initialCameraPosition: cameraPositionFromOption(options.camera) }),
-        ...(cameraControls.maximumPitch === undefined ? {} : { maximumPitch: cameraControls.maximumPitch }),
+        maximumPitch: cameraControls.maximumPitch ?? settings.camera.maximumPitch,
       });
       // Hidden with the controls, and shown again in place (`ControlsSettings.isHidden`).
       this.cameraControlPanel.setEnabled(!settings.controls.isHidden);
@@ -835,6 +861,11 @@ export class ImmersiveMapRenderer {
     // A hidden page parks the loop, and showing it again draws what accumulated.
     document.addEventListener("visibilitychange", () => this.loop.setParked(document.hidden), { signal: this.abort.signal });
     this.loop.setParked(document.hidden);
+    // A load that failed waits out a pause that grows with each failure, up to a minute offline:
+    // the network coming back ends the pauses of the loads that failed for want of it. It only
+    // hastens a retry. Nothing is held back while the browser says it is offline, which it also
+    // says of a tile server on the same machine.
+    globalThis.addEventListener?.("online", () => this.networkDidReturn(), { signal: this.abort.signal });
     void device.lost.then((info) => {
       if (this.destroyed) return;
       console.error(`ImmersiveMap lost its WebGPU device: ${info.message}`);
@@ -873,8 +904,9 @@ export class ImmersiveMapRenderer {
       return;
     }
     this.pinsGpu = pins.gpu;
-    this.pinsRenderer = new PinsRenderer(this.settings.pins, pins.gpu, pins.shape);
-    this.engine.register(new PinRenderSubsystem(this.pinsRenderer, () => this.pins, () => this.pinFrame));
+    this.pinShape = pins.shape;
+    this.pinsRenderer = new PinsRenderer(this.settings.pins, this.settings.data.labels.base, pins.gpu, pins.shape);
+    this.engine.register(new PinRenderSubsystem(() => this.pinsRenderer!, () => this.pins, () => this.pinFrame));
     this.pins.markSnapshotDirty();
     this.selectionHandler.handleFeatureDidChange();
     this.loop.requestFrame("externalStateChanged");
@@ -896,10 +928,6 @@ export class ImmersiveMapRenderer {
     const glyphAtlas = this.glyphAtlas;
     if (glyphAtlas !== undefined) {
       glyphAtlas.draw = (glyphs) => workers.drawGlyphs(glyphs);
-      // A tile's glyphs are in the atlas, and its vertices at them, before it is uploaded.
-      workers.placeGlyphs = async (prepared) => {
-        this.glyphLeases.set(prepared, await glyphAtlas.place(prepared));
-      };
     }
     this.store = new TileWorkingSetStore<MapTile>({
       byteSize: (resident) => resident.gpu.byteLength,
@@ -921,7 +949,7 @@ export class ImmersiveMapRenderer {
       // assumed keeps its workers.
       // The map applies the depth as settings, which the planner reads.
       if (this.onArchiveDepthChange !== undefined) this.onArchiveDepthChange(next);
-      else if (resolvedMaximumZoomLevel(next.tiles.coverage) === resolvedMaximumZoomLevel(this.settings.tiles.coverage)) this.currentSettings = next;
+      else if (resolvedMaximumZoomLevel(next.tiles) === resolvedMaximumZoomLevel(this.settings.tiles)) this.currentSettings = next;
       else this.rebuildTiles(next);
     };
   }
@@ -997,7 +1025,50 @@ export class ImmersiveMapRenderer {
     this.engine.setTransparent(settings.scene.space.isTransparent);
     this.frameSetup.fxaa = planRenderFrameOutput(settings.postProcessing.fxaaEnabled, this.frameSetup.sampleCount).includesPostProcessingPass;
     this.relief?.applySettings(settings);
+    this.labelPrepare?.adopt(settings.data.labels);
+    this.adoptPinSettings(settings);
+    this.models.applySettings(settings);
+    this.adoptRasterization(settings.tiles.rasterization);
+    if (settings.data.labels.isEnabled) this.labelsFadedOut = false;
     this.loop.requestFrame("externalStateChanged");
+  }
+
+  /**
+   * Pin settings other than the shape, applied to the open map: the pins
+   * are drawn by a new renderer over the same pipelines, their atlases made
+   * again at the new sizes on the next pin. A change of shape builds the
+   * pipelines again (`resolveSettingsRebuild`).
+   */
+  private adoptPinSettings(settings: ImmersiveMapSettings): void {
+    const gpu = this.pinsGpu;
+    const renderer = this.pinsRenderer;
+    if (gpu === undefined || renderer === undefined || this.pinShape === undefined || renderer.settings === settings.pins) return;
+    if (deepEqual(renderer.settings, settings.pins)) return;
+    gpu.resetAtlases();
+    this.pinsRenderer = new PinsRenderer(settings.pins, settings.data.labels.base, gpu, this.pinShape);
+    this.pins.markSnapshotDirty();
+    this.selectionHandler.handleFeatureDidChange();
+  }
+
+  /**
+   * Rasterization settings applied to the open map: the raster tiles' draws
+   * compile again for the new sampling while the tiles draw on with the
+   * last, and the two swap once the new ones are compiled. The textures
+   * drawn stay.
+   */
+  private adoptRasterization(rasterization: ImmersiveMapSettings["tiles"]["rasterization"]): void {
+    if (deepEqual(rasterization, this.rasterization)) return;
+    this.rasterization = rasterization;
+    const pipeline = this.resampleRaster(rasterization);
+    void pipeline.ready.then(
+      () => {
+        // A later change, or the map gone, wins over this one.
+        if (this.destroyed || this.rasterization !== rasterization) return;
+        this.rasterTiles.replacePipeline(pipeline);
+        this.loop.requestFrame("externalStateChanged");
+      },
+      (error: unknown) => console.error(`ImmersiveMap could not sample its raster tiles anew: ${String(error)}`),
+    );
   }
 
   /** @internal Where a renderer built in this one's place opens its camera (the Swift `cameraPositionForRendererRecreation`). */
@@ -1233,6 +1304,15 @@ export class ImmersiveMapRenderer {
   }
 
   /** Tears everything down: the loop, the listeners, the workers, the GPU resources and the canvas. */
+  /** The network is back after being away: the tiles, the terrain and the models that failed without it are asked again. */
+  private networkDidReturn(): void {
+    if (this.destroyed) return;
+    // The loader is made once the workers are: an event before that finds nothing waiting.
+    (this.loader as TileLoader<DownloadHandle> | undefined)?.networkDidReturn();
+    this.relief?.store.networkDidReturn();
+    (this.models as ImmersiveMapModelRuntime | undefined)?.networkDidReturn();
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
@@ -1266,6 +1346,7 @@ export class ImmersiveMapRenderer {
     this.overviewFadeBuffer.destroy();
     this.groundFogBuffer.destroy();
     this.globeBuffer.destroy();
+    this.palette.destroy();
     this.shadows.destroy();
     this.buildings.destroy();
     this.standingFrame.destroy();
@@ -1346,7 +1427,7 @@ export class ImmersiveMapRenderer {
         this.followedCamera = renderCamera;
         renderCamera.setTerrainFollow(
           relief.state.makeTerrainFollow(
-            (zoom) => TileCoverageZoomPolicy.resolve(zoom, "flat", resolvedMaximumZoomLevel(settings.tiles.coverage)).baseZoom,
+            (zoom) => TileCoverageZoomPolicy.resolve(zoom, "flat", resolvedMaximumZoomLevel(settings.tiles)).baseZoom,
             settings.presentation.globeRadiusScale,
             () => renderCamera.currentCameraState().zoom,
           ),
@@ -1377,7 +1458,7 @@ export class ImmersiveMapRenderer {
     const visibleContent = this.visibility.resolve({
       cameraFrameState: cameraFrame,
       resolvedPresentation: presentation,
-      coverage: settings.tiles.coverage,
+      tiles: settings.tiles,
       reliefHeights,
       // The ring rules are the debug panel's: an edited rule re-runs the coverage like a camera change would.
       ...(debugControls === undefined ? {} : { ruleSets: debugControls.ringRuleSets }),
@@ -1433,6 +1514,9 @@ export class ImmersiveMapRenderer {
     queue.writeBuffer(this.overviewFadeBuffer, 0, this.overviewFadeStaging);
     // Only the sphere's shaders read the globe uniform: a flat frame leaves it as it was.
     this.globeConstants = presentation.renderSurfaceMode !== "flat" ? this.writeGlobeUniform(presentation, projectionView) : undefined;
+    // The style's colours follow the planning zoom, and nothing of the surface.
+    this.palette.write(settings.data.mapStyle, cameraFrame.planningZoom);
+    this.baseColors = themeBaseColors(settings.data.mapStyle.theme, cameraFrame.planningZoom);
     this.pinFrame = { cameraUniform: { matrix: projectionView, eye: cameraFrame.cameraEye }, presentation, screenMatrix: cameraFrame.cameraMatrices.screen, timeSeconds: now };
     this.layerFrame = layerFrameOf(presentation, cameraFrame, reliefFrame?.isActive ?? false);
     this.tileGridFrame = tileGridFrameOf(presentation, cameraFrame);
@@ -1454,16 +1538,20 @@ export class ImmersiveMapRenderer {
     const setup: FrameSetup = {
       ...this.frameSetup,
       availability: { ...this.frameSetup.availability, renderSurfaceMode: presentation.renderSurfaceMode },
-      clearColor: frameClearColor(transition, settings.presentation, settings.scene.space, themeBaseColors(settings.data.mapStyle.theme).map),
+      clearColor: frameClearColor(transition, settings.presentation, settings.scene.space, cameraFrame.planningZoom, this.baseColors.map),
       // The road names hide behind the buildings from their zoom on, on the
       // flat map: the overlay tests them against the world's depth.
-      keepsSceneDepth: this.labelGpu !== undefined && presentation.renderSurfaceMode === "flat" && cameraFrame.planningZoom >= settings.data.labels.road.hidesBehindBuildingsFromZoom,
+      keepsSceneDepth:
+        this.labelGpu !== undefined &&
+        presentation.renderSurfaceMode === "flat" &&
+        settings.data.labels.road.hidesBehindBuildingsFromZoom !== null &&
+        cameraFrame.planningZoom >= settings.data.labels.road.hidesBehindBuildingsFromZoom,
     };
     this.sceneState = {
       settings,
       cameraFrame,
       presentation,
-      mapColor: themeBaseColors(settings.data.mapStyle.theme).map,
+      mapColor: this.baseColors.map,
       timeSeconds: now,
       groundRelief: reliefFrame === undefined ? undefined : { isActive: reliefFrame.isActive, datumMetres: reliefFrame.datumMetres },
       mountainousness: relief?.terrainSurroundings?.mountainousness ?? 0,
@@ -1510,6 +1598,8 @@ export class ImmersiveMapRenderer {
       pixelsPerPoint,
       planningZoom: cameraFrame.planningZoom,
       frameBindGroup,
+      paletteRevision: this.palette.revision,
+      paletteColors: this.palette.colors,
       drawParameters: this.engine.drawParameters,
       sceneDepth: this.engine.sceneDepth,
     }));
@@ -1631,6 +1721,8 @@ export class ImmersiveMapRenderer {
             // The shadow map's windows, which the relief samples at its raised points.
             { binding: 7, resource: resources.shadowMapView },
             { binding: 8, resource: resources.comparisonSampler },
+            // The frame's palette.
+            { binding: 9, resource: { buffer: this.palette.buffer } },
           ],
         }),
       };
@@ -1685,8 +1777,19 @@ export class ImmersiveMapRenderer {
   ): void {
     if (this.labelPrepare === undefined) return;
     const settings = this.settings;
-    const spherical = presentation.renderSurfaceMode === "spherical";
-    const handover = spherical ? airHandover(settings.presentation, presentation.presentationState.transition) : 1;
+    // Labels off (`LabelSettings.isEnabled`): the surface's go at once, the
+    // screen's fade out, and once they have faded the label work stops
+    // until the labels show again. The tiles keep their text.
+    const hidden = !settings.data.labels.isEnabled;
+    if (hidden && this.labelsFadedOut) {
+      this.labelInput = undefined;
+      this.labelDraw = undefined;
+      this.surfaceLabelFrame = undefined;
+      return;
+    }
+    // Faded out once a frame has placed them hidden and no fade runs since.
+    this.labelsFadedOut = hidden && this.labelsPlacedHidden && !this.labelPrepare.hasActiveFadeAnimations;
+    this.labelsPlacedHidden = hidden;
     // The style's curves, or the debug panel's over them.
     const labelOpacity = labelOpacityFrame(this.debugHooks?.controls.labelOpacity() ?? settings.data.mapStyle.theme.labelOpacity, cameraFrame.planningZoom);
     const globe = presentation.globeRenderState.globeUniform;
@@ -1729,7 +1832,6 @@ export class ImmersiveMapRenderer {
     };
     this.labelDraw = {
       screenMatrix: cameraFrame.cameraMatrices.screen,
-      handover,
       labelOpacity,
       roadScene: { projectionView: cameraFrame.cameraMatrices.projectionView, eye: [cameraFrame.cameraEye[0], cameraFrame.cameraEye[1], cameraFrame.cameraEye[2]], viewport: [this.canvas.width, this.canvas.height] },
     };
@@ -1740,29 +1842,36 @@ export class ImmersiveMapRenderer {
       flatRenderState: presentation.flatRenderState,
       globe,
       tileWorldSize: normalization.flatRenderMapSize / normalization.zoomScale,
-      handover,
       labelOpacity,
       atlasEmTexels: this.atlasEmTexels,
     };
+    if (hidden) this.surfaceLabelFrame = undefined;
   }
 
   // MARK: Tiles
 
   /** A prepared tile into GPU state and into the store, on the main thread (the loader's materialize stage). */
   private materialize(tile: Tile, prepared: PreparedTilePayload): "materialized" | "imageUnreadable" | "allocationOrStoreFailed" {
-    // The tile's hold of its glyphs, taken as they were placed.
-    const glyphs = this.glyphLeases.get(prepared);
-    this.glyphLeases.delete(prepared);
     if (this.destroyed) return "allocationOrStoreFailed";
+    // The tile's glyphs held and its vertices at them, or the glyphs still
+    // to be drawn: the tile is uploaded either way, and nothing waits.
+    const glyphs = this.glyphAtlas?.place(prepared);
     const key = tileKey(tile);
     const parseMilliseconds = this.parseTimes.get(key);
     this.parseTimes.delete(key);
     const resident = makeMapTile(this.gpu.device, this.pipelines.stylesLayout, tile, prepared.arena, prepared.meta);
     if (resident === undefined) {
-      if (glyphs !== undefined) this.glyphAtlas?.release(glyphs);
+      if (glyphs?.lease !== undefined) this.glyphAtlas?.release(glyphs.lease);
+      else void glyphs?.pending.then(({ lease }) => this.glyphAtlas?.release(lease));
       return "imageUnreadable";
     }
-    if (glyphs !== undefined) this.tileGlyphs.set(resident, glyphs);
+    if (glyphs?.lease !== undefined) {
+      this.tileGlyphs.set(resident, glyphs.lease);
+    } else if (glyphs !== undefined) {
+      // The tile draws at once with its text not ready: its labels come when its glyphs are in.
+      resident.isTextReady = false;
+      void glyphs.pending.then(({ lease, vertices }) => this.finishTileText(resident, lease, vertices));
+    }
     this.store.insert(resident);
     const replaced = this.gpuTiles.get(key);
     this.gpuTiles.set(key, resident);
@@ -1793,9 +1902,27 @@ export class ImmersiveMapRenderer {
     }
   }
 
+  /**
+   * The glyphs a tile waited for are drawn: its label vertices, placed,
+   * are written over the ones it was uploaded with, and its labels are
+   * offered to the frames from now on. A tile that went meanwhile has
+   * nothing to place and gives its glyphs back.
+   */
+  private finishTileText(tile: MapTile, lease: SystemGlyphLease, vertices: readonly PlacedLabelVertices[]): void {
+    if (this.destroyed || this.goneTiles.has(tile)) {
+      this.glyphAtlas?.release(lease);
+      return;
+    }
+    for (const placed of vertices) this.gpu.device.queue.writeBuffer(tile.gpu.buffer, placed.byteOffset, placed.bytes);
+    this.tileGlyphs.set(tile, lease);
+    tile.isTextReady = true;
+    this.loop.requestFrame("tileAvailable");
+  }
+
   /** A tile that goes: its buffer, and its hold of its glyphs in the atlas. */
   private destroyTile(tile: MapTile): void {
     tile.gpu.buffer.destroy();
+    this.goneTiles.add(tile);
     const glyphs = this.tileGlyphs.get(tile);
     if (glyphs === undefined) return;
     this.tileGlyphs.delete(tile);
@@ -1839,14 +1966,15 @@ function pipelineContextOf(gpu: GpuContext, sampleCount: number): { device: GPUD
 /** The tile workers for the settings: the tile source, the overview, the disk cache and the parser's configuration. */
 function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly number[] | Promise<readonly number[]>, count: number): WorkerTilePipeline {
   const sourceRevision = tileSourceRevision(settings.tiles.network, location.href);
+  const overview = resolvedOverviewSource(settings.tiles.overview, location.href);
   const cache = settings.tiles.cache;
   const setup = (known: readonly number[]): WorkerSetup => {
     const parse = tileParserConfig(settings, known);
     return {
-      glyphs: settings.data.labels.isEnabled ? parse.glyphSource : "baked",
+      glyphs: settings.data.labels.isPrepared ? parse.glyphSource : "baked",
       cache: cache.preparedTileCacheEnabled
         ? {
-            namespace: preparedTileCacheNamespace(settings, sourceRevision, parse),
+            namespace: preparedTileCacheNamespace(settings, sourceRevision, parse, overview.revision),
             byteQuota: cache.preparedDiskCacheSizeInBytes,
             timeToLive: cache.preparedDiskTimeToLive,
             sourceRevision,
@@ -1860,7 +1988,7 @@ function makeWorkerPipeline(settings: ImmersiveMapSettings, glyphs: readonly num
       archive: workerTileSource(settings.tiles.network, location.href),
       requestHeaders: { ...settings.tiles.network.tileRequestHeaders },
       overviewEnabled: settings.tiles.overview.isEnabled,
-      overviewURL: bundledOverviewURL,
+      overviewURL: overview.archive,
       cacheEnabled: cache.preparedTileCacheEnabled,
     },
     glyphs instanceof Promise ? glyphs.then(setup) : setup(glyphs),

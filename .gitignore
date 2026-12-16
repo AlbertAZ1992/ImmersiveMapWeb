@@ -14,6 +14,8 @@ dist
 /packages/immersive-map/src/style-file/schema.ts
 /packages/immersive-map/src/style-file/schema-docs.ts
 /packages/immersive-map/src/style-file/testdata
+/packages/immersive-map/src/style-file/presets/day-bytes.ts
+/packages/immersive-map/src/style-file/presets/night-bytes.ts
 /.core-synced
 /.shaders-synced
 .DS_Store

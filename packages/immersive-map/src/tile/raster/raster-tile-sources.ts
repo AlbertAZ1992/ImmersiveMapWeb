@@ -94,10 +94,12 @@ export const RASTER_FADE_STEPS = 64;
  * the camera. Equal signatures of one tile draw one texture. FNV-1a over
  * the steps, in 32 bits (the Swift hash is 64-bit): a signature is only
  * ever compared with the same tile's previous one, where a collision
- * would take a 2^-32 chance on one fade change.
+ * would take a 2^-32 chance on one fade change. The colours are the
+ * frame's palette's: its revision is folded in first, so a recolour draws
+ * the texture again.
  */
-export function rasterBakeSignature(runs: readonly GroundStyleRun[], planningZoom: number): number {
-  let hash = 0x811c9dc5;
+export function rasterBakeSignature(runs: readonly GroundStyleRun[], planningZoom: number, paletteRevision: number): number {
+  let hash = Math.imul(0x811c9dc5 ^ paletteRevision, 0x01000193) >>> 0;
   for (const run of runs) {
     if ((run.flags & GroundStyleRunFlag.linesClass) !== 0) continue;
     const step = Math.round(styleFadeProgress(run.zoomFade, planningZoom) * RASTER_FADE_STEPS);

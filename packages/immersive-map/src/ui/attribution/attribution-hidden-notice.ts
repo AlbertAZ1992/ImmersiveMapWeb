@@ -17,7 +17,7 @@ export class AttributionHiddenNotice {
     "ImmersiveMap: the attribution badge is hidden or empty, but map data licenses " +
     "(ODbL for OpenStreetMap data) require visible attribution near the map. Show the " +
     "data credit in your app, or make the badge visible. If your app already shows the " +
-    "credit, declare it with settings.attributionProvidedExternally() to silence this warning. " +
+    "credit, declare it with settings.attributionProvidedExternally(true) to silence this warning. " +
     "What has to be credited and where it has to appear: " +
     "https://github.com/artembobkin/ImmersiveMap#attribution";
 

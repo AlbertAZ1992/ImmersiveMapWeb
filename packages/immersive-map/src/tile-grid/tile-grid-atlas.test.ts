@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import { layOutTileGridText, makeTileGridAtlas, TILE_GRID_ATLAS_GLYPH_FLOATS, type TileGridAtlasSource } from "./tile-grid-atlas.ts";
 import { TileGridFrameLayout, TileGridPipeline, writeTileGridFrameUniform } from "./tile-grid-pipeline.ts";
 import tileGridSource from "./shaders/tile-grid.wgsl?raw";
+import { daySettings } from "../testing/day-settings.ts";
 
 const source: TileGridAtlasSource = {
   atlas: { distanceRange: 24, size: 64, width: 100, height: 200 },
@@ -76,7 +76,7 @@ describe("TileGridPipeline", () => {
     expect(Math.ceil(offset / 16) * 16).toBe(TileGridFrameLayout.byteLength);
 
     const staging = new Float32Array(TileGridFrameLayout.byteLength / 4);
-    const settings = ImmersiveMapSettings.default.tileGridSettings({ lineWidthPoints: 3, labelHaloWidthPoints: 2 }).tileGrid;
+    const settings = daySettings.tileGridSettings({ lineWidthPoints: 3, labelHaloWidthPoints: 2 }).tileGrid;
     writeTileGridFrameUniform(staging, settings, 2400, 1720, 2, undefined);
     expect(staging[TileGridFrameLayout.viewport / 4]).toBe(2400);
     expect(staging[TileGridFrameLayout.halfLineWidthPx / 4]).toBe(3);

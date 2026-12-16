@@ -182,8 +182,8 @@ export interface TileLoaderEvents {
 export class TileLoader<Handle> {
   /**
    * Called when the loader needs a frame to make progress: a retry window
-   * expired, the watchdog retired a stalled load, or a load ended after
-   * demand had returned to its tile. Rendering is on demand, so without this
+   * expired, the network came back, the watchdog retired a stalled load, or
+   * a load ended after demand had returned to its tile. Rendering is on demand, so without this
    * kick a backoff would expire in silence.
    */
   onFrameNeeded: (() => void) | undefined;
@@ -282,6 +282,17 @@ export class TileLoader<Handle> {
     this.dropUnwantedQueuedCPUWork();
     this.reapStalledLoads(this.now());
     for (const tile of deduplicated) this.requestSingleTile(tile);
+  }
+
+  /**
+   * The network is back after being away: the tiles that failed for want of
+   * it are asked again on the frame this requests, without waiting out a
+   * backoff that has grown to half a minute while the page was offline. A
+   * wake armed for one of those windows still fires, finds nothing due and
+   * costs one frame.
+   */
+  networkDidReturn(): void {
+    if (this.retry.retryNetworkFailuresNow() && this.wanted.size > 0) this.onFrameNeeded?.();
   }
 
   /** Stops everything: wanted, pending and retry state cleared, every stage cancelled. */

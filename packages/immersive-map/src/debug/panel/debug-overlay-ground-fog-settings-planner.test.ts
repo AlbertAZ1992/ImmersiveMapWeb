@@ -6,11 +6,12 @@
 // airs the Swift panel view does.
 
 import { describe, expect, test } from "vitest";
-import { defaultGroundFogSettings, groundFogCurveFields } from "../../configuration/scene-settings.ts";
+import { groundFogCurveFields } from "../../configuration/scene-settings.ts";
 import type { GroundFogCurveField } from "../../configuration/scene-settings.ts";
 import { zoomCurve, zoomCurveStops, zoomCurveValue } from "../../configuration/zoom-curve.ts";
 import { DebugOverlayGroundFogSettingsPlanner as Planner } from "./debug-overlay-ground-fog-settings-planner.ts";
 import type { DebugOverlayAirs } from "./debug-overlay-ground-fog-settings-planner.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 const contains = (range: { readonly lowerBound: number; readonly upperBound: number }, value: number) =>
   value >= range.lowerBound && value <= range.upperBound;
@@ -19,7 +20,7 @@ describe("the Air group's graphs and titles", () => {
   test("the graphs cover the shipping default", () => {
     for (const field of Object.keys(groundFogCurveFields) as GroundFogCurveField[]) {
       const axes = Planner.axes(field);
-      for (const stop of zoomCurveStops(defaultGroundFogSettings[field])) {
+      for (const stop of zoomCurveStops(daySettings.data.scene.groundFog[field])) {
         expect(contains(axes.valueRange, stop.value)).toBe(true);
         expect(contains(axes.zoomRange, stop.zoom)).toBe(true);
       }
@@ -29,7 +30,7 @@ describe("the Air group's graphs and titles", () => {
   test("the titles carry the value at the camera's zoom", () => {
     expect(Planner.densityTitle(zoomCurve(0.45), 12)).toBe("Density 0.45/km");
     expect(Planner.startDistanceTitle(zoomCurve(400), 12)).toBe("From 400 m");
-    expect(Planner.startDistanceTitle(zoomCurve({ 12: 3200, 16: 200 }), 13)).toBe("From 1.6 km");
+    expect(Planner.startDistanceTitle(zoomCurve({ 12: 3200, 16: 200, interpolation: "geometric" }), 13)).toBe("From 1.6 km");
     expect(Planner.heightTitle(zoomCurve({ 13: 4000, 15: 150 }), 16)).toBe("Height 150 m");
     expect(Planner.startSoftnessTitle(zoomCurve(25_000), 12)).toBe("Soft start 25 km");
     expect(Planner.maximumOpacityTitle(zoomCurve({ 18: 1, 19: 0 }), 15)).toBe("Max opacity 1.00");
@@ -41,10 +42,10 @@ describe("the Air group's graphs and titles", () => {
 
   /** The mountain air preset replaces the overview's stops and keeps the street zooms' as the app has them. */
   test("the mountain air preset keeps the street zooms", () => {
-    const fog = defaultGroundFogSettings;
+    const fog = daySettings.data.scene.groundFog;
     const preset = Planner.mountainAirPreset(fog);
-    expect(preset.densityPerKilometer).toEqual(zoomCurve({ 7: 0.02, 12: 0.02, 16: 1.4, 22: 6 }));
-    expect(preset.startDistanceMeters).toEqual(zoomCurve({ 7: 10, 12: 10, 16: 400, 22: 250 }));
+    expect(preset.densityPerKilometer).toEqual(zoomCurve({ 7: 0.02, 12: 0.02, 16: 1.4, 22: 6, interpolation: "geometric" }));
+    expect(preset.startDistanceMeters).toEqual(zoomCurve({ 7: 10, 12: 10, 16: 400, 22: 250, interpolation: "geometric" }));
     expect(zoomCurveValue(preset.heightMeters, 10)).toBe(2500);
     expect(preset.baseAltitudeMeters).toBe(1500);
     expect(preset.heightsFromSeaLevel).toBe(true);
@@ -53,14 +54,14 @@ describe("the Air group's graphs and titles", () => {
   });
 
   test("the base altitude goes out in steps of 50 m", () => {
-    expect(Planner.withBaseAltitude(defaultGroundFogSettings, 1274).baseAltitudeMeters).toBe(1250);
-    expect(Planner.withBaseAltitude(defaultGroundFogSettings, 1275).baseAltitudeMeters).toBe(1300);
-    expect(Planner.baseAltitudeEnabled({ ...defaultGroundFogSettings, heightsFromSeaLevel: false })).toBe(false);
+    expect(Planner.withBaseAltitude(daySettings.data.scene.groundFog, 1274).baseAltitudeMeters).toBe(1250);
+    expect(Planner.withBaseAltitude(daySettings.data.scene.groundFog, 1275).baseAltitudeMeters).toBe(1300);
+    expect(Planner.baseAltitudeEnabled({ ...daySettings.data.scene.groundFog, heightsFromSeaLevel: false })).toBe(false);
   });
 });
 
 describe("the Air group's two airs", () => {
-  const plain = defaultGroundFogSettings;
+  const plain = daySettings.data.scene.groundFog;
   const oneAir: DebugOverlayAirs = { plain, mountain: null, editsMountainAir: false };
 
   test("switching the mountain air on starts it from the plain's and edits it", () => {

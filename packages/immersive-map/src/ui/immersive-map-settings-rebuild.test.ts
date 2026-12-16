@@ -5,13 +5,14 @@ import { describe, expect, it } from "vitest";
 import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import { planSettingsApplication } from "../configuration/settings-application-planner.ts";
 import { resolveSettingsRebuild } from "./immersive-map-settings-rebuild.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
-const base = ImmersiveMapSettings.default;
+const base = daySettings;
 const rebuild = (next: ImmersiveMapSettings) => resolveSettingsRebuild(base, next, planSettingsApplication(base, next));
 
 describe("resolveSettingsRebuild", () => {
   it("does nothing for equal settings", () => {
-    expect(rebuild(ImmersiveMapSettings.default)).toBe("none");
+    expect(rebuild(daySettings)).toBe("none");
   });
 
   it("applies the scene's per-frame groups live", () => {
@@ -23,32 +24,39 @@ describe("resolveSettingsRebuild", () => {
   });
 
   it("applies the debug panel's switch live, where Swift recreates its renderer", () => {
-    const next = base.debugPanel(true);
-    expect(planSettingsApplication(base, next).requiresRendererRecreation).toBe(true);
-    expect(rebuild(next)).toBe("live");
+    expect(rebuild(base.debugPanel(true))).toBe("live");
   });
 
-  it("rebuilds the tiles for what the workers alone read", () => {
+  it("rebuilds the tiles for what the workers read", () => {
     expect(rebuild(base.edit((s) => void (s.tiles.overview.isEnabled = !base.tiles.overview.isEnabled)))).toBe("tiles");
     expect(rebuild(base.edit((s) => void (s.tiles.parsing.maximumConcurrentParses = base.tiles.parsing.maximumConcurrentParses + 1)))).toBe("tiles");
+    expect(rebuild(base.edit((s) => void (s.tiles.network.maxConcurrentFetches = base.tiles.network.maxConcurrentFetches + 1)))).toBe("tiles");
+    expect(rebuild(base.edit((s) => void (s.labels.isPrepared = false)))).toBe("tiles");
   });
 
-  it("rebuilds the GPU side for what it is built with", () => {
-    expect(rebuild(base.msaa())).toBe("renderer");
-    expect(rebuild(base.edit((s) => void (s.labels.isEnabled = !base.data.labels.isEnabled)))).toBe("renderer");
-    expect(rebuild(base.edit((s) => void (s.tiles.network.maxConcurrentFetches = base.tiles.network.maxConcurrentFetches + 1)))).toBe("renderer");
+  it("rebuilds the renderer for what it is built with", () => {
+    expect(rebuild(base.msaa({ isEnabled: true }))).toBe("renderer");
+    const unprepared = base.edit((s) => void (s.labels.isPrepared = false));
+    expect(resolveSettingsRebuild(unprepared, base, planSettingsApplication(unprepared, base)), "labels prepared again need their atlases").toBe("renderer");
   });
 
-  it("rebuilds the GPU side for the groups the web subsystems take when made", () => {
-    const next = base.edit((s) => void (s.scene.extrusion.riseSeconds = base.scene.extrusion.riseSeconds + 1));
-    expect(planSettingsApplication(base, next).requiresRendererRecreation).toBe(false);
-    expect(rebuild(next)).toBe("renderer");
+  it("applies live what the frames read and the map takes in place", () => {
+    expect(rebuild(base.edit((s) => void (s.labels.isEnabled = false)))).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.labels.base.fadeInSeconds = 1)))).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.scene.extrusion.riseSeconds = base.scene.extrusion.riseSeconds + 1)))).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.scene.trees.fullDensityZoom = base.scene.trees.fullDensityZoom + 1)))).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.scene.starfield.starCount = 10)))).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.pins.sizeScale = 2)))).toBe("live");
+    expect(rebuild(base.modelArchive(null))).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.tiles.rasterization.maximumAnisotropy = 2)))).toBe("live");
   });
 
-  it("keeps the relief's surroundings and shadows live", () => {
+  it("keeps the relief's drawing live", () => {
     const shadows = base.edit((s) => void (s.tiles.groundRelief.castsShadows = !base.tiles.groundRelief.castsShadows));
     expect(rebuild(shadows)).toBe("live");
     const surroundings = base.edit((s) => void (s.tiles.groundRelief.surroundings.sampleRadiusMetres = base.tiles.groundRelief.surroundings.sampleRadiusMetres + 100));
     expect(rebuild(surroundings)).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.tiles.groundRelief.exaggeration = 2)))).toBe("live");
+    expect(rebuild(base.edit((s) => void (s.tiles.groundRelief.isEnabled = !base.tiles.groundRelief.isEnabled)))).toBe("renderer");
   });
 });

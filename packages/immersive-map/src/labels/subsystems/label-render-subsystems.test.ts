@@ -13,7 +13,6 @@
 import { describe, expect, test } from "vitest";
 import { DRAW_RECORD_BYTES } from "../../render/core/draw-parameters.ts";
 import type { FrameContext } from "../../render/frame-engine.ts";
-import { defaultLabelStyles, labelAppearance } from "../../style/theme.ts";
 import { makePlaceTile } from "../../tile/placement/place-tile.ts";
 import type { PreparedLabelTextStyle, RouteShieldRunStyle, SurfaceLabelRecord } from "../../tile/store/prepared-labels.ts";
 import type { GpuTile } from "../../tile/store/tile-gpu.ts";
@@ -22,6 +21,7 @@ import type { LabelGpu } from "../drawers/label-gpu.ts";
 import { SurfaceLabelDepth, SurfaceLabelScale } from "../surface/surface-label-selection.ts";
 import type { BaseLabelPrepare } from "./base-label-prepare.ts";
 import { type LabelDrawFrame, ScreenLabelSubsystem, SurfaceLabelSubsystem, type SurfaceLabelFrame } from "./label-render-subsystems.ts";
+import { daySettings, labelAppearance } from "../../testing/day-settings.ts";
 
 const FLOATS = DRAW_RECORD_BYTES / 4;
 
@@ -88,22 +88,30 @@ const fakeGpu = {
   writeFrame: () => undefined,
 } as unknown as LabelGpu;
 
+/**
+ * The frame's palette of the tests, four floats a place: the engine's two,
+ * then a name's fill and halo, a POI's plate, and a route sign's fill,
+ * border and band.
+ */
+const Place = { fill: 2, stroke: 3, poi: 4, signFill: 5, signBorder: 6, signHeader: 7 } as const;
+const paletteColors = new Float32Array([0, 0, 0, 0, 1, 0, 0, 1, 0.1, 0.2, 0.3, 1, 0.9, 0.8, 0.7, 1, 0.4, 0.5, 0.6, 1, 0.1, 0.2, 0.6, 1, 1, 1, 1, 1, 0.8, 0, 0, 1]);
+
 function context(parameters: FakeDrawParameters, pixelsPerPoint = 2): FrameContext {
-  return { frameNumber: 1, drawWidth: 800, drawHeight: 600, pixelsPerPoint, planningZoom: 4, frameBindGroup: "tile frame" as unknown as GPUBindGroup, drawParameters: parameters as unknown as FrameContext["drawParameters"] };
+  return { frameNumber: 1, drawWidth: 800, drawHeight: 600, pixelsPerPoint, planningZoom: 4, frameBindGroup: "tile frame" as unknown as GPUBindGroup, paletteRevision: 0, paletteColors, drawParameters: parameters as unknown as FrameContext["drawParameters"] };
 }
 
 function textStyle(overrides: Partial<PreparedLabelTextStyle> = {}): PreparedLabelTextStyle {
   return {
     ...labelAppearance({ fillColor: [0.1, 0.2, 0.3], strokeColor: [0.9, 0.8, 0.7], haloEm: 0.25, sizePoints: 12, weight: "bold", opacity: 0.8, haloSoftness: 0.5 }),
     key: 1,
+    fillColor: Place.fill,
+    strokeColor: Place.stroke,
     isPointOfInterest: false,
-    sphereFillColor: [1, 1, 1],
-    sphereStrokeColor: null,
     ...overrides,
   };
 }
 
-const shieldStyle: RouteShieldRunStyle = { shape: "escutcheon", fillColor: [0.1, 0.2, 0.6], borderColor: [1, 1, 1], headerColor: [0.8, 0, 0], headerFraction: 0.25, borderWidthPoints: 1.5, cornerRadiusPoints: 2 };
+const shieldStyle: RouteShieldRunStyle = { shape: "escutcheon", fillColor: Place.signFill, borderColor: Place.signBorder, headerColor: Place.signHeader, headerFraction: 0.25, borderWidthPoints: 1.5, cornerRadiusPoints: 2 };
 
 function span(vertexOffset: number, vertexCount: number) {
   return { vertexOffset, vertexCount };
@@ -113,14 +121,14 @@ function span(vertexOffset: number, vertexCount: number) {
 function screenSetup(text: PreparedLabelTextStyle, routeStyle: RouteShieldRunStyle = shieldStyle) {
   const gpu = {
     buffer: "tile buffer",
-    meta: { labels: { text: { glyphRunStyles: [text], poiIconRunStyles: [textStyle({ fillColor: [0.4, 0.5, 0.6], isPointOfInterest: true })], routeShieldRunStyles: [routeStyle] } } },
+    meta: { labels: { text: { glyphRunStyles: [text], poiIconRunStyles: [textStyle({ fillColor: Place.poi, isPointOfInterest: true })], routeShieldRunStyles: [routeStyle] } } },
     labels: { glyphRuns: [span(640, 12)], poiIconRuns: [span(0, 6)], routeShieldRuns: [span(320, 6)] },
   } as unknown as GpuTile;
   const prepare = { baseCache: { labelCount: 9, drawBatches: [{ gpu, globalLabelStart: 5, labelCount: 4 }] }, roadDraws: [], hasRenderableLabels: true } as unknown as BaseLabelPrepare;
   return prepare;
 }
 
-const drawFrame: LabelDrawFrame = { screenMatrix: new Float64Array(16), handover: 0.25, labelOpacity: { names: 0.5, pois: 0.25 } };
+const drawFrame: LabelDrawFrame = { screenMatrix: new Float64Array(16), labelOpacity: { names: 0.5, pois: 0.25 } };
 
 describe("ScreenLabelSubsystem draws", () => {
   test("the POI discs, the route plates, then the names, one draw per run", () => {
@@ -144,10 +152,10 @@ describe("ScreenLabelSubsystem draws", () => {
     const subsystem = new ScreenLabelSubsystem(fakeGpu, screenSetup(textStyle()), () => undefined, () => drawFrame);
     subsystem.encode("labels", recordingPass().pass, context(parameters, 2));
     const text = parameters.record(2);
-    // The fill at a quarter of the handover from the globe's white to its own.
-    const fill = [1 + (0.1 - 1) * 0.25, 1 + (0.2 - 1) * 0.25, 1 + (0.3 - 1) * 0.25].map(Math.fround);
-    expect(text.slice(0, 4), "colorA: the fill").toEqual([...fill, 1]);
-    expect(text.slice(4, 8), "colorB: the halo, its own with no globe colour").toEqual([0.9, 0.8, 0.7, 1].map(Math.fround));
+    // The colours are the frame's palette's at the places the style names,
+    // the globe's look of a name handed over to the plane's in them.
+    expect(text.slice(0, 4), "colorA: the fill").toEqual([0.1, 0.2, 0.3, 1].map(Math.fround));
+    expect(text.slice(4, 8), "colorB: the halo").toEqual([0.9, 0.8, 0.7, 1].map(Math.fround));
     expect(text.slice(12, 16), "params: halo width and fill bias in pixels, opacity, softness").toEqual([0.25 * 12 * 2, 0.375 * 2, 0.8 * 0.5, 0.5].map(Math.fround));
     expect(parameters.i32[2 * FLOATS + 16], "shift: the tile's first label").toBe(5);
   });
@@ -238,7 +246,6 @@ describe("SurfaceLabelSubsystem draws", () => {
       flatRenderState: { pan: [0, 0], renderMapSize: 8 },
       globe: { panX: 0, panY: 0, radius: 1, transition: 1 },
       tileWorldSize: 2,
-      handover: 0.5,
       labelOpacity: { names: 0.5, pois: 1 },
       atlasEmTexels: { bold: 40, thin: 32 },
     };
@@ -246,7 +253,7 @@ describe("SurfaceLabelSubsystem draws", () => {
 
   test("every halo first, then every fill, each record as the shader reads it", () => {
     const parameters = new FakeDrawParameters();
-    const style = textStyle({ sphereFillColor: null });
+    const style = textStyle();
     const subsystem = new SurfaceLabelSubsystem(fakeGpu, () => surfaceFrame(style));
     const frameContext = context(parameters, 2);
     subsystem.update(frameContext);
@@ -285,7 +292,7 @@ describe("SurfaceLabelSubsystem draws", () => {
 // soften.
 describe("the built-in labels", () => {
   test("are laid over the map softly", () => {
-    const labels = defaultLabelStyles;
+    const labels = daySettings.data.mapStyle.theme.labels;
     for (const [name, appearance] of [
       ["city", labels.city],
       ["town", labels.town],

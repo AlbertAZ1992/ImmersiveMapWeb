@@ -5,9 +5,9 @@
 // `StarfieldTransitionFadeTests.testStarfieldStarsDoNotFadeDuringGlobeTransition`.
 
 import { describe, expect, test } from "vitest";
-import { defaultStarfieldSettings, starfieldSettings } from "../configuration/scene-settings.ts";
 import starfieldSource from "./shaders/starfield-stars.wgsl?raw";
 import { StarfieldModel } from "./starfield-model.ts";
+import { daySettings, starfieldSettings } from "../testing/day-settings.ts";
 
 describe("StarfieldModel", () => {
   test("no stars for a zero or negative count", () => {
@@ -22,7 +22,7 @@ describe("StarfieldModel", () => {
   });
 
   test("the default count produces exactly the stars requested", () => {
-    expect(StarfieldModel.makeStars(defaultStarfieldSettings).length).toBe(defaultStarfieldSettings.starCount);
+    expect(StarfieldModel.makeStars(daySettings.data.scene.starfield).length).toBe(daySettings.data.scene.starfield.starCount);
   });
 
   test("the model is deterministic and its stars are unit directions in their ranges", () => {

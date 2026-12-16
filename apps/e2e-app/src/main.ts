@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { watchMapRemotely } from "./remote-log.ts";
-import { type FrameEvent, ImmersiveMap, ImmersiveMapPin, ImmersiveMapTileGridController, ImmersiveMapSceneModel, ImmersiveMapSettings, ImmersiveMapTerrainSource, ImmersiveMapTilesService, type TileLoadedEvent } from "@artembobkin/immersive-map";
+import { type FrameEvent, ImmersiveMap, ImmersiveMapPin, ImmersiveMapTileGridController, ImmersiveMapSceneModel, ImmersiveMapSettings, ImmersiveMapTerrainSource, ImmersiveMapTilesService, dayStyleFile, nightStyleFile, type TileLoadedEvent } from "@artembobkin/immersive-map";
 import { addSampleAnnotations } from "./sample-annotations.ts";
 import { addTraceRecorder } from "./trace-recorder.ts";
 import { addSamplePins } from "./sample-pins.ts";
@@ -44,8 +44,8 @@ function render(map: ImmersiveMap): void {
   ].join("\n");
 }
 
-let settings = ImmersiveMapSettings.default;
-if (params.get("night") === "1") settings = settings.night();
+// The map draws by a style file: the day's, or with `night=1` the night's.
+let settings = ImmersiveMapSettings.fromStyleFile(params.get("night") === "1" ? nightStyleFile : dayStyleFile);
 // `globe=0` keeps the flat map at every zoom (for A/B measurements).
 if (params.get("globe") === "0") settings = settings.globe({ isEnabled: false });
 // Stage 4 switches: the antialiasing and the scene's parts.
@@ -77,7 +77,7 @@ if (glyphs === "baked" || glyphs === "system") settings = settings.labelSettings
 const terrain = params.get("terrain");
 if (terrain) settings = settings.terrain(ImmersiveMapTerrainSource.make({ tileURLTemplate: terrain, encoding: "terrarium", credit: null }));
 const archive = params.get("archive");
-// The map draws no building models by default. `modelArchive=hosted` reads
+// The building models are the style file's. `modelArchive=hosted` reads
 // the hosted archive, `modelArchive=<url>` another one (`/fixtures/models.pmtiles`
 // the local fixtures).
 const modelArchive = params.get("modelArchive");
@@ -150,6 +150,6 @@ if (params.get("trace") === "1") addTraceRecorder(map);
 // `remotelog=1` sends the console and the map's state to the dev server, for a phone.
 watchMapRemotely(map);
 // What scripts/screenshots.mjs adds the reference's pins and scene models with.
-Object.assign(window, { ImmersiveMapPin, ImmersiveMapSceneModel, ImmersiveMapSettings });
+Object.assign(window, { ImmersiveMapPin, ImmersiveMapSceneModel, ImmersiveMapSettings, dayStyleFile, nightStyleFile });
 // The debug panel stands where the e2e app's own HUD does.
 if (params.get("hud") === "0" || params.get("debug") === "1") document.getElementById("hud")!.style.display = "none";

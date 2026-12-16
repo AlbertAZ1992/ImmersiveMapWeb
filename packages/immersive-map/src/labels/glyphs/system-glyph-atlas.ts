@@ -8,12 +8,15 @@
  * when a tile first shows it.
  *
  * A tile's vertices name their glyphs and carry each picture's own texels
- * (`labelVertexLayout`). Before the tile is uploaded its glyphs are held
- * here and its vertices moved to the pictures' places (`place`). A picture
- * the atlas lacks is drawn by a tile worker's canvas, and the tile waits
- * for it. The tile holds its glyphs until it goes (`release`): a glyph
- * nothing holds stays where it is, and is given up only when the atlas is
- * full.
+ * (`labelVertexLayout`). When the tile is uploaded its glyphs are held
+ * here and its vertices moved to the pictures' places (`place`), at once
+ * when the atlas has every one of them. A picture the atlas lacks is drawn
+ * by a tile worker's canvas, and nothing waits for it: the tile is
+ * uploaded and drawn with its text not ready, its glyphs are drawn and
+ * its vertices placed behind it, and its labels are offered to the frames
+ * only then (the Swift `TileGlyphs`, `MetalTile.isTextReady`). The tile
+ * holds its glyphs until it goes (`release`): a glyph nothing holds stays
+ * where it is, and is given up only when the atlas is full.
  *
  * Which glyph lies where and who holds it is the core's bookkeeping
  * (`text_layout::glyph_atlas`, through the frame's Wasm module), as is the
@@ -43,6 +46,23 @@ export type DrawSystemGlyphs = (glyphs: SystemGlyph[]) => Promise<SystemGlyphPic
 
 /** The glyphs a tile holds in the atlas, by their names: given back when the tile goes. */
 export type SystemGlyphLease = readonly string[];
+
+/** A stretch of a tile's arena with its label vertices placed, to write over the tile's buffer. */
+export interface PlacedLabelVertices {
+  /** Where the bytes go in the arena: a multiple of 4, as a write to a GPU buffer must be. */
+  readonly byteOffset: number;
+  readonly bytes: Uint8Array<ArrayBuffer>;
+}
+
+/**
+ * A tile's glyphs in the atlas: placed in the arena at once (`lease`), or
+ * still to be drawn (`pending`), which settles with the tile's hold and
+ * the label vertices placed, in copies of their own since the tile was
+ * uploaded meanwhile.
+ */
+export type SystemGlyphPlacement =
+  | { readonly lease: SystemGlyphLease; readonly pending?: undefined }
+  | { readonly lease?: undefined; readonly pending: Promise<{ readonly lease: SystemGlyphLease; readonly vertices: readonly PlacedLabelVertices[] }> };
 
 export class SystemGlyphAtlas {
   readonly texture: GPUTexture;
@@ -75,27 +95,30 @@ export class SystemGlyphAtlas {
 
   /**
    * Holds the glyphs of a prepared tile's names and moves its vertices to
-   * them, in the arena, before the tile is uploaded. A tile whose
-   * metadata cannot be read is left as it is: the upload reports it.
-   * @returns the tile's hold of its glyphs.
+   * them, as the tile is uploaded. With every glyph in the atlas the
+   * vertices are moved in the arena, at once. Otherwise the arena is left
+   * as it is and the missing pictures are drawn behind the tile, which
+   * goes on with its text not ready. A tile whose metadata cannot be read
+   * is left as it is: the upload reports it.
    */
-  async place(prepared: PreparedTilePayload): Promise<SystemGlyphLease> {
+  place(prepared: PreparedTilePayload): SystemGlyphPlacement {
     const meta = readPreparedTileMeta(prepared.meta);
-    if (meta === undefined) return [];
+    if (meta === undefined) return { lease: [] };
     let labels;
     try {
       labels = readLabelSpans(meta);
     } catch {
-      return [];
+      return { lease: [] };
     }
     const texts = (prepared.meta as { glyphTexts?: unknown }).glyphTexts;
     const tileTexts: readonly string[] = Array.isArray(texts) ? (texts as string[]) : [];
     const stride = labelVertexLayout.stride;
     // The slots whose vertices are glyphs.
-    const spans = [...labels.glyphRuns, labels.roadGlyphs, labels.surfaceGlyphs]
+    const ranges = [...labels.glyphRuns, labels.roadGlyphs, labels.surfaceGlyphs]
       .filter((span) => span.vertexCount > 0 && span.vertexOffset + span.vertexCount * stride <= prepared.arena.byteLength)
-      .map((span) => new Uint8Array(prepared.arena, span.vertexOffset, span.vertexCount * stride));
-    if (spans.length === 0) return [];
+      .map((span) => ({ byteOffset: span.vertexOffset, byteLength: span.vertexCount * stride }));
+    const spans = ranges.map((range) => new Uint8Array(prepared.arena, range.byteOffset, range.byteLength));
+    if (spans.length === 0) return { lease: [] };
 
     // The glyphs the vertices name, each once.
     const names = new Map<number, string | undefined>();
@@ -110,29 +133,53 @@ export class SystemGlyphAtlas {
       }
     }
 
-    // Each glyph held once, the ones not in yet drawn first.
+    // Each glyph held once.
     const corners = new Map<string, number>();
-    let waiting = [...glyphs.keys()];
-    for (let attempt = 0; attempt < MAXIMUM_ATTEMPTS && waiting.length > 0; attempt++) {
+    const hold = (wanted: readonly string[]): string[] => {
       const absent: string[] = [];
-      for (const name of waiting) {
+      for (const name of wanted) {
         const corner = this.book.hold(name);
         if (corner === ABSENT) absent.push(name);
         else if (corner >= 0) corners.set(name, corner);
       }
-      waiting = absent;
-      if (waiting.length === 0 || attempt + 1 === MAXIMUM_ATTEMPTS) break;
-      await this.drawAll(waiting.map((name) => [name, glyphs.get(name)!]));
-      if (this.destroyed) return [];
+      return absent;
+    };
+    const moveTo = (vertices: readonly Uint8Array[]): void => {
+      const keys = Uint32Array.from(names.keys());
+      const keyCorners = Int32Array.from(keys, (key) => {
+        const name = names.get(key);
+        return name === undefined ? ABSENT : (corners.get(name) ?? ABSENT);
+      });
+      for (const span of vertices) placeGlyphs(span, this.book.side, keys, keyCorners);
+    };
+
+    const absent = hold([...glyphs.keys()]);
+    if (absent.length === 0) {
+      moveTo(spans);
+      return { lease: [...corners.keys()] };
     }
 
-    const keys = Uint32Array.from(names.keys());
-    const keyCorners = Int32Array.from(keys, (key) => {
-      const name = names.get(key);
-      return name === undefined ? ABSENT : (corners.get(name) ?? ABSENT);
+    // The tile is uploaded as it is, so its label vertices are placed in
+    // copies, each from a multiple of 4 bytes to one, as a GPU buffer is
+    // written.
+    const copies = ranges.map((range) => {
+      const start = range.byteOffset - (range.byteOffset % 4);
+      const end = Math.min(prepared.arena.byteLength, Math.ceil((range.byteOffset + range.byteLength) / 4) * 4);
+      const bytes = new Uint8Array(prepared.arena.slice(start, end));
+      return { byteOffset: start, bytes, span: bytes.subarray(range.byteOffset - start, range.byteOffset - start + range.byteLength) };
     });
-    for (const span of spans) placeGlyphs(span, this.book.side, keys, keyCorners);
-    return [...corners.keys()];
+    const draw = async (): Promise<{ lease: SystemGlyphLease; vertices: PlacedLabelVertices[] }> => {
+      // The ones not in yet are drawn, and asked for again when another tile's pictures pushed them out.
+      let waiting = absent;
+      for (let attempt = 1; attempt < MAXIMUM_ATTEMPTS && waiting.length > 0; attempt++) {
+        await this.drawAll(waiting.map((name) => [name, glyphs.get(name)!]));
+        if (this.destroyed) return { lease: [], vertices: [] };
+        waiting = hold(waiting);
+      }
+      moveTo(copies.map((copy) => copy.span));
+      return { lease: [...corners.keys()], vertices: copies.map(({ byteOffset, bytes }) => ({ byteOffset, bytes })) };
+    };
+    return { pending: draw() };
   }
 
   /** Gives back a tile's hold of its glyphs. */

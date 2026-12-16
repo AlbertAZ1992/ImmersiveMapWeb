@@ -117,6 +117,22 @@ export class GroundReliefLoadStates {
   }
 
   /**
+   * The network is back: every failed tile's pause is over, so the next
+   * `start` asks for it. The failures it has behind it stay counted, so a
+   * tile that fails again waits the longer pause, and one that counts as
+   * unavailable stays so until it lands. Whether any tile was waiting.
+   */
+  retryFailedNow(now: number): boolean {
+    let changed = false;
+    for (const [key, state] of this.statesByTile) {
+      if (state.kind !== "failed" || state.retryAt <= now) continue;
+      this.statesByTile.set(key, { kind: "failed", attempts: state.attempts, retryAt: now });
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
    * The wanted tiles still to come: on their way or queued, and a failed
    * one whose retry is due. Not a resident one, not one the source has no
    * tile for, and not one waiting out its retry.

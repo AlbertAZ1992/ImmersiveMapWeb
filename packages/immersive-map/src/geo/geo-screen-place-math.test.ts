@@ -5,12 +5,12 @@ import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraState } from "../camera/immersive-map-camera-state.ts";
 import { RenderCamera } from "../camera/render-camera.ts";
 import { RenderCameraPoseResolver } from "../camera/render-camera-pose-resolver.ts";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import { PresentationStateResolver } from "../presentation/presentation-state-resolver.ts";
 import { TileGridSelectionSnapshot } from "../tile-grid/selection/tile-grid-selection-snapshot.ts";
 import { GeoScreenPlaceMath } from "./geo-screen-place-math.ts";
 import { GeoScreenProjectionFrameConstants } from "./geo-screen-projection-math.ts";
 import { ImmersiveMapProjection } from "./immersive-map-projection.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 const drawWidth = 800;
 const drawHeight = 600;
@@ -20,7 +20,7 @@ const degrees = Math.PI / 180;
 function projection(zoom: number, pitchDegrees: number): GeoScreenProjectionFrameConstants {
   const center = ImmersiveMapProjection.worldMercator(55.75 * degrees, 37.61 * degrees);
   const cameraState = ImmersiveMapCameraState.make(center, zoom, 20 * degrees, pitchDegrees * degrees);
-  const presentation = PresentationStateResolver.resolve(cameraState, defaultPresentationSettings);
+  const presentation = PresentationStateResolver.resolve(cameraState, daySettings.data.presentation);
   const camera = new RenderCamera();
   camera.recalculateProjection(drawWidth / drawHeight);
   new RenderCameraPoseResolver().updateIfNeeded(camera, cameraState, presentation.presentationState.transition);

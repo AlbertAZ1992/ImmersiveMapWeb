@@ -5,13 +5,13 @@
 //! one call takes a tile's MVT bytes and returns its GPU arena and the
 //! metadata JSON beside it. The names are set with the bundled atlases'
 //! glyphs, or with the system's fonts through the worker's canvas
-//! (`system_glyphs`).
+//! (`glyph_host`).
 
 use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
-use crate::system_glyphs::{DISTANCE_RANGE, EM_TEXELS, GlyphHost, SystemGlyphSource};
+use crate::glyph_host::{CanvasGlyphHost, DISTANCE_RANGE, EM_TEXELS, Host, Numbering, SystemGlyphSource};
 
 #[wasm_bindgen]
 pub struct TileParser {
@@ -46,7 +46,7 @@ impl ParsedTile {
 
     /// The pieces of text the tile's glyphs name by number, for a tile
     /// whose names are set with the system's fonts: a glyph of more than
-    /// one character is a piece of this list (`system_glyphs`).
+    /// one character is a piece of this list (`glyph_host`).
     #[wasm_bindgen(js_name = takeGlyphTexts)]
     pub fn take_glyph_texts(&mut self) -> Vec<String> {
         std::mem::take(&mut self.glyph_texts)
@@ -66,7 +66,7 @@ pub fn glyph_distance_field(coverage: &[u8], width: u32, height: u32) -> Vec<u8>
 
 #[wasm_bindgen]
 impl TileParser {
-    /// `config` is the JSON of the parser's configuration. An empty string takes every default.
+    /// `config` is the JSON of the parser's configuration, the style's theme in it: a parser has no theme of its own.
     #[wasm_bindgen(constructor)]
     pub fn new(config: &str) -> Result<TileParser, JsError> {
         Ok(TileParser { inner: map_worker::tile_parser::TileParser::new(config).map_err(|e| JsError::new(&e))?, system: None })
@@ -74,8 +74,8 @@ impl TileParser {
 
     /// The parser whose names are set with the system's fonts, measured by `host`, the worker's canvas.
     #[wasm_bindgen(js_name = withSystemGlyphs)]
-    pub fn with_system_glyphs(config: &str, host: GlyphHost) -> Result<TileParser, JsError> {
-        let source = Arc::new(SystemGlyphSource::new(host));
+    pub fn with_system_glyphs(config: &str, host: CanvasGlyphHost) -> Result<TileParser, JsError> {
+        let source = Arc::new(SystemGlyphSource::new(Host(host), Numbering::PerTile));
         let inner = map_worker::tile_parser::TileParser::with_glyph_source(config, source.clone()).map_err(|e| JsError::new(&e))?;
         Ok(TileParser { inner, system: Some(source) })
     }

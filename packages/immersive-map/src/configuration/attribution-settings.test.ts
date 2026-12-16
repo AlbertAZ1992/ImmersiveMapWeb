@@ -5,13 +5,13 @@
 
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapAttribution } from "./attribution.ts";
-import { attributionSettings } from "./attribution-settings.ts";
 import { ImmersiveMapSettings } from "./immersive-map-settings.ts";
 import { planSettingsApplication } from "./settings-application-planner.ts";
 import { ImmersiveMapTerrainSource } from "./terrain-source.ts";
 import { ImmersiveMapTilesService } from "./tiles-service.ts";
+import { attributionSettings, daySettings } from "../testing/day-settings.ts";
 
-const settings = ImmersiveMapSettings.default;
+const settings = daySettings;
 const texts = (attribution: ImmersiveMapAttribution, zoom: number | null) =>
   ImmersiveMapAttribution.creditsAtZoom(attribution, zoom).map((credit) => credit.text);
 
@@ -70,10 +70,10 @@ describe("the attribution", () => {
     expect(mapterhorn(reliefOn.groundRelief({ appearZoom: 8, collapseZoom: 15 }))?.zoomRange).toEqual({ lowerBound: 8, upperBound: 15 });
     expect(mapterhorn(reliefOn.groundRelief({ isEnabled: false }))).toBeUndefined();
     expect(mapterhorn(reliefOn.groundRelief({ appearZoom: 14, collapseZoom: 14 }))).toBeUndefined();
-    const elsewhere = reliefOn.terrain(ImmersiveMapTerrainSource.make({ tileURLTemplate: "https://example.com/terrain/{z}/{x}/{y}.png" }));
+    const elsewhere = reliefOn.terrain(ImmersiveMapTerrainSource.make({ tileURLTemplate: "https://example.com/terrain/{z}/{x}/{y}.png", encoding: "terrarium", credit: null }));
     expect(mapterhorn(elsewhere)).toBeUndefined();
     const credited = reliefOn.terrain(
-      ImmersiveMapTerrainSource.make({ tileURLTemplate: "https://example.com/terrain/{z}/{x}/{y}.png", credit: "© Example Terrain" }),
+      ImmersiveMapTerrainSource.make({ tileURLTemplate: "https://example.com/terrain/{z}/{x}/{y}.png", encoding: "terrarium", credit: "© Example Terrain" }),
     );
     expect(credited.resolvedAttribution.credits.at(-1)).toEqual(
       ImmersiveMapAttribution.credit("© Example Terrain", {
@@ -163,7 +163,7 @@ describe("the attribution", () => {
   });
 
   test("attribution provided externally sets only the flag", () => {
-    const value = settings.attributionProvidedExternally();
+    const value = settings.attributionProvidedExternally(true);
     expect(value.attribution.isProvidedExternally).toBe(true);
     expect(value.attribution.size).toBe(settings.attribution.size);
     expect(value.attribution.isVisible).toBe(true);

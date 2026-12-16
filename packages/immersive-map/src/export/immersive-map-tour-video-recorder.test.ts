@@ -3,10 +3,10 @@
 
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraPosition } from "../camera/immersive-map-camera-position.ts";
-import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import { ImmersiveMapCameraTourShot } from "../ui/camera/immersive-map-camera-tour-controller.ts";
 import { ImmersiveMapVideoExportError, type ImmersiveMapVideoExportErrorCode } from "./immersive-map-export-errors.ts";
 import { type ImmersiveMapVideoExportAttachContext, ImmersiveMapTourVideoRecorder, videoExportProgress } from "./immersive-map-tour-video-recorder.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 /**
  * Ported from the Swift `ImmersiveMapTourVideoRecorderAttachTests`: the
@@ -15,7 +15,7 @@ import { type ImmersiveMapVideoExportAttachContext, ImmersiveMapTourVideoRecorde
  */
 describe("ImmersiveMapTourVideoRecorder attach", () => {
   const context: ImmersiveMapVideoExportAttachContext = {
-    currentSettings: () => ImmersiveMapSettings.default,
+    currentSettings: () => daySettings,
     currentCameraPosition: () => null,
     currentPinsController: () => null,
     currentLayersController: () => null,

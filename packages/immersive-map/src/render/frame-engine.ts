@@ -26,6 +26,17 @@ export interface FrameContext {
   readonly planningZoom: number;
   /** The frame's camera and overview-fade uniforms (group 0 of the tile pipelines). */
   readonly frameBindGroup: GPUBindGroup;
+  /**
+   * The revision of the frame's palette (`TilePaletteFrame.revision`): what
+   * is drawn from the tiles into a texture is drawn again when it moves.
+   */
+  readonly paletteRevision: number;
+  /**
+   * The colours of the frame's palette (`TilePaletteFrame.colors`), four
+   * floats a colour in the palette's order: what the labels' and the route
+   * signs' draw records are filled from, by the place a style names.
+   */
+  readonly paletteColors: Float32Array;
   /** Per-draw parameters, written during encoding and flushed before submit. */
   readonly drawParameters: DrawParameters;
   /**

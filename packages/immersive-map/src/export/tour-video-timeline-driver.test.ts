@@ -4,15 +4,16 @@
 import { describe, expect, test } from "vitest";
 import { FrameCameraStateResolver } from "../camera/frame-camera-state-resolver.ts";
 import { type CameraFlightRouteStyle, CameraFlightOptions, ImmersiveMapCameraPosition } from "../camera/immersive-map-camera-position.ts";
-import { type CameraPresentationSettings, defaultCameraPresentationSettings } from "../presentation/camera-presentation-settings.ts";
+import { type CameraPresentationSettings } from "../presentation/camera-presentation-settings.ts";
 import { MapPresentationStateController } from "../presentation/map-presentation-state-controller.ts";
 import type { ImmersiveMapCameraTourShot } from "../ui/camera/immersive-map-camera-tour-controller.ts";
 import { TourVideoTimelineDriver } from "./tour-video-timeline-driver.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 /** Ported from the Swift `TourVideoTimelineDriverTests`. */
 describe("TourVideoTimelineDriver", () => {
   const start = ImmersiveMapCameraPosition.make(0, 0, 10, 0, 0);
-  const settings: CameraPresentationSettings = defaultCameraPresentationSettings;
+  const settings: CameraPresentationSettings = daySettings.data;
 
   function makeShot(options: {
     latitude: number;

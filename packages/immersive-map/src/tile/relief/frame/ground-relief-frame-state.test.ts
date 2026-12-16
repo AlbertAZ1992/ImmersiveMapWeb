@@ -10,8 +10,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { CameraStateController } from "../../../camera/camera-state-controller.ts";
 import { ImmersiveMapCameraState } from "../../../camera/immersive-map-camera-state.ts";
-import { ImmersiveMapSettings } from "../../../configuration/immersive-map-settings.ts";
-import { groundReliefSettings, type GroundReliefSettings, resolvedMaximumZoomLevel } from "../../../configuration/tile-settings.ts";
+import { type GroundReliefSettings, resolvedMaximumZoomLevel } from "../../../configuration/tile-settings.ts";
 import { ImmersiveMapProjection } from "../../../geo/immersive-map-projection.ts";
 import { Matrix, mat4Multiply } from "../../../math/matrix.ts";
 import type { Vec2, Vec3 } from "../../../math/vec.ts";
@@ -21,6 +20,7 @@ import { flatRingBand } from "../../visibility/flat-ring-rules.ts";
 import { TileCoverageZoomPolicy } from "../../visibility/tile-coverage-zoom-policy.ts";
 import { GroundReliefCameraLift } from "../lifts/ground-relief-camera-lift.ts";
 import { type FakeAnswer, flatAnswer, loadUntil, makeTestRelief, type TestRelief } from "../testing/ground-relief-fakes.ts";
+import { daySettings, groundReliefSettings } from "../../../testing/day-settings.ts";
 
 function expectClose(actual: number | undefined | null, expected: number, accuracy: number, message?: string): void {
   expect(actual, message).toBeDefined();
@@ -52,7 +52,7 @@ const unitsPerMetreAt = (point: Vec2, renderMapSize: number) =>
 const level100 = () => flatAnswer(100);
 
 /** Settings whose tiles go to zoom 16, as the Swift tests' `coverage.maximumZoomLevel = 16`. */
-const deepTo16 = ImmersiveMapSettings.default.tileMaximumZoomLevel(16);
+const deepTo16 = daySettings.tileMaximumZoomLevel(16);
 const tileZoom = (zoom: number) => TileCoverageZoomPolicy.resolve(zoom, "flat", 16).baseZoom;
 
 describe("GroundReliefFrame, the heights under a point", () => {
@@ -186,8 +186,8 @@ describe("GroundReliefFrameState, the camera's terrain", () => {
 describe("GroundReliefFrameState, the rise and the collapse", () => {
   test("the relief collapses at the collapse zoom", async () => {
     const settings = deepTo16.groundRelief({ isEnabled: true, exaggeration: 2, collapseZoom: 14, transitionSeconds: 0.4 });
-    expect(ImmersiveMapSettings.default.tiles.groundRelief.collapseZoom, "13.7 by default").toBe(13.7);
-    expect(ImmersiveMapSettings.default.tiles.groundRelief.transitionSeconds).toBe(0.3);
+    expect(daySettings.tiles.groundRelief.collapseZoom, "13.7 in the day's file").toBe(13.7);
+    expect(daySettings.tiles.groundRelief.transitionSeconds).toBe(0.3);
     const reliefOf = (collapseZoom: number): GroundReliefSettings => ({ ...settings.tiles.groundRelief, collapseZoom, minimumSourceZoom: 15, cameraTerrainZoom: 15 });
     const ground = relief(reliefOf(14), level100);
     expect(await waitForRelief(ground, [tile], tile)).toBe(true);
@@ -231,10 +231,10 @@ describe("GroundReliefFrameState, the rise and the collapse", () => {
 
   test("the relief collapses where the source has no terrain for the near ring", async () => {
     const settings = deepTo16.groundRelief({ isEnabled: true, appearZoom: 10, collapseZoom: 13.7 });
-    expect(ImmersiveMapSettings.default.tiles.groundRelief.collapsesWhereTerrainIsMissing, "on by default").toBe(true);
+    expect(daySettings.tiles.groundRelief.collapsesWhereTerrainIsMissing, "on in the day's file").toBe(true);
     // The source stops at zoom 12, as Mapterhorn does without lidar.
     const answer = (asked: Tile): FakeAnswer => (asked.z === 13 ? "missing" : level100());
-    const deepest = resolvedMaximumZoomLevel(settings.tiles.coverage);
+    const deepest = resolvedMaximumZoomLevel(settings.tiles);
     const ground = relief(settings.tiles.groundRelief, answer, deepest);
     const deep: Tile = { x: 4823, y: 6160, z: 13 };
     const point = middleOf(deep);
@@ -266,7 +266,7 @@ describe("GroundReliefFrameState, the rise and the collapse", () => {
 
   test("the relief rises at the appear zoom", async () => {
     const settings = deepTo16.groundRelief({ isEnabled: true, exaggeration: 2, appearZoom: 10, collapseZoom: 15, transitionSeconds: 0.4 });
-    expect(ImmersiveMapSettings.default.tiles.groundRelief.appearZoom, "10 by default").toBe(10);
+    expect(daySettings.tiles.groundRelief.appearZoom, "10 in the day's file").toBe(10);
     const reliefOf = (appearZoom: number): GroundReliefSettings => ({ ...settings.tiles.groundRelief, appearZoom, minimumSourceZoom: 15, cameraTerrainZoom: 15 });
     const ground = relief(reliefOf(10), level100);
     expect(await waitForRelief(ground, [tile], tile)).toBe(true);

@@ -21,6 +21,13 @@ import { AttributionHiddenNotice } from "./attribution-hidden-notice.ts";
  * out, so the map never measures it. The DOM is written when the settings
  * change and when the camera's zoom crosses a credit's range, never on the
  * other frames.
+ *
+ * A line too wide for its room scrolls from its start to its end and back
+ * (`AttributionSettings.scrollsWhenOverflowing`,
+ * `AttributionBadgeLayoutMath.marquee`), its ends faded out by a mask: an
+ * animation of the line's transform, which the browser's compositor runs,
+ * so it costs no frame of the map. The line is measured when it is written
+ * and when the badge's size changes, never on a frame.
  */
 export class AttributionBadge {
   /** The badge's element: an anchor, with an `href` while the attribution has a link. */
@@ -28,6 +35,12 @@ export class AttributionBadge {
   private readonly state = new AttributionBadgeState();
   private settings: ImmersiveMapSettings | null = null;
   private renderedText: string | null = null;
+  /** The line's spans, as written: the badge's children, or the scrolling line's. */
+  private spans: HTMLSpanElement[] = [];
+  /** The scrolling line and its animation, while one runs. */
+  private scrolling: { readonly line: HTMLSpanElement; readonly animation: Animation; readonly key: string } | null = null;
+  private readonly resizeObserver: ResizeObserver | null;
+  private readonly reducedMotion: MediaQueryList | null;
 
   /** Builds the badge and puts it right after `after`, the map's canvas, in the map's container. */
   constructor(after: Element, settings: ImmersiveMapSettings) {
@@ -51,6 +64,10 @@ export class AttributionBadge {
     ].join(";");
     after.after(element);
     this.element = element;
+    this.resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => this.updateScroll());
+    this.resizeObserver?.observe(element);
+    this.reducedMotion = typeof matchMedia === "undefined" ? null : matchMedia("(prefers-reduced-motion: reduce)");
+    this.reducedMotion?.addEventListener("change", this.onReducedMotion);
     this.sync(settings, null);
     AttributionHiddenNotice.warnIfWarranted(settings);
   }
@@ -76,8 +93,13 @@ export class AttributionBadge {
   }
 
   destroy(): void {
+    this.resizeObserver?.disconnect();
+    this.reducedMotion?.removeEventListener("change", this.onReducedMotion);
+    this.stopScroll();
     this.element.remove();
   }
+
+  private readonly onReducedMotion = (): void => this.updateScroll();
 
   private apply(attribution: ImmersiveMapAttribution, look: AttributionSettings): void {
     this.state.apply(attribution, look);
@@ -102,6 +124,7 @@ export class AttributionBadge {
     }
     this.renderedText = null;
     this.renderLine();
+    this.updateScroll();
   }
 
   private renderLine(): void {
@@ -123,6 +146,65 @@ export class AttributionBadge {
       span.style.textShadow = AttributionBadgeLine.cssHalo(segment.alphaShare);
       return span;
     });
+    this.stopScroll();
+    this.spans = spans;
     element.replaceChildren(...spans);
+    this.updateScroll();
+  }
+
+  /**
+   * Starts, keeps or stops the line's scroll by the room it has now. A
+   * scroll already running as it should is left alone, and a new line
+   * starts its scroll anew.
+   */
+  private updateScroll(): void {
+    const look = this.settings?.attribution;
+    const element = this.element;
+    const allowed =
+      look !== undefined && look.scrollsWhenOverflowing && look.scrollSpeed > 0 && this.state.isShown && this.reducedMotion?.matches !== true && typeof element.animate === "function";
+    if (!allowed || this.spans.length === 0) {
+      this.stopScroll();
+      return;
+    }
+    // The line's own width against the room inside the padding.
+    const style = getComputedStyle(element);
+    const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const textWidth = this.scrolling ? this.scrolling.line.getBoundingClientRect().width : element.scrollWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const marquee = AttributionBadgeLayoutMath.marquee(textWidth, room, look.scrollSpeed, look.scrollPauseSeconds);
+    if (marquee === null) {
+      this.stopScroll();
+      return;
+    }
+    const isRightToLeft = style.direction === "rtl";
+    const key = `${marquee.overflow}|${marquee.travelSeconds}|${marquee.pauseSeconds}|${isRightToLeft}`;
+    if (this.scrolling?.key === key) return;
+    this.stopScroll();
+    const line = document.createElement("span");
+    line.style.cssText = "display:inline-block;will-change:transform";
+    line.append(...this.spans);
+    element.replaceChildren(line);
+    element.style.textOverflow = "clip";
+    // The line fades out over the padding at each end.
+    const fade = `${style.paddingLeft}`;
+    const mask = `linear-gradient(to right, transparent 0, #000 ${fade}, #000 calc(100% - ${style.paddingRight}), transparent 100%)`;
+    element.style.setProperty("mask-image", mask);
+    element.style.setProperty("-webkit-mask-image", mask);
+    const reach = marquee.overflow * (isRightToLeft ? 1 : -1);
+    const frames = AttributionBadgeLayoutMath.marqueeKeyframes(marquee).map((frame) => ({ offset: frame.offset, transform: `translateX(${frame.share * reach}px)` }));
+    const animation = line.animate(frames, { duration: AttributionBadgeLayoutMath.marqueeCycleSeconds(marquee) * 1000, iterations: Infinity, easing: "linear" });
+    this.scrolling = { line, animation, key };
+  }
+
+  /** Stops the scroll and puts the line back as a line cut with an ellipsis. */
+  private stopScroll(): void {
+    const scrolling = this.scrolling;
+    if (scrolling === null) return;
+    this.scrolling = null;
+    scrolling.animation.cancel();
+    const element = this.element;
+    element.style.textOverflow = "ellipsis";
+    element.style.removeProperty("mask-image");
+    element.style.removeProperty("-webkit-mask-image");
+    if (scrolling.line.parentElement === element) element.replaceChildren(...this.spans);
   }
 }

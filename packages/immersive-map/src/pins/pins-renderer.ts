@@ -11,7 +11,7 @@
  */
 
 import type { CameraUniform } from "../camera/camera-uniform.ts";
-import { defaultLabelBaseSettings } from "../configuration/label-settings.ts";
+import type { LabelBaseSettings } from "../configuration/label-settings.ts";
 import type { PinSettings } from "../configuration/pin-settings.ts";
 import type { Mat4 } from "../math/matrix.ts";
 import type { ResolvedPresentationState } from "../presentation/resolved-presentation-state.ts";
@@ -90,14 +90,18 @@ export class PinsRenderer {
   private hasPendingAtlasUploads = false;
   private animating = false;
   private snapshot = PinSelectionSnapshot.empty;
-  private readonly fadeInSeconds = defaultLabelBaseSettings.fadeInSeconds;
-  private readonly fadeOutSeconds = defaultLabelBaseSettings.fadeOutSeconds;
+  private readonly fadeInSeconds: number;
+  private readonly fadeOutSeconds: number;
 
+  /** `fades` are the labels' fade times (`LabelBaseSettings`), which the pins appear and go by too. */
   constructor(
     private readonly config: PinSettings,
+    fades: Pick<LabelBaseSettings, "fadeInSeconds" | "fadeOutSeconds">,
     private readonly gpu: PinsGpu,
     shapeResource: PinShapeResource,
   ) {
+    this.fadeInSeconds = fades.fadeInSeconds;
+    this.fadeOutSeconds = fades.fadeOutSeconds;
     const pinSizePx = Math.fround(config.size * config.sizeScale);
     const reading = gpu.shapeReading;
     this.pinStyle = new PinStyle({
@@ -124,6 +128,11 @@ export class PinsRenderer {
       return atlas;
     });
     writePinFrameConstants(this.uniform, this.uniformU32, this.pinStyle.gpu, { ...this.beamStyle, color: config.beamColor }, this.countBadgeStyle);
+  }
+
+  /** The pin settings the renderer draws by. */
+  get settings(): PinSettings {
+    return this.config;
   }
 
   get hasRenderablePins(): boolean {

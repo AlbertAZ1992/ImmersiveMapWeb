@@ -15,6 +15,4 @@ js-sys.workspace = true
 ground-relief.workspace = true
 map-worker.workspace = true
 text-layout.workspace = true
-map-style.workspace = true
-unicode-segmentation = "1"
-unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data"] }
+system-glyphs.workspace = true

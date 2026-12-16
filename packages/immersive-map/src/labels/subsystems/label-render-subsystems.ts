@@ -31,7 +31,8 @@ import type { LabelOpacityFrame } from "../../style/theme.ts";
 import type { PlaceTile } from "../../tile/placement/place-tile.ts";
 import type { PreparedLabelTextStyle, RouteShieldRunStyle } from "../../tile/store/prepared-labels.ts";
 import { LabelFrameRecordLayout, type LabelSourceTile } from "../base/base-label-cache.ts";
-import { colorAtHandover, labelOpacityOf } from "../common/label-text-style.ts";
+import { writePaletteRgb } from "../../tile/palette/tile-palette-layout.ts";
+import { labelOpacityOf } from "../common/label-text-style.ts";
 import type { LabelGpu } from "../drawers/label-gpu.ts";
 import { SurfaceLabelDepth, SurfaceLabelScale, SurfaceLabelSelection, type SurfaceLabelSource } from "../surface/surface-label-selection.ts";
 import { type BaseLabelPrepare, type LabelFrameInput, RoadGlyphRecordLayout } from "./base-label-prepare.ts";
@@ -40,8 +41,6 @@ import { type BaseLabelPrepare, type LabelFrameInput, RoadGlyphRecordLayout } fr
 export interface LabelDrawFrame {
   /** The drawable's orthographic matrix, pixels with the origin at the bottom left. */
   readonly screenMatrix: Float64Array;
-  /** How far the globe's look of the names has been handed over to the plane's: 1 on the plane. */
-  readonly handover: number;
   readonly labelOpacity: LabelOpacityFrame;
   /** The world the road names hide behind, set on the frames that keep its depth. */
   readonly roadScene?: RoadLabelSceneInput | undefined;
@@ -49,17 +48,16 @@ export interface LabelDrawFrame {
 
 const routeShieldShapes = { rectangle: 0, capsule: 1, escutcheon: 2 } as const;
 
-/** Writes a text style into a draw record at float `i`: fill, halo, halo width and fill bias in pixels, opacity, halo softness. */
-function writeTextStyle(f: Float32Array, i: number, style: PreparedLabelTextStyle, handover: number, pixelsPerPoint: number, opacity: number): void {
-  const fill = colorAtHandover(style.sphereFillColor, style.fillColor, handover);
-  const stroke = colorAtHandover(style.sphereStrokeColor, style.strokeColor, handover);
-  f[i] = fill[0];
-  f[i + 1] = fill[1];
-  f[i + 2] = fill[2];
+/**
+ * Writes a text style into a draw record at float `i`: fill, halo, halo
+ * width and fill bias in pixels, opacity, halo softness. The colours are
+ * the frame's palette's (`palette`), the globe's look of a name handed over
+ * to the plane's in it.
+ */
+function writeTextStyle(f: Float32Array, i: number, style: PreparedLabelTextStyle, palette: Float32Array, pixelsPerPoint: number, opacity: number): void {
+  writePaletteRgb(f, i, palette, style.fillColor);
   f[i + 3] = 1;
-  f[i + 4] = stroke[0];
-  f[i + 5] = stroke[1];
-  f[i + 6] = stroke[2];
+  writePaletteRgb(f, i + 4, palette, style.strokeColor);
   f[i + 7] = 1;
   f[i + 12] = style.haloEm * style.sizePoints * pixelsPerPoint;
   f[i + 13] = style.emboldenPoints * pixelsPerPoint;
@@ -140,14 +138,10 @@ export class ScreenLabelSubsystem implements RenderSubsystem {
         const record = parameters.allocate();
         const f = parameters.f32;
         const i = record.index;
-        f[i] = style.fillColor[0];
-        f[i + 1] = style.fillColor[1];
-        f[i + 2] = style.fillColor[2];
+        writePaletteRgb(f, i, context.paletteColors, style.fillColor);
         f[i + 3] = 1;
         f[i + 4] = f[i + 5] = f[i + 6] = f[i + 7] = 1;
-        f[i + 8] = style.strokeColor[0];
-        f[i + 9] = style.strokeColor[1];
-        f[i + 10] = style.strokeColor[2];
+        writePaletteRgb(f, i + 8, context.paletteColors, style.strokeColor);
         f[i + 11] = 1;
         f[i + 14] = labelOpacityOf(style, draw.labelOpacity);
         parameters.i32[i + 16] = batch.globalLabelStart;
@@ -163,7 +157,7 @@ export class ScreenLabelSubsystem implements RenderSubsystem {
       batch.gpu.labels.routeShieldRuns.forEach((run, index) => {
         if (run.vertexCount === 0) return;
         const record = parameters.allocate();
-        writeRouteShieldStyle(parameters.f32, record.index, styles[index]!);
+        writeRouteShieldStyle(parameters.f32, record.index, styles[index]!, context.paletteColors);
         parameters.i32[record.index + 16] = batch.globalLabelStart;
         bind(this.gpu.atlasGroups.poi);
         pass.setVertexBuffer(0, batch.gpu.buffer, run.vertexOffset, run.vertexCount * 32);
@@ -179,7 +173,7 @@ export class ScreenLabelSubsystem implements RenderSubsystem {
         const style = styles[index]!;
         const record = parameters.allocate();
         // The colours are the globe's look of the label handed over to the plane's with the air.
-        writeTextStyle(parameters.f32, record.index, style, draw.handover, ppp, labelOpacityOf(style, draw.labelOpacity));
+        writeTextStyle(parameters.f32, record.index, style, context.paletteColors, ppp, labelOpacityOf(style, draw.labelOpacity));
         parameters.i32[record.index + 16] = batch.globalLabelStart;
         bind(this.gpu.atlasGroups[style.weight]);
         pass.setVertexBuffer(0, batch.gpu.buffer, run.vertexOffset, run.vertexCount * 32);
@@ -199,7 +193,7 @@ export class ScreenLabelSubsystem implements RenderSubsystem {
     for (const { record, glyphShift } of draws) {
       const style = record.labelStyle;
       const entry = parameters.allocate();
-      writeTextStyle(parameters.f32, entry.index, style, 1, context.pixelsPerPoint, labelOpacityOf(style, draw.labelOpacity));
+      writeTextStyle(parameters.f32, entry.index, style, context.paletteColors, context.pixelsPerPoint, labelOpacityOf(style, draw.labelOpacity));
       parameters.i32[entry.index + 16] = glyphShift;
       const group = drawLayoutOf(parameters, this.gpu);
       if (group !== boundGroup) pass.setBindGroup(1, (boundGroup = group));
@@ -218,19 +212,12 @@ function drawLayoutOf(parameters: FrameContext["drawParameters"], gpu: LabelGpu)
 }
 
 /** Writes a route plate style: fill, border, band, border width, corner radius, band share, shape (the Swift `RouteShieldStyleUniform`). */
-function writeRouteShieldStyle(f: Float32Array, i: number, style: RouteShieldRunStyle): void {
-  const header = style.headerColor ?? style.fillColor;
-  f[i] = style.fillColor[0];
-  f[i + 1] = style.fillColor[1];
-  f[i + 2] = style.fillColor[2];
+function writeRouteShieldStyle(f: Float32Array, i: number, style: RouteShieldRunStyle, palette: Float32Array): void {
+  writePaletteRgb(f, i, palette, style.fillColor);
   f[i + 3] = 1;
-  f[i + 4] = style.borderColor[0];
-  f[i + 5] = style.borderColor[1];
-  f[i + 6] = style.borderColor[2];
+  writePaletteRgb(f, i + 4, palette, style.borderColor);
   f[i + 7] = 1;
-  f[i + 8] = header[0];
-  f[i + 9] = header[1];
-  f[i + 10] = header[2];
+  writePaletteRgb(f, i + 8, palette, style.headerColor ?? style.fillColor);
   f[i + 11] = 1;
   f[i + 12] = style.borderWidthPoints;
   f[i + 13] = style.cornerRadiusPoints;
@@ -246,7 +233,6 @@ export interface SurfaceLabelFrame {
   readonly globe: GlobeUniform;
   /** The map's size over its integer zoom's tile count: every tile at its own zoom has this world size. */
   readonly tileWorldSize: number;
-  readonly handover: number;
   readonly labelOpacity: LabelOpacityFrame;
   /** Atlas texels per em of each weight's atlas. */
   readonly atlasEmTexels: { readonly bold: number; readonly thin: number };
@@ -280,7 +266,8 @@ export class SurfaceLabelSubsystem implements RenderSubsystem {
     const seen = new Set<string>();
     const sources: { resident: LabelSourceTile; worldWrap: number }[] = [];
     for (const placement of frame.placements) {
-      if (!placement.rules.drawsLabels || placement.resident.gpu.meta.labels.surface.length === 0) continue;
+      // A tile whose glyphs are still being drawn paints no names yet (`LabelSourceTile.isTextReady`).
+      if (!placement.rules.drawsLabels || placement.resident.isTextReady === false || placement.resident.gpu.meta.labels.surface.length === 0) continue;
       const worldWrap = wrapsWorld ? placement.placeIn.worldWrap : 0;
       const t = placement.resident.tile;
       const key = `${t.z}/${t.x}/${t.y}@${worldWrap}`;
@@ -306,7 +293,6 @@ export class SurfaceLabelSubsystem implements RenderSubsystem {
     const parameters = context.drawParameters;
     const viewportHeightPoints = context.drawHeight / Math.max(context.pixelsPerPoint, 1);
     const tileScreenPoints = SurfaceLabelScale.tileScreenPoints(viewportHeightPoints, frame.tileWorldSize);
-    const handover = flat ? 1 : frame.handover;
     let boundGroup: GPUBindGroup | undefined;
     let boundAtlas: GPUBindGroup | undefined;
     // Every halo first, then every fill: where two names cross, the halo of one never covers the letters of the other.
@@ -329,15 +315,9 @@ export class SurfaceLabelSubsystem implements RenderSubsystem {
           GlobeSurfaceTile.write(f, i, tile);
         }
         const opacity = labelOpacityOf(style, frame.labelOpacity);
-        const fill = colorAtHandover(style.sphereFillColor, style.fillColor, handover);
-        const stroke = colorAtHandover(style.sphereStrokeColor, style.strokeColor, handover);
-        f[i + 4] = fill[0];
-        f[i + 5] = fill[1];
-        f[i + 6] = fill[2];
+        writePaletteRgb(f, i + 4, context.paletteColors, style.fillColor);
         f[i + 7] = opacity;
-        f[i + 8] = stroke[0];
-        f[i + 9] = stroke[1];
-        f[i + 10] = stroke[2];
+        writePaletteRgb(f, i + 8, context.paletteColors, style.strokeColor);
         f[i + 11] = opacity;
         f[i + 12] = haloAtlasTexels;
         f[i + 13] = haloPass ? 1 : 0;

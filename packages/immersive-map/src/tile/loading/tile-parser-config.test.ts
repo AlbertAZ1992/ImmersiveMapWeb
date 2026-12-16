@@ -6,71 +6,70 @@
 
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
-import { applyTheme, defaultTheme, protomapsBasemapMapStyle } from "../../style/theme.ts";
+import { applyTheme, protomapsBasemapMapStyle } from "../../style/theme.ts";
 import { labelAtlasGlyphs, preparedTileCacheNamespace, tileParseOptionsConfig, tileParserConfig } from "./tile-parser-config.ts";
+import { daySettings, nightSettings } from "../../testing/day-settings.ts";
 
 const archive = "https://tiles.example.com/planet.pmtiles";
 
 describe("tileParseOptionsConfig", () => {
-  test("the defaults: buildings from zoom 14, the deepest zoom 15, trees from the buildings' zoom", () => {
-    const options = tileParseOptionsConfig(ImmersiveMapSettings.default);
+  test("the day's values: buildings from zoom 14, the deepest zoom 15, trees from the buildings' zoom", () => {
+    const options = tileParseOptionsConfig(daySettings);
     expect(options.buildingMinimumSourceZoom).toBe(14);
     expect(options.buildingDeepestSourceZoom).toBe(15);
     expect(options.labelsEnabled).toBe(true);
     expect(options.addTestBorders).toBe(false);
     expect(options.groundReliefEnabled).toBe(false);
-    const settings = ImmersiveMapSettings.default;
+    const settings = daySettings;
     expect(options.treeMinimumSourceZoom).toBe(settings.scene.trees.isEnabled ? 14 : null);
     expect(options.treeMaximumPerTile).toBe(settings.scene.trees.maximumPerTile);
   });
 
   test("the parse reads the archive's depth", () => {
-    expect(tileParseOptionsConfig(ImmersiveMapSettings.default.tileMaximumZoomLevel(14)).buildingDeepestSourceZoom).toBe(14);
+    expect(tileParseOptionsConfig(daySettings.tileMaximumZoomLevel(14)).buildingDeepestSourceZoom).toBe(14);
   });
 
   test("the trees off place none", () => {
-    expect(tileParseOptionsConfig(ImmersiveMapSettings.default.trees({ isEnabled: false })).treeMinimumSourceZoom).toBeNull();
+    expect(tileParseOptionsConfig(daySettings.trees({ isEnabled: false })).treeMinimumSourceZoom).toBeNull();
   });
 
   test("the flattening's grids are clamped and keyed by zoom", () => {
-    const settings = ImmersiveMapSettings.default.groundFlattening({ grid: 1000, gridByTileZoom: { 12: 0, 13: 96 } });
+    const settings = daySettings.groundFlattening({ grid: 1000, gridByTileZoom: { 12: 0, 13: 96 } });
     const options = tileParseOptionsConfig(settings);
     expect(options.groundFlatteningGrid).toBe(256);
     expect(options.groundFlatteningGridByTileZoom).toEqual({ "12": 1, "13": 96 });
   });
 
   test("the relief raises the flattened ground", () => {
-    expect(tileParseOptionsConfig(ImmersiveMapSettings.default.groundRelief({ isEnabled: true })).groundReliefEnabled).toBe(true);
+    expect(tileParseOptionsConfig(daySettings.groundRelief({ isEnabled: true })).groundReliefEnabled).toBe(true);
   });
 });
 
 describe("tileParserConfig", () => {
-  test("the built-in styles go by their palette, with no theme", () => {
-    const day = tileParserConfig(ImmersiveMapSettings.default, []);
-    expect(day.palette).toBe("light");
-    expect(day.theme).toBeUndefined();
-    const night = tileParserConfig(ImmersiveMapSettings.default.night(), []);
-    expect(night.palette).toBe("night");
-    expect(night.theme).toBeUndefined();
+  test("the theme sent is the style file's, the day's as the night's", () => {
+    const day = tileParserConfig(daySettings, []);
+    expect(day.theme).toEqual(daySettings.data.mapStyle.theme);
+    const night = tileParserConfig(nightSettings, []);
+    expect(night.theme).toEqual(nightSettings.data.mapStyle.theme);
   });
 
   test("a theme of the app's own is sent whole", () => {
-    const theme = applyTheme(defaultTheme, (t) => {
+    const theme = applyTheme(daySettings.data.mapStyle.theme, (t) => {
       t.layers.water = [0.2, 0.4, 0.8, 1];
     });
-    const config = tileParserConfig(ImmersiveMapSettings.default.mapStyle(protomapsBasemapMapStyle(theme)), []);
-    expect(config.theme?.layers.water).toEqual([0.2, 0.4, 0.8, 1]);
+    const config = tileParserConfig(daySettings.mapStyle(protomapsBasemapMapStyle(theme)), []);
+    expect(config.theme.layers.water).toEqual([0.2, 0.4, 0.8, 1]);
   });
 
   test("the label policy and the glyphs", () => {
-    const config = tileParserConfig(ImmersiveMapSettings.default.labelSettings({ language: "pt_BR", fallbackPolicy: "localFirst" }), [65, 66]);
+    const config = tileParserConfig(daySettings.labelSettings({ language: "pt_BR", fallbackPolicy: "localFirst" }), [65, 66]);
     expect(config.language).toBe("pt-br");
     expect(config.fallbackPolicy).toBe("localFirst");
     expect(config.glyphs).toEqual([65, 66]);
   });
 
   test("the config is plain JSON", () => {
-    const config = tileParserConfig(ImmersiveMapSettings.default, [32]);
+    const config = tileParserConfig(daySettings, [32]);
     expect(JSON.parse(JSON.stringify(config))).toEqual(config);
   });
 });
@@ -83,7 +82,7 @@ describe("labelAtlasGlyphs", () => {
 });
 
 describe("preparedTileCacheNamespace", () => {
-  const settings = ImmersiveMapSettings.default;
+  const settings = daySettings;
   const namespace = (s: ImmersiveMapSettings, url = archive, glyphs: number[] = []) => preparedTileCacheNamespace(s, url, tileParserConfig(s, glyphs));
 
   test("stable for the same inputs", () => {
@@ -94,7 +93,7 @@ describe("preparedTileCacheNamespace", () => {
     const base = namespace(settings);
     expect(namespace(settings, "https://tiles.example.com/other.pmtiles")).not.toBe(base);
     expect(namespace(settings.labelSettings({ language: "fr" }))).not.toBe(base);
-    expect(namespace(settings.night())).not.toBe(base);
+    expect(namespace(nightSettings)).not.toBe(base);
     expect(namespace(settings, archive, [65])).not.toBe(base);
     expect(namespace(settings.overviewTiles({ isEnabled: false }))).not.toBe(base);
   });

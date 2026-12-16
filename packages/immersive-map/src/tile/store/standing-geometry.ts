@@ -11,7 +11,7 @@
  */
 
 import { EXTRUDED_VERTEX_STRIDE, TREE_INSTANCE_STRIDE } from "../pipelines/standing-pipelines.ts";
-import { arenaSlots, type GpuTile, type TileArenaMeta } from "./tile-gpu.ts";
+import { ArenaStride, arenaSlots, type GpuTile, type TileArenaMeta } from "./tile-gpu.ts";
 
 export interface ExtrudedGeometry {
   /** Byte offset and size of the vertices in the tile's buffer. */
@@ -51,7 +51,7 @@ export function readStandingGeometry(meta: TileArenaMeta): StandingGeometry {
   const styles = spanOf("extrudedStyles");
   const trees = spanOf("treeInstances");
   let extruded: ExtrudedGeometry | undefined;
-  if (vertices && indices && styles && indices.elementCount > 0 && styles.byteCount >= 16 && vertices.byteCount === vertices.elementCount * EXTRUDED_VERTEX_STRIDE) {
+  if (vertices && indices && styles && indices.elementCount > 0 && styles.byteCount >= ArenaStride.polygonStyle && vertices.byteCount === vertices.elementCount * EXTRUDED_VERTEX_STRIDE) {
     const width = indices.indexWidth === 2 ? 2 : 4;
     if (indices.byteOffset % width === 0) {
       extruded = {

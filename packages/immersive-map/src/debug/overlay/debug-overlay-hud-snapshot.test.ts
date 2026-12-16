@@ -6,14 +6,15 @@
 // what it carries of the loader's rows, and the camera's lines.
 
 import { describe, expect, test } from "vitest";
-import { defaultDebugSettings, type DebugSettings } from "../../configuration/view-settings.ts";
+import { type DebugSettings } from "../../configuration/view-settings.ts";
 import { DebugOverlayHUDContentRequest } from "../../render/debug/debug-overlay-hud-snapshot-store.ts";
 import { makePlaceTile } from "../../tile/placement/place-tile.ts";
 import { flatRingBand } from "../../tile/visibility/flat-ring-rules.ts";
 import { DebugOverlayHUDSnapshot, type DebugOverlayTileLoadingStatus } from "./debug-overlay-hud-snapshot.ts";
 import { makeDebugFrameReport } from "./testing/debug-frame-report-fixture.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
-const panelOn: DebugSettings = { ...defaultDebugSettings, enableDebugPanel: true };
+const panelOn: DebugSettings = { ...daySettings.data.debug, enableDebugPanel: true };
 
 interface Row {
   readonly tile: string;
@@ -26,7 +27,7 @@ const ready: DebugOverlayTileLoadingStatus<Row> = { lines: ["requested 1"], tile
 describe("DebugOverlayHUDSnapshot", () => {
   test("there is no snapshot with the panel off", () => {
     expect(
-      DebugOverlayHUDSnapshot.make({ settings: defaultDebugSettings, zoom: 4, latitude: 55, longitude: 37, cameraDebugLines: [], diagnostics: undefined }),
+      DebugOverlayHUDSnapshot.make({ settings: daySettings.data.debug, zoom: 4, latitude: 55, longitude: 37, cameraDebugLines: [], diagnostics: undefined }),
     ).toBeUndefined();
   });
 
@@ -148,6 +149,6 @@ describe("DebugOverlayHUDSnapshot", () => {
     expect(snapshot.diagnosticsLines).toEqual([]);
     expect(snapshot.tileCoverage).toBeUndefined();
     expect(snapshot.tileLoadingStatusTiles).toEqual([]);
-    expect(DebugOverlayHUDSnapshot.fromFrame<Row>(defaultDebugSettings, report, ready)).toBeUndefined();
+    expect(DebugOverlayHUDSnapshot.fromFrame<Row>(daySettings.data.debug, report, ready)).toBeUndefined();
   });
 });

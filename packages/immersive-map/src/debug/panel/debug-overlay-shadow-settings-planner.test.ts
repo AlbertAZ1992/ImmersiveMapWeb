@@ -5,11 +5,10 @@
 // the map size ladder, the graphs' axes and the titles.
 
 import { describe, expect, test } from "vitest";
-import { defaultShadowSettings } from "../../configuration/scene-settings.ts";
-import { zoomCurve, zoomCurveStops } from "../../configuration/zoom-curve.ts";
+import { zoomCurve, zoomCurveStops, zoomCurveValue } from "../../configuration/zoom-curve.ts";
 import { ShadowFrameStateResolver } from "../../shadows/shadow-frame-state-resolver.ts";
-import { defaultHillshade } from "../../style/theme.ts";
 import { DebugOverlayShadowSettingsPlanner as Planner } from "./debug-overlay-shadow-settings-planner.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 const contains = (range: { readonly lowerBound: number; readonly upperBound: number }, value: number) =>
   value >= range.lowerBound && value <= range.upperBound;
@@ -46,73 +45,72 @@ describe("the shadow group's map size ladder", () => {
 
   /** Opening the panel must not itself change the map. */
   test("the shipping default is on the ladder", () => {
-    const resolution = defaultShadowSettings.mapResolution;
+    const resolution = daySettings.data.scene.shadows.mapResolution;
     expect(Planner.mapResolution(Planner.mapResolutionIndex(resolution))).toBe(resolution);
   });
 
   test("the segment edit sets the ladder's step", () => {
-    expect(Planner.withMapResolutionIndex(defaultShadowSettings, 1).mapResolution).toBe(1024);
+    expect(Planner.withMapResolutionIndex(daySettings.data.scene.shadows, 1).mapResolution).toBe(1024);
   });
 });
 
 describe("the shadow group's graphs", () => {
-  /** The coverage graphs span the resolver's whole clamp, in decades and geometric between the stops, and every shipping stop is on them. */
-  test("the coverage graphs span the resolver's clamp and the defaults", () => {
+  /** The coverage graphs span the resolver's whole clamp, in decades, and every shipping stop is on them. */
+  test("the coverage graphs span the resolver's clamp and the day's values", () => {
     const axes = Planner.coverageAxes;
     const [lower, upper] = ShadowFrameStateResolver.coverageMetersRange;
     expect(axes.valueRange).toEqual({ lowerBound: lower, upperBound: upper });
     expect(axes.isLogarithmic).toBe(true);
-    expect(axes.interpolation).toBe("geometric");
-    for (const stop of [...zoomCurveStops(defaultShadowSettings.nearCoverageMeters), ...zoomCurveStops(defaultShadowSettings.farCoverageMeters)]) {
+    for (const stop of [...zoomCurveStops(daySettings.data.scene.shadows.nearCoverageMeters), ...zoomCurveStops(daySettings.data.scene.shadows.farCoverageMeters)]) {
       expect(contains(axes.valueRange, stop.value)).toBe(true);
       expect(contains(axes.zoomRange, stop.zoom)).toBe(true);
     }
-    for (const stop of zoomCurveStops(defaultShadowSettings.strength)) {
+    for (const stop of zoomCurveStops(daySettings.data.scene.shadows.strength)) {
       expect(contains(Planner.strengthAxes.valueRange, stop.value)).toBe(true);
     }
-    for (const stop of [...zoomCurveStops(defaultHillshade.fadeStartMeters), ...zoomCurveStops(defaultHillshade.fadeEndMeters)]) {
+    for (const stop of [...zoomCurveStops(daySettings.data.mapStyle.theme.hillshade.fadeStartMeters), ...zoomCurveStops(daySettings.data.mapStyle.theme.hillshade.fadeEndMeters)]) {
       expect(contains(Planner.hillshadeFadeAxes.valueRange, stop.value)).toBe(true);
     }
   });
 
   /** The titles read the curves at the camera's zoom as the resolver does: between the stops geometrically. */
   test("the graph titles read the curves at the camera's zoom", () => {
-    const shadows = defaultShadowSettings;
+    const shadows = daySettings.data.scene.shadows;
     expect(Planner.strengthTitle(shadows.strength, 15)).toBe("Strength 0.22");
     expect(Planner.strengthTitle(shadows.strength, 12)).toBe("Strength 0 (off at this zoom)");
     expect(Planner.nearCoverageTitle(shadows.nearCoverageMeters, 14)).toBe("Near coverage 6 km");
     expect(Planner.nearCoverageTitle(shadows.nearCoverageMeters, 15)).toBe("Near coverage 3 km");
     expect(Planner.farCoverageTitle(shadows.farCoverageMeters, shadows.nearCoverageMeters, 18)).toBe("Far coverage 1.5 km");
     expect(Planner.farCoverageTitle(zoomCurve(3500), zoomCurve(3000), 16)).toBe("Far coverage 3.5 km (off, under the near)");
-    expect(Planner.hillshadeFadeStartTitle(defaultHillshade.fadeStartMeters, 14)).toBe("Hillshade from 4 km");
-    expect(Planner.hillshadeFadeEndTitle(defaultHillshade.fadeEndMeters, 18)).toBe("Hillshade to 500 m");
+    expect(Planner.hillshadeFadeStartTitle(daySettings.data.mapStyle.theme.hillshade.fadeStartMeters, 14)).toBe("Hillshade from 4 km");
+    expect(Planner.hillshadeFadeEndTitle(daySettings.data.mapStyle.theme.hillshade.fadeEndMeters, 18)).toBe("Hillshade to 500 m");
   });
 
   test("a graph's edit replaces its curve alone", () => {
-    const edited = Planner.withCurve(defaultShadowSettings, "nearCoverageMeters", zoomCurve(800));
+    const edited = Planner.withCurve(daySettings.data.scene.shadows, "nearCoverageMeters", zoomCurve(800));
     expect(edited.nearCoverageMeters).toEqual(zoomCurve(800));
-    expect(edited.farCoverageMeters).toBe(defaultShadowSettings.farCoverageMeters);
+    expect(edited.farCoverageMeters).toBe(daySettings.data.scene.shadows.farCoverageMeters);
   });
 });
 
 describe("the shadow group's sliders", () => {
   /** A slider must reach every value the setting accepts and none it does not, or it reports a number the renderer is not using. */
-  test("the sliders match the resolver's clamps and hold the defaults", () => {
+  test("the sliders match the resolver's clamps and hold the day's values", () => {
     expect(Planner.normalOffsetRange).toEqual({
       lowerBound: ShadowFrameStateResolver.normalOffsetTexelsRange[0],
       upperBound: ShadowFrameStateResolver.normalOffsetTexelsRange[1],
     });
-    expect(contains(Planner.normalOffsetRange, defaultShadowSettings.normalOffsetTexels)).toBe(true);
+    expect(contains(Planner.normalOffsetRange, daySettings.data.scene.shadows.normalOffsetTexels)).toBe(true);
     expect(Planner.casterHeightRange).toEqual({
       lowerBound: ShadowFrameStateResolver.maxCasterHeightRange[0],
       upperBound: ShadowFrameStateResolver.maxCasterHeightRange[1],
     });
-    expect(contains(Planner.casterHeightRange, defaultShadowSettings.maxCasterHeightMeters)).toBe(true);
+    expect(contains(Planner.casterHeightRange, daySettings.data.scene.shadows.maxCasterHeightMeters)).toBe(true);
     expect(Planner.softnessRange).toEqual({
       lowerBound: ShadowFrameStateResolver.softnessRange[0],
       upperBound: ShadowFrameStateResolver.softnessRange[1],
     });
-    expect(contains(Planner.softnessRange, defaultShadowSettings.softness)).toBe(true);
+    expect(contains(Planner.softnessRange, zoomCurveValue(daySettings.data.scene.shadows.softness, 16))).toBe(true);
   });
 
   test("the titles carry the value", () => {
@@ -126,9 +124,9 @@ describe("the shadow group's sliders", () => {
   test("the hillshade's amounts go out to a hundredth, inside 0 to 1", () => {
     expect(Planner.hillshadeAmounts(0.764, 0.333, 1.2)).toEqual({ intensity: 0.76, shadow: 0.33, highlight: 1 });
     expect(Planner.hillshadeIntensityTitle(0.76)).toBe("Hillshade intensity 0.76");
-    expect(Planner.hillshadeFadeOfStyle(defaultHillshade)).toEqual({
-      startMeters: defaultHillshade.fadeStartMeters,
-      endMeters: defaultHillshade.fadeEndMeters,
+    expect(Planner.hillshadeFadeOfStyle(daySettings.data.mapStyle.theme.hillshade)).toEqual({
+      startMeters: daySettings.data.mapStyle.theme.hillshade.fadeStartMeters,
+      endMeters: daySettings.data.mapStyle.theme.hillshade.fadeEndMeters,
     });
   });
 });

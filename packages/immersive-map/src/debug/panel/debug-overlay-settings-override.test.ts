@@ -7,19 +7,13 @@
 
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
-import {
-  atmosphereSettings,
-  fogSettings,
-  globeLightSettings,
-  groundFogSettings,
-  shadowSettings,
-} from "../../configuration/scene-settings.ts";
 import { zoomCurve } from "../../configuration/zoom-curve.ts";
 import { DebugOverlaySettingsOverride } from "./debug-overlay-settings-override.ts";
 import { DebugOverlaySunAngles } from "./debug-overlay-sun-angles.ts";
+import { atmosphereSettings, daySettings, fogSettings, globeLightSettings, groundFogSettings, shadowSettings } from "../../testing/day-settings.ts";
 
 function settingsWithDebugPanel(isEnabled: boolean): ImmersiveMapSettings {
-  return ImmersiveMapSettings.default.debugPanel(isEnabled);
+  return daySettings.debugPanel(isEnabled);
 }
 
 describe("DebugOverlaySettingsOverride", () => {
@@ -103,7 +97,7 @@ describe("DebugOverlaySettingsOverride", () => {
 
   /** The reset puts the app's own airs back, known from the settings the app sent rather than the panel's requests. */
   test("the air's reset brings the app's airs back", () => {
-    const app = ImmersiveMapSettings.default.debugPanel().groundFog({ heightMeters: 90 });
+    const app = daySettings.debugPanel(true).groundFog({ heightMeters: 90 });
     const known = DebugOverlaySettingsOverride.appGroundFog(undefined, DebugOverlaySettingsOverride.empty, app);
     expect(known?.groundFog).toBe(app.scene.groundFog);
 

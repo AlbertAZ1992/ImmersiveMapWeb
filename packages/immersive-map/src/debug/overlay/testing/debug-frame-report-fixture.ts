@@ -4,12 +4,12 @@
 import { ImmersiveMapCameraState } from "../../../camera/immersive-map-camera-state.ts";
 import { RenderCamera } from "../../../camera/render-camera.ts";
 import { RenderCameraPoseResolver } from "../../../camera/render-camera-pose-resolver.ts";
-import { defaultPresentationSettings } from "../../../configuration/presentation-settings.ts";
 import { GeoScreenProjectionFrameConstants } from "../../../geo/geo-screen-projection-math.ts";
 import { ImmersiveMapProjection } from "../../../geo/immersive-map-projection.ts";
 import { PresentationStateResolver } from "../../../presentation/presentation-state-resolver.ts";
 import type { DebugFrameReport } from "../../../render/debug/debug-frame-report.ts";
 import type { PlaceTile, ResidentTile } from "../../../tile/placement/place-tile.ts";
+import { daySettings } from "../../../testing/day-settings.ts";
 
 /** A camera looking at a point: latitude and longitude in degrees, bearing and pitch in radians. */
 export interface DebugFrameFixtureCamera {
@@ -35,7 +35,7 @@ export function makeDebugFrameReport(
 ): DebugFrameReport {
   const center = ImmersiveMapProjection.worldMercator((camera.latitude * Math.PI) / 180, (camera.longitude * Math.PI) / 180);
   const cameraState = ImmersiveMapCameraState.make(center, camera.zoom, camera.bearing ?? 0, camera.pitch ?? 0);
-  const presentation = PresentationStateResolver.resolve(cameraState, defaultPresentationSettings);
+  const presentation = PresentationStateResolver.resolve(cameraState, daySettings.data.presentation);
   const renderCamera = new RenderCamera();
   renderCamera.recalculateProjection(drawWidth / drawHeight);
   new RenderCameraPoseResolver().updateIfNeeded(renderCamera, cameraState, presentation.presentationState.transition);

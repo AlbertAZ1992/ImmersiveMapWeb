@@ -14,6 +14,8 @@ pub mod coverage;
 pub mod glyph_atlas;
 pub mod pins;
 pub mod planner;
+pub mod retry;
+pub mod palette;
 pub mod road_labels;
 pub mod tile_grid;
 

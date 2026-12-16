@@ -12,9 +12,10 @@
  * the Swift host decides.
  *
  * ```ts
- * const map = await ImmersiveMap.create({ container, camera: { city: "paris", zoom: 15 } });
+ * const map = await ImmersiveMap.create({ container, settings: dayStyleFile, camera: { city: "paris", zoom: 15 } });
  * map.camera.fly(ImmersiveMapCameraPosition.make(48.8584, 2.2945, 16));
- * map.setSettings((settings) => settings.night());
+ * map.setSettings(nightStyleFile);
+ * map.setSettings((settings) => settings.shadows({ strength: 0.6 }));
  * map.onFrame((frame) => console.log(frame.cpuMilliseconds));
  * ```
  *
@@ -23,7 +24,7 @@
  */
 
 import type { ImmersiveMapCameraPosition } from "../camera/immersive-map-camera-position.ts";
-import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
+import { ImmersiveMapSettings, type ImmersiveMapSettingsSource } from "../configuration/immersive-map-settings.ts";
 import { planSettingsApplication } from "../configuration/settings-application-planner.ts";
 import { ImmersiveMapAnnotations } from "../annotations/immersive-map-annotations.ts";
 import type { ImmersiveMapTourVideoRecorder } from "../export/immersive-map-tour-video-recorder.ts";
@@ -43,8 +44,10 @@ import type { ImmersiveMapTerrainSurroundings } from "../tile/relief/lifts/terra
 import { ImmersiveMapCameraController } from "./camera/immersive-map-camera-controller.ts";
 import { ImmersiveMapDebugRuntimeSlot, type ImmersiveMapDebugPanel } from "./immersive-map-debug-panel.ts";
 import { ImmersiveMapRenderer, type ImmersiveMapOptions as ImmersiveMapRendererAppOptions, type TileLoadedEvent } from "./immersive-map.ts";
+import { stylesPrepareAlike } from "../tile/palette/tile-palette.ts";
 import { resolveSettingsRebuild } from "./immersive-map-settings-rebuild.ts";
 import { LoadingIndicator } from "./loading-indicator.ts";
+import { showStyleFileFailure } from "./style-file-failure.ts";
 import { DeviceRecovery, type ImmersiveMapDeviceLostEvent } from "./device-recovery.ts";
 import type { FrameEvent, MapView } from "./immersive-map-view.ts";
 
@@ -128,11 +131,20 @@ export class ImmersiveMap {
    * which it does before any tile has loaded. The sky and the globe's shape
    * are on the screen then, the camera, the pins and the layers take
    * commands, and the tiles and the names arrive as they load (`ready`).
-   * Rejects when the map cannot draw at all: no WebGPU, or a file of the
-   * package that did not load.
+   * Rejects when the map cannot draw at all: no WebGPU, a file of the
+   * package that did not load, or a style file that cannot be read (a
+   * `StyleFileError`). A map has no settings but its style file's, so with
+   * a file that cannot be read the container shows the error in the map's
+   * place.
    */
   static async create(options: ImmersiveMapOptions): Promise<ImmersiveMap> {
-    let settings = options.settings ?? ImmersiveMapSettings.default;
+    let settings: ImmersiveMapSettings;
+    try {
+      settings = ImmersiveMapSettings.of(options.settings);
+    } catch (error) {
+      showStyleFileFailure(options.container, error);
+      throw error;
+    }
     if (options.url !== undefined) settings = settings.tileArchive(options.url, settings.tiles.network.tileRequestHeaders);
     // Giving a panel switches it on, as the Swift `debugPanel(_:)` modifier does.
     if (options.debugPanel !== undefined) settings = settings.debugPanel(true, { zoomBadge: options.debugZoomBadge });
@@ -262,16 +274,18 @@ export class ImmersiveMap {
   }
 
   /**
-   * Applies new settings, a value or a change to the current ones
-   * (`map.setSettings((s) => s.night())`), as the Swift host applies its
-   * settings: the planner (`planSettingsApplication`) decides, and the map
+   * Applies new settings: a value, another style file's bytes
+   * (`map.setSettings(nightStyleFile)`), or a change to the current ones
+   * (`map.setSettings((s) => s.shadows({ strength: 0.6 }))`), as the Swift
+   * host applies its settings. A style file that cannot be read throws its
+   * `StyleFileError`, and the map keeps the settings it has. The planner (`planSettingsApplication`) decides, and the map
    * takes them in place on its next frame, builds its tiles again (the
    * style, the parse, the cache, the overview), or builds its renderer
    * again (the labels, the pins, the archive, MSAA), the camera kept where
    * it is. Resolves once the settings are drawn by.
    */
-  setSettings(settings: ImmersiveMapSettings | ((current: ImmersiveMapSettings) => ImmersiveMapSettings)): Promise<void> {
-    const next = typeof settings === "function" ? settings(this.currentSettings) : settings;
+  setSettings(settings: ImmersiveMapSettingsSource | ((current: ImmersiveMapSettings) => ImmersiveMapSettings)): Promise<void> {
+    const next = typeof settings === "function" ? settings(this.currentSettings) : ImmersiveMapSettings.of(settings);
     return this.applySettings(next);
   }
 
@@ -288,7 +302,7 @@ export class ImmersiveMap {
     if (this.recreation !== null) return this.recreation;
     const renderer = this.renderer;
     if (renderer === null) return Promise.resolve();
-    const rebuild = resolveSettingsRebuild(renderer.settings, settings, planSettingsApplication(renderer.settings, settings));
+    const rebuild = resolveSettingsRebuild(renderer.settings, settings, planSettingsApplication(renderer.settings, settings, stylesPrepareAlike));
     switch (rebuild) {
       case "none":
         return Promise.resolve();

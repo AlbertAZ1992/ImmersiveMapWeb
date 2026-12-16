@@ -216,6 +216,53 @@ describe("TileLoader", () => {
     expect(clock.live.length).toBe(0);
   });
 
+  test("the network's return asks at once for the tiles that failed without it", async () => {
+    const pipeline = new ControlledPipeline();
+    const clock = new Clock();
+    const loader = makeLoader(pipeline, {}, clock);
+    let frames = 0;
+    loader.onFrameNeeded = () => frames++;
+    // Offline: the tile fails again and again, and its backoff grows.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      loader.request([tile(1)]);
+      pipeline.completeDownload(tile(1), { ok: false, failure: network });
+      await flush();
+      clock.t += defaultRetryPolicy.maxBackoff;
+    }
+    loader.request([tile(1)]);
+    pipeline.completeDownload(tile(1), { ok: false, failure: network });
+    await flush();
+    const started = pipeline.started(tile(1));
+    // Inside the backoff a frame asks for nothing.
+    clock.t += 1;
+    loader.request([tile(1)]);
+    expect(pipeline.started(tile(1))).toBe(started);
+    loader.networkDidReturn();
+    expect(frames).toBe(1);
+    loader.request([tile(1)]);
+    expect(pipeline.started(tile(1))).toBe(started + 1);
+    // Nothing waits on the network twice.
+    loader.networkDidReturn();
+    expect(frames).toBe(1);
+  });
+
+  test("the network's return leaves the pause after a server's answer", async () => {
+    const pipeline = new ControlledPipeline();
+    const clock = new Clock();
+    const loader = makeLoader(pipeline, {}, clock);
+    let frames = 0;
+    loader.onFrameNeeded = () => frames++;
+    loader.request([tile(1)]);
+    pipeline.completeDownload(tile(1), { ok: false, failure: { kind: "forbidden" } });
+    await flush();
+    const started = pipeline.started(tile(1));
+    loader.networkDidReturn();
+    expect(frames).toBe(0);
+    clock.t += 1;
+    loader.request([tile(1)]);
+    expect(pipeline.started(tile(1))).toBe(started);
+  });
+
   test("an expired retry window does not mask future windows on re-arm", async () => {
     const pipeline = new ControlledPipeline();
     const clock = new Clock();

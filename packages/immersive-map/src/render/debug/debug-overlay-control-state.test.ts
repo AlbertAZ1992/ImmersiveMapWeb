@@ -5,11 +5,11 @@
 // reach the snapshot, and which of them open the overlay pass.
 
 import { describe, expect, test } from "vitest";
-import { defaultDebugSettings } from "../../configuration/view-settings.ts";
 import { DebugOverlayControlState, RenderDebugOverlayPolicy } from "./debug-overlay-control-state.ts";
 import { DebugTileGridDensity } from "./debug-tile-grid-density.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
-const panelOn = { ...defaultDebugSettings, enableDebugPanel: true };
+const panelOn = { ...daySettings.data.debug, enableDebugPanel: true };
 
 describe("DebugOverlayControlState", () => {
   test("the road label tiles toggle reaches the snapshot", () => {
@@ -79,7 +79,7 @@ describe("DebugOverlayControlState", () => {
     const controls = new DebugOverlayControlState();
     expect(RenderDebugOverlayPolicy.shouldEncode(panelOn, controls.snapshot())).toBe(false);
     controls.setAxesEnabled(true);
-    expect(RenderDebugOverlayPolicy.shouldEncode(defaultDebugSettings, controls.snapshot())).toBe(false);
+    expect(RenderDebugOverlayPolicy.shouldEncode(daySettings.data.debug, controls.snapshot())).toBe(false);
   });
 
   test("a snapshot is reused until a setter changes it", () => {

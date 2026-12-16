@@ -6,8 +6,7 @@
 // texels, a terrain source whose answers the test hands out, and a clock the
 // test moves. Imported by the relief's tests only.
 
-import { defaultTileSettings, resolvedMaximumZoomLevel, type GroundReliefSettings } from "../../../configuration/tile-settings.ts";
-import { defaultTerrainOcclusion } from "../../../style/theme.ts";
+import { resolvedMaximumZoomLevel, type GroundReliefSettings } from "../../../configuration/tile-settings.ts";
 import { type Tile, tileKey } from "../../tile.ts";
 import { GroundReliefFrameState } from "../frame/ground-relief-frame-state.ts";
 import { GroundReliefOcclusionKey } from "../store/ground-relief-occlusion.ts";
@@ -15,6 +14,7 @@ import { GroundReliefStore, type GroundReliefTextures } from "../store/ground-re
 import type { GroundReliefTerrainResponse, GroundReliefTerrainSource } from "../store/ground-relief-terrain-source.ts";
 import type { ReliefTexture } from "../store/ground-relief-tile.ts";
 import { halfBitsToFloat, halves } from "../store/half-float.ts";
+import { daySettings } from "../../../testing/day-settings.ts";
 
 /** A texture of the fakes: its texels kept as the GPU would hold them. */
 export interface FakeReliefTexture extends ReliefTexture {
@@ -135,11 +135,12 @@ export function makeTestRelief(
   const source = new FakeTerrainSource(answer);
   const textures = new FakeReliefTextures();
   const clock = options.clock ?? new FakeClock();
-  const store = new GroundReliefStore(settings, source, textures, GroundReliefOcclusionKey.ofStyle(defaultTerrainOcclusion), clock.now);
+  const store = new GroundReliefStore(settings, source, textures, GroundReliefOcclusionKey.ofStyle(daySettings.data.mapStyle.theme.terrainOcclusion), clock.now);
   // The occlusion's spread over frames runs at once.
   store.schedule = (step) => step();
-  const deepest = options.deepestTileZoom ?? resolvedMaximumZoomLevel(defaultTileSettings.coverage);
-  const state = new GroundReliefFrameState(store, settings, deepest);
+  const deepest = options.deepestTileZoom ?? resolvedMaximumZoomLevel(daySettings.data.tiles);
+  const theme = daySettings.data.mapStyle.theme;
+  const state = new GroundReliefFrameState(store, settings, deepest, theme.hillshade, theme.terrainOcclusion);
   return { state, store, source, textures, clock };
 }
 

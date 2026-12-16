@@ -48,16 +48,21 @@ describe("rasterBakeSignature", () => {
 
   test("equal fade steps give equal signatures, a moved step another", () => {
     const runs = [run([5, 6]), run([0, 0])];
-    expect(rasterBakeSignature(runs, 5.5)).toBe(rasterBakeSignature(runs, 5.5 + 0.2 / 64));
-    expect(rasterBakeSignature(runs, 5.5)).not.toBe(rasterBakeSignature(runs, 5.5 + 1 / 64));
+    expect(rasterBakeSignature(runs, 5.5, 0)).toBe(rasterBakeSignature(runs, 5.5 + 0.2 / 64, 0));
+    expect(rasterBakeSignature(runs, 5.5, 0)).not.toBe(rasterBakeSignature(runs, 5.5 + 1 / 64, 0));
     // Past the fade every zoom draws the same texture.
-    expect(rasterBakeSignature(runs, 7)).toBe(rasterBakeSignature(runs, 12));
+    expect(rasterBakeSignature(runs, 7, 0)).toBe(rasterBakeSignature(runs, 12, 0));
   });
 
   test("the line runs are never in a texture", () => {
     const fills = [run([0, 0])];
     const withLines = [...fills, run([5, 6], GroundStyleRunFlag.linesClass)];
-    expect(rasterBakeSignature(withLines, 5.2)).toBe(rasterBakeSignature(fills, 5.2));
-    expect(rasterBakeSignature(withLines, 5.2)).toBe(rasterBakeSignature(withLines, 5.8));
+    expect(rasterBakeSignature(withLines, 5.2, 0)).toBe(rasterBakeSignature(fills, 5.2, 0));
+    expect(rasterBakeSignature(withLines, 5.2, 0)).toBe(rasterBakeSignature(withLines, 5.8, 0));
+  });
+
+  test("another palette draws the texture again", () => {
+    const runs = [run([0, 0])];
+    expect(rasterBakeSignature(runs, 5, 1)).not.toBe(rasterBakeSignature(runs, 5, 2));
   });
 });

@@ -6,7 +6,6 @@
 // of the caster part of `ShadowPassGateResolverTests`.
 
 import { describe, expect, test } from "vitest";
-import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import type { SceneSettings } from "../configuration/scene-settings.ts";
 import { type ImmersiveMapZoomCurve, zoomCurve } from "../configuration/zoom-curve.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
@@ -16,6 +15,7 @@ import type { ShadowCascadeSlot } from "./shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "./shadow-frame-state.ts";
 import { ShadowMapReuseController } from "./shadow-map-reuse-controller.ts";
 import type { GroundReliefShadowSignature } from "../tile/relief/frame/ground-relief-frame.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 const equatorCenter: Vec2 = [0.5, 0.5];
 const renderMapSize = 2.0 * Math.PI * 0.14 * 2 ** 16;
@@ -26,7 +26,7 @@ const unitsPerMeter = ImmersiveMapProjection.worldUnitsPerMeter(0, renderMapSize
 
 const coverage = (cameraDistances: number): ImmersiveMapZoomCurve => zoomCurve((cameraDistances * Math.hypot(...baseEye)) / unitsPerMeter);
 
-function sceneWith(near: number, far: number, base: SceneSettings = ImmersiveMapSettings.default.scene): SceneSettings {
+function sceneWith(near: number, far: number, base: SceneSettings = daySettings.scene): SceneSettings {
   return { ...base, shadows: { ...base.shadows, nearCoverageMeters: coverage(near), farCoverageMeters: coverage(far) } };
 }
 const scene = sceneWith(3, 12);

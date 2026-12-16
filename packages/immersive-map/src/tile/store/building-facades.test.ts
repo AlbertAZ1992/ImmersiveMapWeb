@@ -16,7 +16,7 @@ function tile(width: 2 | 4) {
     spans: [
       { byteOffset: 0, byteCount: 72, elementCount: 6 },
       { byteOffset: 256, byteCount: width * 6, elementCount: 6, indexWidth: width },
-      { byteOffset: 512, byteCount: 16, elementCount: 1 },
+      { byteOffset: 512, byteCount: 8, elementCount: 1 },
     ],
   } as unknown as TileArenaMeta;
   const Type = width === 2 ? Uint16Array : Uint32Array;
@@ -36,7 +36,7 @@ function records({ arena, meta }: ReturnType<typeof tile>) {
   expect(offset % 256).toBe(0);
   const result = new ArrayBuffer(offset + byteCount);
   writeFacades(result, arena, meta, layout);
-  expect(new Uint8Array(result, offset, 16)).toEqual(new Uint8Array(arena, 512));
+  expect(new Uint8Array(result, offset, 8)).toEqual(new Uint8Array(arena, 512, 8));
   return new Float32Array(result, offset + 16);
 }
 

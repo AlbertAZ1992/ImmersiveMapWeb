@@ -4,13 +4,13 @@
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraPosition } from "../../camera/immersive-map-camera-position.ts";
 import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
-import { defaultRenderLoopSettings } from "../../configuration/view-settings.ts";
 import type { Vec2 } from "../../math/vec.ts";
 import { ImmersiveMapCameraController } from "../camera/immersive-map-camera-controller.ts";
 import { createImmersiveMapCameraRuntimes } from "../camera/immersive-map-camera-runtimes.ts";
 import { ControlZones } from "../control-zone/control-zones.ts";
 import { RenderLoopDriver } from "../render-loop-pacing.ts";
 import { type GestureTimers, MapGestureController, wheelZoomDelta } from "./map-gesture-controller.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 const width = 400;
 const height = 300;
@@ -35,15 +35,15 @@ function makeMap(
     },
   };
   const render = new RenderLoopDriver({
-    configuration: defaultRenderLoopSettings,
+    configuration: daySettings.data.renderLoop,
     renderFrame: () => true,
     scheduler: { requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined },
     now: () => time,
   });
   const camera = new ImmersiveMapCameraController();
-  const zones = new ControlZones(ImmersiveMapSettings.default.camera.controlZones);
+  const zones = new ControlZones(daySettings.camera.controlZones);
   const runtimes = createImmersiveMapCameraRuntimes({
-    settings: extra.settings ?? ImmersiveMapSettings.default,
+    settings: extra.settings ?? daySettings,
     initialCameraPosition: cameraPosition,
     cameraController: camera,
     render,
@@ -174,7 +174,7 @@ describe("MapGestureController", () => {
     map.pointer("pointermove", 2, 200 + 50 * Math.cos(angle), 150 + 50 * Math.sin(angle));
     map.pointer("pointermove", 1, 200 - 50 * Math.cos(angle), 150 - 50 * Math.sin(angle));
     expect(map.interactionRuntime.isActive("mapRotation")).toBe(true);
-    const sensitivity = ImmersiveMapSettings.default.camera.rotationGestureSensitivity;
+    const sensitivity = daySettings.camera.rotationGestureSensitivity;
     expect(map.cameraRuntime.currentCameraState()!.bearing).toBeCloseTo(angle * sensitivity, 3);
     // A growing bearing turns the map clockwise on screen: the map turns with the fingers.
     expect(map.cameraRuntime.currentCameraState()!.bearing, "the map turns with the fingers").toBeGreaterThan(0);
@@ -369,7 +369,7 @@ describe("MapGestureController", () => {
   });
 
   test("with the double tap zoom off a tap reports at once and a second one counts", () => {
-    const map = makeMap(undefined, { settings: ImmersiveMapSettings.default.doubleTapZoom(false) });
+    const map = makeMap(undefined, { settings: daySettings.doubleTapZoom(false) });
     const zoom = map.cameraRuntime.currentCameraState()!.zoom;
     map.pointer("pointerdown", 1, 100, 100);
     map.pointer("pointerup", 1, 100, 100);
@@ -440,7 +440,7 @@ describe("MapGestureController", () => {
   });
 
   test("a mouse press within the tap tolerance is a click, past it a drag", () => {
-    const map = makeMap(undefined, { settings: ImmersiveMapSettings.default.doubleTapZoom(false).tapMovementTolerance(6) });
+    const map = makeMap(undefined, { settings: daySettings.doubleTapZoom(false).tapMovementTolerance(6) });
     const mouse = { pointerType: "mouse" };
     const centre = map.cameraRuntime.currentCameraState()!.centerWorldMercator;
     map.pointer("pointerdown", 1, 100, 100, mouse);

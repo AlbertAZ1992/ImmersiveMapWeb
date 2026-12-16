@@ -23,6 +23,11 @@ export function initFrameWasm(source?: BufferSource | URL | string): Promise<voi
   return ready;
 }
 
+/** Whether the module is loaded, so its functions can be called. */
+export function isFrameWasmReady(): boolean {
+  return initialised;
+}
+
 export function assertFrameWasm(): void {
   if (!initialised) throw new Error("the frame Wasm module is not loaded: await initFrameWasm() before the first frame");
 }

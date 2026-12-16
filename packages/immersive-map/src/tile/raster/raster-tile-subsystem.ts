@@ -99,7 +99,7 @@ export class RasterTileSubsystem implements RenderSubsystem {
 
   constructor(
     private readonly device: GPUDevice,
-    private readonly pipeline: RasterTilePipeline,
+    private pipeline: RasterTilePipeline,
     private readonly state: () => TileFrameState,
     /** The map's base colour (`ImmersiveMapBaseColors.map`): the ground of a texture under its fills. */
     private readonly mapBaseColor: () => Rgba,
@@ -108,16 +108,30 @@ export class RasterTileSubsystem implements RenderSubsystem {
   ) {
     this.grid = new RasterTileGridMeshes(device);
     this.textures = new RasterTextureCache(
-      (size) => new RasterTileTexture(device, pipeline, size),
+      (size) => new RasterTileTexture(device, this.pipeline, size),
       (texture) => texture.destroy(),
     );
+  }
+
+  /**
+   * Another pipeline in place of this one, once it is compiled: the raster
+   * tiles sampled by other settings (`RasterTilePipeline.resampled`), the
+   * textures drawn kept.
+   */
+  replacePipeline(pipeline: RasterTilePipeline): void {
+    this.pipeline = pipeline;
+  }
+
+  /** The pipeline the tiles draw with now. */
+  get currentPipeline(): RasterTilePipeline {
+    return this.pipeline;
   }
 
   /** The frame's raster sources, each with its texture as last drawn or one to draw into. */
   update(context: FrameContext): void {
     this.pendingBakes = [];
     const sources = rasterSources(this.state().placements);
-    const signatures = sources.map((s) => rasterBakeSignature(s.resident.gpu.ground.runs, context.planningZoom));
+    const signatures = sources.map((s) => rasterBakeSignature(s.resident.gpu.ground.runs, context.planningZoom, context.paletteRevision));
     const assignments = this.textures.assign(sources.map((source, i) => ({ key: source.key, resident: source.resident, size: source.size, signature: signatures[i]! })));
     this.sources = sources.map((source, i) => ({ source, texture: assignments[i]!.texture, signature: signatures[i]!, needsBake: assignments[i]!.needsBake }));
     // Out of the raster rings, the atlas goes with the textures.
@@ -206,7 +220,7 @@ export class RasterTileSubsystem implements RenderSubsystem {
     const floorLift = RasterTileSubsystem.backdropFloorLift(reliefFrame);
     for (const { source, texture } of this.sources) {
       const tile = source.resident.tile;
-      pass.setBindGroup(2, texture.bindGroup);
+      pass.setBindGroup(2, texture.bindGroup(this.pipeline));
       // The tile-priority value, the tile's zoom, tested equal to the planner's marks.
       pass.setStencilReference(TileSourceStencilPriority.reference(tile.z));
       for (const placement of source.placements) {
@@ -262,7 +276,7 @@ export class RasterTileSubsystem implements RenderSubsystem {
     let boundMesh: RasterTileGridMesh | undefined;
     for (const { source, texture } of this.sources) {
       const tile = source.resident.tile;
-      pass.setBindGroup(2, texture.bindGroup);
+      pass.setBindGroup(2, texture.bindGroup(this.pipeline));
       pass.setStencilReference(TileSourceStencilPriority.reference(tile.z));
       const mesh = this.grid.forTileZoom(tile.z);
       if (mesh !== boundMesh) {

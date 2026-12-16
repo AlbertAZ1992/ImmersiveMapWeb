@@ -10,8 +10,6 @@
 // crates/ground-relief's, the occlusion's bytes are the GPU module's.
 
 import { afterEach, describe, expect, test } from "vitest";
-import { groundReliefSettings } from "../../../configuration/tile-settings.ts";
-import { defaultTerrainOcclusion } from "../../../style/theme.ts";
 import { type Tile, tileKey, tileParentAt } from "../../tile.ts";
 import { flatRingBand } from "../../visibility/flat-ring-rules.ts";
 import { GroundReliefTileLift } from "../lifts/ground-relief-tile-lift.ts";
@@ -19,6 +17,7 @@ import { GroundReliefUniform } from "../frame/ground-relief-uniform.ts";
 import { type FakeAnswer, FakeClock, FakeReliefTextures, flatAnswer, loadUntil, makeTestRelief, type TestRelief } from "../testing/ground-relief-fakes.ts";
 import { GroundReliefLoadStates } from "./ground-relief-load-states.ts";
 import { halfBitsToFloat } from "./half-float.ts";
+import { daySettings, groundReliefSettings } from "../../../testing/day-settings.ts";
 
 function expectClose(actual: number | undefined, expected: number, accuracy: number, message?: string): void {
   expect(actual, message).toBeDefined();
@@ -351,7 +350,7 @@ describe("GroundReliefStore, the occlusion of the sky", () => {
     ground.store.schedule = (step) => frames.push(step);
     const computedBefore = ground.textures.occlusions.length;
     const releasedBefore = ground.textures.released.length;
-    ground.state.setOcclusion({ ...defaultTerrainOcclusion, radiusMeters: defaultTerrainOcclusion.radiusMeters / 2 }, false);
+    ground.state.setOcclusion({ ...daySettings.data.mapStyle.theme.terrainOcclusion, radiusMeters: daySettings.data.mapStyle.theme.terrainOcclusion.radiusMeters / 2 }, false);
     expect(ground.textures.occlusions.length - computedBefore, "the first frame's share").toBe(4);
     expect(ground.state.frame.statusSnapshot().occlusionComputedCount).toBe(4);
     expect(frames.length).toBe(1);

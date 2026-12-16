@@ -75,20 +75,22 @@ export class GroundReliefRuntime {
     const relief = settings.tiles.groundRelief;
     const theme = settings.data.mapStyle.theme;
     this.store = new GroundReliefStore(relief, source, textures, GroundReliefOcclusionKey.ofStyle(theme.terrainOcclusion));
-    this.state = new GroundReliefFrameState(this.store, relief, resolvedMaximumZoomLevel(settings.tiles.coverage), theme.hillshade, theme.terrainOcclusion);
+    this.state = new GroundReliefFrameState(this.store, relief, resolvedMaximumZoomLevel(settings.tiles), theme.hillshade, theme.terrainOcclusion);
     this.castsShadows = relief.castsShadows;
     this.surroundingsSettings = relief.surroundings;
   }
 
   /**
    * The settings a running map changes in place: the mountains' shadows,
-   * the surroundings' reading and the style's shading and occlusion. The
-   * rest of the relief is built with it.
+   * the surroundings' reading, the exaggeration, the collapse, the
+   * transition, the camera's clearance and the style's shading and
+   * occlusion. The rest of the relief is built with it.
    */
   applySettings(settings: ImmersiveMapSettings): void {
     const relief = settings.tiles.groundRelief;
     this.castsShadows = relief.castsShadows;
     this.surroundingsSettings = relief.surroundings;
+    this.state.apply(relief);
     const theme = settings.data.mapStyle.theme;
     this.state.setStyle(theme.hillshade, theme.terrainOcclusion);
   }

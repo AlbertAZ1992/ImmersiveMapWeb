@@ -5,35 +5,25 @@
 // classifies a settings change into the domains it touches. It describes
 // intent and performs no runtime side effect: no controllers mutating render,
 // tile, camera or UI state, no networking or secrets, no WebGPU, no tile
-// parsing or label decisions. Defaults here are safe to publish.
+// parsing or label decisions. It holds no value of a setting: every value is
+// a style file's (`ImmersiveMapSettings.fromStyleFile`).
 
-import { defaultMapStyle, nightMapStyle } from "../style/theme.ts";
 import type { ProtomapsBasemapMapStyle } from "../style/theme.ts";
 import { ImmersiveMapAttribution } from "./attribution.ts";
-import { defaultAttributionSettings } from "./attribution-settings.ts";
 import type { AttributionSettings } from "./attribution-settings.ts";
 import type { ImmersiveMapByteCount } from "./byte-count.ts";
-import { cameraBounds, controlZoneSettings, defaultCameraSettings, globeBearingLimit, globeUprightPull } from "./camera-settings.ts";
-import type { CameraBounds, CameraBoundsOptions, CameraSettings, GlobeBearingLimit, GlobeUprightPull } from "./camera-settings.ts";
+import { globeBearingLimit } from "./camera-settings.ts";
+import type { CameraBounds, CameraSettings, GlobeBearingLimit, GlobeUprightPull } from "./camera-settings.ts";
 import type { Vector3 } from "./color.ts";
 import { deepEqual, deepFreeze, mergeOptions } from "./deep.ts";
 import type { DeepMutable, Options } from "./deep.ts";
-import { LabelLanguage, defaultLabelSettings } from "./label-settings.ts";
+import { LabelLanguage } from "./label-settings.ts";
 import type { LabelSettings } from "./label-settings.ts";
-import { clampedModelDepthBias, defaultModelArchiveSettings, withModelArchiveOptions } from "./model-archive-settings.ts";
+import { clampedModelDepthBias, withModelArchiveOptions } from "./model-archive-settings.ts";
 import type { ModelArchiveSettings } from "./model-archive-settings.ts";
-import { defaultPinSettings } from "./pin-settings.ts";
 import type { PinSettings } from "./pin-settings.ts";
-import { defaultPresentationSettings } from "./presentation-settings.ts";
 import type { PresentationSettings } from "./presentation-settings.ts";
-import {
-  defaultExtrusionSettings,
-  defaultFogSettings,
-  defaultSceneSettings,
-  groundFogCurveFields,
-  nightFogSettings,
-  shadowCurveFields,
-} from "./scene-settings.ts";
+import { atmosphereCurveFields, globeLightCurveFields, groundFogCurveFields, shadowCurveFields } from "./scene-settings.ts";
 import type {
   AtmosphereSettings,
   FogSettings,
@@ -44,29 +34,25 @@ import type {
   ShadowSettings,
 } from "./scene-settings.ts";
 import type { ImmersiveMapTerrainSource } from "./terrain-source.ts";
-import { defaultTileSettings, groundReliefCredit, withTerrainSurroundings } from "./tile-settings.ts";
+import { groundReliefCredit, withTerrainSurroundings } from "./tile-settings.ts";
 import type { CacheSettings, GroundReliefSettings, TerrainSurroundingsSettings, TileSettings } from "./tile-settings.ts";
-import { defaultTileGridSettings, tileGridSettings } from "./tile-grid-settings.ts";
+import { tileGridSettings } from "./tile-grid-settings.ts";
 import type { TileGridSettings } from "./tile-grid-settings.ts";
 import { ImmersiveMapTilesService } from "./tiles-service.ts";
-import {
-  defaultControlsSettings,
-  defaultDebugSettings,
-  defaultPostProcessingSettings,
-  defaultRenderLoopSettings,
-  defaultViewReuseSettings,
-} from "./view-settings.ts";
 import type { ControlsSettings, DebugSettings, PostProcessingSettings, RenderLoopSettings, ViewReuseSettings } from "./view-settings.ts";
 import { zoomCurve } from "./zoom-curve.ts";
-import { decodeStyleFile, diffSettingsData, encodeStyleFile, mergeSettingsData } from "../style-file/codec.ts";
+import { decodeStyleFile, encodeStyleFile } from "../style-file/codec.ts";
+import type { StyleFileAsset } from "../style-file/codec.ts";
 import { immersiveMapVersion } from "../version.ts";
 import type { ZoomCurveInput } from "./zoom-curve.ts";
+import { ImmersiveMapStyleFileAssets } from "../style-file/assets.ts";
 
 /**
- * The map's whole configuration as plain data: what crosses to a Web
- * Worker by structured clone and to disk by JSON. An `ImmersiveMapSettings`
- * is this data with the modifiers on it, and `new ImmersiveMapSettings(data)`
- * (or `ImmersiveMapSettings.from(data)`) turns the data back into one.
+ * The map's whole configuration as plain data, every setting a style file
+ * holds, in its shape: what crosses to a Web Worker by structured clone and
+ * to disk by JSON. An `ImmersiveMapSettings` is this data with the
+ * modifiers on it, and `new ImmersiveMapSettings(data)` (or
+ * `ImmersiveMapSettings.from(data)`) turns the data back into one.
  */
 export interface ImmersiveMapSettingsData {
   readonly renderLoop: RenderLoopSettings;
@@ -85,10 +71,9 @@ export interface ImmersiveMapSettingsData {
   /** The controls drawn over the map, see `ControlsSettings`. */
   readonly controls: ControlsSettings;
   /**
-   * The archive the map loads building models from by tile, and how the
-   * models load and draw. The hosted archive by default
-   * (`ModelArchiveSettings.archiveURL`), null for none, and then no models.
-   * See `ModelArchiveSettings`.
+   * The archive the map loads building models from by tile
+   * (`ModelArchiveSettings.archiveURL`, null for none, and then no models),
+   * and how the models load and draw. See `ModelArchiveSettings`.
    */
   readonly modelArchive: ModelArchiveSettings;
   /**
@@ -122,7 +107,13 @@ export type GroundReliefOptions = Options<
 export type GroundFogOptions = Options<GroundFogSettings, GroundFogCurveField>;
 
 /** The options of the shadows' modifier (`ImmersiveMapSettings.shadows`). */
-export type ShadowOptions = Options<ShadowSettings, "strength" | "nearCoverageMeters" | "farCoverageMeters">;
+export type ShadowOptions = Options<ShadowSettings, keyof typeof shadowCurveFields>;
+
+/** The options of `atmosphereSettings(...)`. */
+export type AtmosphereOptions = Options<AtmosphereSettings, keyof typeof atmosphereCurveFields>;
+
+/** The options of `globeLight(...)`. */
+export type GlobeLightOptions = Options<GlobeLightSettings, keyof typeof globeLightCurveFields>;
 
 /** The options of `tileSettings`: whole tile groups, and the cache's fields one by one. */
 export type TileSettingsOptions = Options<TileSettings> & Options<CacheSettings>;
@@ -141,19 +132,23 @@ const curveField = (value: ZoomCurveInput) => zoomCurve(value);
 function normalized(data: ImmersiveMapSettingsData): ImmersiveMapSettingsData {
   const depthBias = clampedModelDepthBias(data.modelArchive.depthBias);
   const modelArchive = deepEqual(depthBias, data.modelArchive.depthBias) ? data.modelArchive : { ...data.modelArchive, depthBias };
-  // Settings written before the grid was a setting carry none: the defaults.
-  return deepFreeze({ ...data, modelArchive, tileGrid: data.tileGrid ?? defaultTileGridSettings });
+  return deepFreeze({ ...data, modelArchive });
 }
 
+/** What a map is given to draw by: settings, or the bytes of the style file they are made of. */
+export type ImmersiveMapSettingsSource = ImmersiveMapSettings | Uint8Array | ArrayBuffer;
+
 /**
- * The map's configuration: every tunable value of the map, each with a
- * default and a doc comment, in groups. A settings value is immutable, and
- * every modifier returns a new one with the values it is given and every
- * other one as configured:
+ * The map's configuration: every tunable value of the map, in groups. The
+ * values are a style file's, whole: the engine holds none of its own, and
+ * settings are made of a file alone (`fromStyleFile`), the day or the night
+ * the engine ships (`dayStyleFile`, `nightStyleFile`) or one made in the
+ * studio. A settings value is immutable, and every modifier returns a new
+ * one with the values the app's code gives over the file's and every other
+ * one as the file has it:
  *
  * ```ts
- * const settings = ImmersiveMapSettings.default
- *   .night()
+ * const settings = ImmersiveMapSettings.fromStyleFile(nightStyleFile)
  *   .shadows({ strength: 0.6 })
  *   .trees({ isEnabled: false });
  * ```
@@ -229,24 +224,16 @@ export class ImmersiveMapSettings {
     return this.data.tileGrid;
   }
 
-  /** The map's defaults: the hosted tiles and models, the built-in style, the globe at low zoom. */
-  static readonly default: ImmersiveMapSettings = new ImmersiveMapSettings({
-    renderLoop: defaultRenderLoopSettings,
-    camera: defaultCameraSettings,
-    presentation: defaultPresentationSettings,
-    mapStyle: defaultMapStyle,
-    tiles: defaultTileSettings,
-    labels: defaultLabelSettings,
-    scene: defaultSceneSettings,
-    pins: defaultPinSettings,
-    attribution: defaultAttributionSettings,
-    postProcessing: defaultPostProcessingSettings,
-    viewReuse: defaultViewReuseSettings,
-    debug: defaultDebugSettings,
-    controls: defaultControlsSettings,
-    modelArchive: defaultModelArchiveSettings,
-    tileGrid: defaultTileGridSettings,
-  });
+  /**
+   * The settings of what a map is given: the settings themselves, or those
+   * of a style file's bytes (`fromStyleFile`, with what it throws). Nothing
+   * given is an error: a map draws by a style file alone.
+   */
+  static of(source: ImmersiveMapSettingsSource): ImmersiveMapSettings {
+    if (source instanceof ImmersiveMapSettings) return source;
+    if (source instanceof Uint8Array || source instanceof ArrayBuffer) return ImmersiveMapSettings.fromStyleFile(source);
+    throw new TypeError("a map needs a style file: give `settings` the bytes of one (dayStyleFile, nightStyleFile) or settings made of one");
+  }
 
   /** The settings of plain data, or the settings themselves. */
   static from(data: ImmersiveMapSettingsData | ImmersiveMapSettings): ImmersiveMapSettings {
@@ -254,32 +241,34 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * The settings of an .imstyle file, the one file the studio
-   * (immersivemap.dev/studio/) makes: the settings it holds over the
-   * defaults. Throws a `StyleFileError` for bytes that are not a style file,
-   * a later layout, or values out of their range, each problem with its path.
+   * The settings of an .imstyle file: the day or the night the engine ships
+   * (`dayStyleFile`, `nightStyleFile`), or the one file the studio
+   * (immersivemap.dev/studio/) makes. The file holds every setting, and the
+   * settings are the file's and nothing else. Throws a `StyleFileError` for
+   * bytes that are not a style file, another layout, a file that leaves a
+   * setting out, or values out of their range, each problem with its path.
    *
    * ```ts
    * const response = await fetch("/styles/evening.imstyle");
    * const settings = ImmersiveMapSettings.fromStyleFile(await response.arrayBuffer());
    * ```
    *
-   * `readStyleFile` lays one over other settings and gives the assets too.
+   * `readStyleFile` gives what else the file holds, its assets too.
    */
   static fromStyleFile(bytes: Uint8Array | ArrayBuffer): ImmersiveMapSettings {
     const contents = decodeStyleFile(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
-    return new ImmersiveMapSettings(mergeSettingsData(ImmersiveMapSettings.default.data, contents.patch));
+    ImmersiveMapStyleFileAssets.store(contents.assets);
+    return new ImmersiveMapSettings(contents.settings as unknown as ImmersiveMapSettingsData);
   }
 
   /**
-   * The settings as an .imstyle file: those that differ from the defaults.
-   * Throws a `StyleFileError` for a value out of its range.
-   * `writeStyleFile` writes them over other settings, with assets.
+   * The settings as an .imstyle file: every one of them, with the assets
+   * given, those the settings name by their name in the file. Throws a
+   * `StyleFileError` for a value out of its range.
    */
-  toStyleFile(): Uint8Array {
-    return encodeStyleFile({ engineVersion: immersiveMapVersion, patch: diffSettingsData(ImmersiveMapSettings.default.data, this.data), assets: [] });
+  toStyleFile(assets: readonly StyleFileAsset[] = []): Uint8Array {
+    return encodeStyleFile({ engineVersion: immersiveMapVersion, settings: this.data as unknown as Readonly<Record<string, unknown>>, assets });
   }
-
 
   /** The settings as plain data (`data`). */
   toData(): ImmersiveMapSettingsData {
@@ -388,7 +377,7 @@ export class ImmersiveMapSettings {
   /**
    * Narrows how far a zoomed-out globe may rotate away from north: at zoom 0
    * at most `minimum` radians, opening linearly to the `bearingLimit` (or the
-   * half turn) at `unlockZoom`. Off by default, so the globe turns as freely
+   * half turn) at `unlockZoom`. Off in the day's file, so the globe turns as freely
    * as the flat map. Given a limit, or null to clear it, sets the window
    * whole.
    *
@@ -407,49 +396,56 @@ export class ImmersiveMapSettings {
 
   /**
    * Tunes the pull that keeps a zoomed-out globe upright, north up and seen
-   * from straight above. It is on by default. Across `zoomRange` (3 to 6
-   * unless given) the bearing and the pitch the camera may rest at close in,
-   * from the camera's own limits at the upper bound to upright at the lower
-   * bound and below it. A camera outside that is eased back, halving what is
-   * left every `halfLife` seconds (0.2 unless given): zooming out
-   * straightens the globe on the way, and a rotation past the allowed
-   * bearing springs back when the fingers let go. Null turns it off: the
-   * globe then keeps any bearing and pitch at every zoom.
+   * from straight above. Across `zoomRange` the bearing and the pitch the
+   * camera may rest at close in, from the camera's own limits at the upper
+   * bound to upright at the lower bound and below it. A camera outside that
+   * is eased back, halving what is left every `halfLife` seconds: zooming
+   * out straightens the globe on the way, and a rotation past the allowed
+   * bearing springs back when the fingers let go. An omitted value is left
+   * as configured, and where the settings have no pull both are given. Null
+   * turns it off: the globe then keeps any bearing and pitch at every zoom.
    *
    * ```ts
    * settings.globeUprightPull({ zoomRange: { lowerBound: 2, upperBound: 5 }, halfLife: 0.3 });
    * settings.globeUprightPull(null);
    * ```
    */
-  globeUprightPull(pull: Options<GlobeUprightPull> | null = {}): ImmersiveMapSettings {
-    return this.withCamera({ globeUprightPull: pull === null ? null : globeUprightPull(pull) });
+  globeUprightPull(pull: Options<GlobeUprightPull> | null): ImmersiveMapSettings {
+    if (pull === null) return this.withCamera({ globeUprightPull: null });
+    const current = this.data.camera.globeUprightPull;
+    const zoomRange = pull.zoomRange ?? current?.zoomRange;
+    const halfLife = pull.halfLife ?? current?.halfLife;
+    if (zoomRange === undefined || halfLife === undefined) {
+      throw new TypeError("globeUprightPull: the settings have no upright pull, so both zoomRange and halfLife are given");
+    }
+    return this.withCamera({ globeUprightPull: { zoomRange, halfLife } });
   }
 
   /**
    * Holds the camera to a geographic region while keeping the globe. Up to
-   * the lower bound of `pullZoomRange` (1 to 2 unless given) the whole world
-   * is open, so the zoomed-out globe turns freely. Across the range the area
-   * the map center belongs in closes in on the region along `pullCurve`
-   * (ease-in-out unless given), and from the upper bound it is the region
-   * itself. With the default elastic `edgeBehavior` the camera may leave the
-   * area, and a pull that grows with the distance draws it back all the
-   * time, during a gesture too. `CameraBoundsEdgeBehavior.hard` makes the
-   * edge a wall that gestures, camera commands and flights all stop at.
-   * Flights always land inside the area. A west longitude greater than the
-   * east one spans the antimeridian. Null clears the region: the whole
-   * world.
+   * the lower bound of `pullZoomRange` the whole world is open, so the
+   * zoomed-out globe turns freely. Across the range the area the map center
+   * belongs in closes in on the region along `pullCurve`, and from the upper
+   * bound it is the region itself. With an elastic `edgeBehavior` the camera
+   * may leave the area, and a pull that grows with the distance draws it
+   * back all the time, during a gesture too. `CameraBoundsEdgeBehavior.hard`
+   * makes the edge a wall that gestures, camera commands and flights all
+   * stop at. Flights always land inside the area. A west longitude greater
+   * than the east one spans the antimeridian. The bounds are given whole.
+   * Null clears the region: the whole world.
    *
    * ```ts
    * settings.cameraBounds({
    *   southWest: { latitude: 55.57, longitude: 37.36 },
    *   northEast: { latitude: 55.92, longitude: 37.86 },
-   *   pullCurve: PullCurve.make(0.2, 0.8, 0.4, 1),
-   *   edgeBehavior: CameraBoundsEdgeBehavior.elastic({ maximumStretch: 150, pullHalfLife: 0.3 }),
+   *   pullZoomRange: { lowerBound: 1, upperBound: 2 },
+   *   pullCurve: PullCurve.easeInOut,
+   *   edgeBehavior: CameraBoundsEdgeBehavior.elastic({ maximumStretch: 150, pullHalfLife: 0.3, pullProgression: 2 }),
    * });
    * ```
    */
-  cameraBounds(bounds: CameraBoundsOptions | CameraBounds | null): ImmersiveMapSettings {
-    return this.withCamera({ bounds: bounds === null ? null : cameraBounds(bounds) });
+  cameraBounds(bounds: CameraBounds | null): ImmersiveMapSettings {
+    return this.withCamera({ bounds });
   }
 
   /**
@@ -458,8 +454,8 @@ export class ImmersiveMapSettings {
    * two-finger vertical drag on touch input and to the tilt drag (right
    * button, or Alt-drag) with a mouse. Positive tilts as the fingers pull
    * down, negative inverts the drag so pulling up tilts instead, and zero
-   * leaves the drag without effect. The default is 2: half the view height
-   * covers the whole pitch range.
+   * leaves the drag without effect. At 2, half the view height covers the
+   * whole pitch range.
    */
   tiltGestureSensitivity(sensitivity: number): ImmersiveMapSettings {
     return this.withCamera({ tiltGestureSensitivity: sensitivity });
@@ -468,8 +464,8 @@ export class ImmersiveMapSettings {
   /**
    * The invisible one-thumb camera drag zones in the bottom corners:
    * dragging in the bottom leading corner tilts the camera, dragging in the
-   * bottom trailing one zooms. Both are on by default, and a zone not given
-   * here is on. A zone captures the drags that would otherwise pan the map
+   * bottom trailing one zooms. A zone not given here is left as configured.
+   * A zone captures the drags that would otherwise pan the map
    * there and nothing on screen announces it, so turn one off where the
    * corner holds the app's own controls. Touch input only. Wheel and
    * trackpad zoom are independent of these zones.
@@ -479,16 +475,17 @@ export class ImmersiveMapSettings {
    * settings.cameraControlZones({ pitch: false, zoom: false }); // neither
    * ```
    */
-  cameraControlZones(options: { readonly pitch?: boolean | undefined; readonly zoom?: boolean | undefined } = {}): ImmersiveMapSettings {
+  cameraControlZones(options: { readonly pitch?: boolean | undefined; readonly zoom?: boolean | undefined }): ImmersiveMapSettings {
+    const zones = this.data.camera.controlZones;
     return this.withCamera({
-      controlZones: controlZoneSettings({ isPitchZoneEnabled: options.pitch ?? true, isZoomZoneEnabled: options.zoom ?? true }),
+      controlZones: { isPitchZoneEnabled: options.pitch ?? zones.isPitchZoneEnabled, isZoomZoneEnabled: options.zoom ?? zones.isZoomZoneEnabled },
     });
   }
 
   /**
    * Turns the double tap zoom on or off: the double tap, or the double
    * click with a mouse, that zooms the map in by one level toward the
-   * point. On by default. While it is on, a single tap waits for the double
+   * point. While it is on, a single tap waits for the double
    * tap interval before it acts, and two quick taps on one place are the
    * zoom and not two taps. Turn it off where a tap must act at once and a
    * second tap on the same place must count: on a tile grid, the first tap
@@ -509,7 +506,7 @@ export class ImmersiveMapSettings {
    * Sets how far the cursor may move between the press and the release of
    * a mouse button and still make a click, in points. A drag of the map
    * begins only past it, so a click made with a moving hand picks what is
-   * under it and does not shift the map. The default is 4. Raise it for a
+   * under it and does not shift the map. The day's file has 4. Raise it for a
    * mouse that slips under a click, lower it for a drag that answers
    * sooner. Applies live.
    */
@@ -534,8 +531,8 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * Whether the map is a globe at low zoom, on unless `isEnabled` says
-   * otherwise: the world is a sphere until the camera zooms in and unrolls
+   * Whether the map is a globe at low zoom (`isEnabled`): the world is a
+   * sphere until the camera zooms in and unrolls
    * it into the plane. Off, the world is the Mercator plane at every zoom,
    * with no sphere, no morph and no stars, and the flat map's sky and haze
    * from zoom 0 up. Applies live. Stills and video exports of the same
@@ -544,21 +541,21 @@ export class ImmersiveMapSettings {
    * `airHandoverStart` and `airHandoverEnd` are where in the unroll, as
    * fractions `0...1` of the transition window, the globe's air (the
    * atmosphere over space and the stars) gives way to the plane's (the sky
-   * over the map's colour, the world tile under the far ground): 0.7 to 0.9
-   * by default, the end where the unroll's geometry is a finished plane. An
-   * omitted value is left as configured.
+   * over the map's colour, the world tile under the far ground), the end
+   * where the unroll's geometry is a finished plane. An omitted value is
+   * left as configured.
    */
   globe(
     options: {
       readonly isEnabled?: boolean | undefined;
       readonly airHandoverStart?: number | undefined;
       readonly airHandoverEnd?: number | undefined;
-    } = {},
+    },
   ): ImmersiveMapSettings {
     return this.with({
       presentation: {
         ...this.data.presentation,
-        isGlobeEnabled: options.isEnabled ?? true,
+        isGlobeEnabled: options.isEnabled ?? this.data.presentation.isGlobeEnabled,
         airHandoverStart: options.airHandoverStart ?? this.data.presentation.airHandoverStart,
         airHandoverEnd: options.airHandoverEnd ?? this.data.presentation.airHandoverEnd,
       },
@@ -571,14 +568,14 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * Controls reuse of dismantled maps (on by default). When the screen with
+   * Controls reuse of dismantled maps. When the screen with
    * this map goes away, its renderer (GPU tile cache, text atlases) is
    * parked briefly and the next map adopts it warm, so switching between
    * map screens skips the first-frame rebuild. An adopted map keeps its
    * previous camera unless the new map provides an explicit camera position
    * or an attached camera controller.
    */
-  viewReuse(isEnabled = true): ImmersiveMapSettings {
+  viewReuse(isEnabled: boolean): ImmersiveMapSettings {
     return this.with({ viewReuse: { ...this.data.viewReuse, isEnabled } });
   }
 
@@ -593,7 +590,7 @@ export class ImmersiveMapSettings {
    * `headers` are added to every request. An HTTP 204 or 404 is a tile with
    * nothing in it.
    *
-   * The hosted tiles come this way by default
+   * The hosted tiles come this way in the day's file
    * (`ImmersiveMapTilesService.tileURLTemplate`). The map keeps the tiles it
    * has read on disk under the template, so new data is best put under a new
    * one: a date or a version in the path.
@@ -627,7 +624,7 @@ export class ImmersiveMapSettings {
 
   /**
    * How the tiles are parsed and drawn: the built-in style in a theme
-   * (`protomapsBasemapMapStyle(theme)`, `defaultMapStyle`, `nightMapStyle`).
+   * (`protomapsBasemapMapStyle(theme)`).
    * A change of style re-prepares the tiles, but for the theme's values
    * drawn at frame time (the hillshade, the terrain occlusion, the labels'
    * opacity, the trees' palette), which apply live.
@@ -637,31 +634,10 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * The map of a night: the night palette (`nightTheme`, the land a deep
-   * blue-grey, the water a navy, the labels a light grey) with the night's
-   * air (`nightFogSettings`, a navy sky and horizon the ground fog follows).
-   * `night(false)` is the day again: the built-in style and the day's air.
-   * Both are live switches, and the change of palette re-prepares the tiles
-   * as any change of style does. For a night of your own,
-   * `.mapStyle(protomapsBasemapMapStyle(applyTheme(nightTheme, ...)))` and
-   * `.fogSettings(...)` set the two apart.
-   */
-  night(isEnabled = true): ImmersiveMapSettings {
-    return this.with({
-      mapStyle: isEnabled ? nightMapStyle : defaultMapStyle,
-      scene: {
-        ...this.data.scene,
-        fog: isEnabled ? nightFogSettings : defaultFogSettings,
-        groundFog: { ...this.data.scene.groundFog, color: null },
-      },
-    });
-  }
-
-  /**
    * Points the map at an archive of model tiles, null for no models, keeping
    * how the models load and draw as set (`modelArchiveSettings`), whichever
    * order the two are written in. The hosted archive
-   * (`ImmersiveMapTilesService.modelArchiveURL`) by default. The archive is
+   * (`ImmersiveMapTilesService.modelArchiveURL`) in the day's file. The archive is
    * one PMTiles v3 file whose tiles hold models ready for the GPU, at up to
    * three levels of detail in its zoom 14, 15 and 16 tiles. It
    * is read over HTTP range requests like the map's archive, and apart from
@@ -690,12 +666,12 @@ export class ImmersiveMapSettings {
    * draws the models nearer in depth than they stand, by a share of their
    * distance from the camera, by the camera zoom, so a model covers the
    * map's own building it stands in for where the map could not leave it
-   * out, and a building well in front of it still covers the model: by
-   * default 0.05 at zoom 14 and 0.01 from zoom 15.5, and it applies live.
+   * out, and a building well in front of it still covers the model: in the
+   * day's file 0.05 at zoom 14 and 0.01 from zoom 15.5, and it applies live.
    * `minimumZoom` is the camera zoom the models draw from, at the lightest
-   * level of detail, 14 by default. `mediumDetailZoom` and `highDetailZoom`
+   * level of detail, 14 in the day's file. `mediumDetailZoom` and `highDetailZoom`
    * are the camera zooms the middle level and the models in full show from,
-   * 15 and 16 by default, and `detailSwitchMargin` how far back under one
+   * 15 and 16 in the day's file, and `detailSwitchMargin` how far back under one
    * of them the camera goes before the level before it returns. All four
    * apply live.
    */
@@ -726,10 +702,10 @@ export class ImmersiveMapSettings {
    * cells a side, instead of the layers a coarser tile stacks. Nothing of
    * such a ground has to be ordered in depth, which keeps the near ground
    * whole when the camera stands in the street with the tiles blown up to
-   * many screens, and the mesh is ready for a heightmap. The default is the
+   * many screens, and the mesh is ready for a heightmap. The day's file has the
    * tileset's deepest zoom (`tileMaximumZoomLevel(...)`, 15 for the hosted
    * archive), on a grid of 16. `gridByTileZoom` gives a zoom a grid of its
-   * own, over `grid` (`defaultGridByTileZoom`). `isEnabled` false keeps every
+   * own, over `grid`. `isEnabled` false keeps every
    * tile's layers at every zoom. An omitted value is left as configured, and
    * `fromTileZoom: null` takes the tileset's deepest zoom again.
    *
@@ -749,10 +725,10 @@ export class ImmersiveMapSettings {
    * The flattened ground raised by a heightmap
    * (`GroundReliefSettings`, where each value is described), an omitted
    * value left as configured. The relief rises out of the plane when the
-   * camera zoom crosses `appearZoom` (10 by default) and collapses into it
+   * camera zoom crosses `appearZoom` (10 in the day's file) and collapses into it
    * when the zoom crosses `collapseZoom` (13.7), each a short animation over
    * `transitionSeconds` (0.3), everywhere alike, and never a scaling with
-   * the zoom. Off by default: `isEnabled: true` raises the ground on the
+   * the zoom. Off in the day's file: `isEnabled: true` raises the ground on the
    * terrain of `terrain(...)`, Mapterhorn's open terrain unless the map
    * names another. `releasedCacheBytes` and `transitionSeconds` are held to
    * zero and up, `maximumConcurrentLoads` to one and up,
@@ -776,7 +752,7 @@ export class ImmersiveMapSettings {
   /**
    * Where the ground relief reads its heights from: terrain tiles at a URL
    * template, in an encoding, with the credit their license asks for.
-   * Mapterhorn's open terrain by default. The source alone: the relief is
+   * Mapterhorn's open terrain in the day's file. The source alone: the relief is
    * turned on and drawn by `groundRelief(...)`, whichever order the two are
    * written in.
    */
@@ -812,11 +788,11 @@ export class ImmersiveMapSettings {
    * The overview of the globe the engine ships, on or off: hand-drawn biomes
    * laid into the tiles of zooms 0 to 7 under the tile source's
    * raster-derived land cover, which the built-in style paints and draws the
-   * land cover over. On by default. Off, the overview zooms draw the tile
+   * land cover over. On in the day's file. Off, the overview zooms draw the tile
    * source's own land cover: for a source in another schema whose style has
    * no use for the layers. Part of the prepared tiles' identity, so a change
    * re-parses them. `creditMaximumZoom` is the camera zoom the overview's
-   * credit stays on the attribution line up to, 8 by default, where the
+   * credit stays on the attribution line up to, 8 in the day's file, where the
    * built-in style has faded the biomes out. An omitted value is left as
    * configured.
    */
@@ -825,7 +801,7 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * How many tiles are parsed at once, 4 by default
+   * How many tiles are parsed at once, 4 in the day's file
    * (`ParsingSettings.maximumConcurrentParses`), at least one. Lower it when
    * a fast zoom crowds a small device, raise it on a machine with cores to
    * spare. An omitted value is left as configured.
@@ -840,7 +816,7 @@ export class ImmersiveMapSettings {
    * How far past the visible ground the flat map's far texture bands ask for
    * their tiles, as a share of the footprint's reach from the camera
    * (`CoverageSettings.rasterBandMarginShare`), at least 0: a turn of the
-   * camera then finds the far tiles in already. 0.25 by default, 0 for none.
+   * camera then finds the far tiles in already. 0.25 in the day's file, 0 for none.
    * Applies live.
    */
   tileCoverage(options: { readonly rasterBandMarginShare: number }): ImmersiveMapSettings {
@@ -850,8 +826,8 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * A cap on the tile zoom the map asks the tile source for. Without one, the
-   * default, the map reads how deep an archive goes from its header, or takes
+   * A cap on the tile zoom the map asks the tile source for. Without one,
+   * the map reads how deep an archive goes from its header, or takes
    * the depth the tiles' addresses were given with, and asks for every zoom
    * there is. A cap under the source's depth leaves its deepest zooms unread,
    * which saves the downloads and the parses of the finest tiles, and null
@@ -886,7 +862,7 @@ export class ImmersiveMapSettings {
   /**
    * The size of the prepared tile cache on disk: parsed and tessellated
    * tiles, which is where every tile the camera has already looked at comes
-   * back from. The default is 2 GiB (`defaultPreparedDiskCacheSizeInBytes`).
+   * back from. The day's file has 2 GiB.
    * Tiles stay in GPU memory only while a frame draws them, so this quota
    * decides how much of a revisited area returns without a re-download and
    * re-parse: a looped tour wants it to hold every tile of a lap, an app
@@ -906,8 +882,9 @@ export class ImmersiveMapSettings {
 
   /**
    * The labels' values given, the rest as configured: most often the
-   * language the labels are written in (a `LabelLanguage` or its code), and
-   * what a label shows when a feature has no name in it. A full
+   * language the labels are written in (a `LabelLanguage` or its code, null
+   * for the system's), and what a label shows when a feature has no name in
+   * it. A full
    * `LabelSettings` replaces the group. Every label value is baked into the
    * prepared tiles, so a change re-prepares them.
    *
@@ -916,7 +893,7 @@ export class ImmersiveMapSettings {
    * ```
    */
   labelSettings(
-    options: Omit<Options<LabelSettings>, "language"> & { readonly language?: LabelLanguage | string | undefined },
+    options: Omit<Options<LabelSettings>, "language"> & { readonly language?: LabelLanguage | string | null | undefined },
   ): ImmersiveMapSettings {
     const { language, ...rest } = options;
     const labels = mergeOptions(this.data.labels, rest);
@@ -924,19 +901,26 @@ export class ImmersiveMapSettings {
       labels:
         language === undefined
           ? labels
-          : { ...labels, language: typeof language === "string" ? LabelLanguage.make(language) : LabelLanguage.make(language.code) },
+          : { ...labels, language: language === null ? null : LabelLanguage.make(typeof language === "string" ? language : language.code) },
     });
   }
 
   /**
    * Labels on or off: place names, points of interest, house numbers and
-   * road names alike, on unless `isEnabled` says otherwise. Off skips the
-   * label layer and the placement and collision work behind it, and the
-   * parser bakes no text, so the switch re-prepares the tiles like every
-   * other label value. On by default.
+   * road names alike. `isEnabled` shows or hides them: off, they fade out and the placement and collision work
+   * behind them stops, while the tiles keep their text, so the switch
+   * applies to an open map at once. `isPrepared` off prepares the tiles
+   * with no text at all, for a map that never shows a label. An omitted
+   * value is left as configured.
+   *
+   * ```ts
+   * settings.labels({ isEnabled: showsLabels });
+   * ```
    */
-  labels(options: { readonly isEnabled?: boolean | undefined } = {}): ImmersiveMapSettings {
-    return this.with({ labels: { ...this.data.labels, isEnabled: options.isEnabled ?? true } });
+  labels(options: { readonly isEnabled?: boolean | undefined; readonly isPrepared?: boolean | undefined }): ImmersiveMapSettings {
+    return this.with({
+      labels: { ...this.data.labels, isEnabled: options.isEnabled ?? this.data.labels.isEnabled, isPrepared: options.isPrepared ?? this.data.labels.isPrepared },
+    });
   }
 
   // MARK: The scene
@@ -952,7 +936,7 @@ export class ImmersiveMapSettings {
    * so the page's own background shows through and around the globe. A
    * marker hanging off the limb no longer needs the map clipped to a circle.
    */
-  transparentSpace(isTransparent = true): ImmersiveMapSettings {
+  transparentSpace(isTransparent: boolean): ImmersiveMapSettings {
     return this.withScene({ space: { ...this.data.scene.space, isTransparent } });
   }
 
@@ -978,15 +962,15 @@ export class ImmersiveMapSettings {
    * The globe's atmosphere: the halo of scattered light around the planet's
    * limb and the glow on the surface toward it, the values given, the rest
    * as configured. Globe presentation only. It fades into the flat map's fog
-   * band through the morph. On by default.
+   * band through the morph. On in the day's file.
    */
-  atmosphereSettings(atmosphere: Options<AtmosphereSettings, "thickness">): ImmersiveMapSettings {
-    return this.withScene({ atmosphere: mergeOptions(this.data.scene.atmosphere, atmosphere, { thickness: curveField }) });
+  atmosphereSettings(atmosphere: AtmosphereOptions): ImmersiveMapSettings {
+    return this.withScene({ atmosphere: mergeOptions(this.data.scene.atmosphere, atmosphere, atmosphereCurveFields) });
   }
 
   /** The sun on the globe (`GlobeLightSettings`), the values given, the rest as configured. Applies live. */
-  globeLightSettings(globeLight: Options<GlobeLightSettings, "strength">): ImmersiveMapSettings {
-    return this.withScene({ globeLight: mergeOptions(this.data.scene.globeLight, globeLight, { strength: curveField }) });
+  globeLightSettings(globeLight: GlobeLightOptions): ImmersiveMapSettings {
+    return this.withScene({ globeLight: mergeOptions(this.data.scene.globeLight, globeLight, globeLightCurveFields) });
   }
 
   /**
@@ -994,26 +978,23 @@ export class ImmersiveMapSettings {
    * a sun fixed over the subsolar point (`subsolarLatitudeDegrees`,
    * `subsolarLongitudeDegrees`), the night side drawn toward `nightColor`,
    * `strength` by the camera zoom and the terminator `terminatorSoftness`
-   * wide. On unless `isEnabled` says otherwise. An omitted value is left as
-   * configured. Applies live.
+   * wide. An omitted value is left as configured. Applies live.
    *
    * ```ts
    * settings.globeLight({ subsolarLongitudeDegrees: 30, strength: { 2: 0.8, 6: 0.2 } });
    * ```
    */
-  globeLight(options: Options<GlobeLightSettings, "strength"> = {}): ImmersiveMapSettings {
-    const globeLight = mergeOptions(this.data.scene.globeLight, options, { strength: curveField });
-    return this.withScene({ globeLight: { ...globeLight, isEnabled: options.isEnabled ?? true } });
+  globeLight(options: GlobeLightOptions): ImmersiveMapSettings {
+    return this.globeLightSettings(options);
   }
 
   /**
-   * Turns the globe's atmosphere on or off, on unless `isEnabled` says
-   * otherwise. Off leaves the planet bare against space, apart from the thin
+   * Turns the globe's atmosphere on or off. Off leaves the planet bare against space, apart from the thin
    * glow at the limb that hides the tile mesh's edge. The flat map's fog
    * band is not affected.
    */
-  atmosphere(options: { readonly isEnabled?: boolean | undefined } = {}): ImmersiveMapSettings {
-    return this.withScene({ atmosphere: { ...this.data.scene.atmosphere, isEnabled: options.isEnabled ?? true } });
+  atmosphere(options: { readonly isEnabled: boolean }): ImmersiveMapSettings {
+    return this.withScene({ atmosphere: { ...this.data.scene.atmosphere, isEnabled: options.isEnabled } });
   }
 
   /**
@@ -1027,13 +1008,12 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * The flat map's sky on or off, on unless `isEnabled` says otherwise. Off
-   * leaves the sky the map's clear colour and keeps only a thin band at the
+   * The flat map's sky on or off. Off leaves the sky the map's clear colour and keeps only a thin band at the
    * horizon line that hides the seam between the far ground and the sky.
    * The ground fog has its own switch.
    */
-  fog(options: { readonly isEnabled?: boolean | undefined } = {}): ImmersiveMapSettings {
-    return this.withScene({ fog: { ...this.data.scene.fog, isEnabled: options.isEnabled ?? true } });
+  fog(options: { readonly isEnabled: boolean }): ImmersiveMapSettings {
+    return this.withScene({ fog: { ...this.data.scene.fog, isEnabled: options.isEnabled } });
   }
 
   /** The flat map's ground fog (`GroundFogSettings`), the values given, the rest as configured. `groundFog(...)` also switches it on. */
@@ -1045,10 +1025,10 @@ export class ImmersiveMapSettings {
    * The fog on the ground of the flat map: thickest at the ground, thinning
    * upward, gathered along the view past a distance from the camera, so the
    * far ground and its detail sink in it while the near ground and the tops
-   * of tall buildings stay clear. On unless `isEnabled` says otherwise, and
-   * every other value an omission leaves as configured. The values are
-   * `GroundFogSettings`'s, where each is described. Every value but the
-   * colour is a value or a curve over the camera zoom, so the fog never
+   * of tall buildings stay clear. An omitted value is left as configured.
+   * The values are
+   * `GroundFogSettings`'s, where each is described. Every value is one
+   * value or a curve over the camera zoom, so the fog never
    * changes at a step. Applies live.
    *
    * ```ts
@@ -1060,9 +1040,8 @@ export class ImmersiveMapSettings {
    * });
    * ```
    */
-  groundFog(options: GroundFogOptions = {}): ImmersiveMapSettings {
-    const groundFog = mergeOptions(this.data.scene.groundFog, options, groundFogCurveFields);
-    return this.withScene({ groundFog: { ...groundFog, isEnabled: options.isEnabled ?? true } });
+  groundFog(options: GroundFogOptions): ImmersiveMapSettings {
+    return this.groundFogSettings(options);
   }
 
   /**
@@ -1071,9 +1050,8 @@ export class ImmersiveMapSettings {
    * mountainous the country around the camera reads (tuned with
    * `terrainSurroundings(...)`), so a pan from a plain into a range fades
    * one air into the other. The values start from the mountain air set so
-   * far, or from a copy of the plain's, on unless `isEnabled` says
-   * otherwise, and an omitted value is left as it is. Null is one air
-   * everywhere. Applies live.
+   * far, or from a copy of the plain's, and an omitted value is left as it
+   * is. Null is one air everywhere. Applies live.
    *
    * ```ts
    * settings.mountainGroundFog({
@@ -1083,40 +1061,29 @@ export class ImmersiveMapSettings {
    * });
    * ```
    */
-  mountainGroundFog(options: GroundFogOptions | null = {}): ImmersiveMapSettings {
+  mountainGroundFog(options: GroundFogOptions | null): ImmersiveMapSettings {
     if (options === null) {
       return this.withScene({ mountainGroundFog: null });
     }
     const start = this.data.scene.mountainGroundFog ?? this.data.scene.groundFog;
-    const fog = mergeOptions(start, options, groundFogCurveFields);
-    return this.withScene({ mountainGroundFog: { ...fog, isEnabled: options.isEnabled ?? true } });
+    return this.withScene({ mountainGroundFog: mergeOptions(start, options, groundFogCurveFields) });
   }
 
   /**
    * The extruded buildings and the models of a model archive: the camera
-   * zoom the buildings draw from, how long a layer takes to rise out of the
-   * ground when the camera reaches its zoom (held to zero and up), and
-   * whether it rises at all (`ExtrusionSettings`). `risesFromTheGround` is
-   * the rise's switch, read after `riseSeconds`: off, a layer stands up at
-   * once, and on, it takes the configured time, or the default 0.6 seconds
-   * when the configured time is zero. An omitted value is left as
-   * configured. Applies live.
+   * zoom the buildings draw from, and how long a layer takes to rise out of
+   * the ground when the camera reaches its zoom, held to zero and up
+   * (`ExtrusionSettings`). At zero a layer stands up at once. An omitted
+   * value is left as configured. Applies live.
    */
-  buildingExtrusion(
-    options: {
-      readonly buildingsMinimumZoom?: number | undefined;
-      readonly riseSeconds?: number | undefined;
-      readonly risesFromTheGround?: boolean | undefined;
-    } = {},
-  ): ImmersiveMapSettings {
-    const buildingsMinimumZoom = options.buildingsMinimumZoom ?? this.data.scene.extrusion.buildingsMinimumZoom;
-    let riseSeconds = options.riseSeconds === undefined ? this.data.scene.extrusion.riseSeconds : Math.max(options.riseSeconds, 0);
-    if (options.risesFromTheGround === true && riseSeconds <= 0) {
-      riseSeconds = defaultExtrusionSettings.riseSeconds;
-    } else if (options.risesFromTheGround === false) {
-      riseSeconds = 0;
-    }
-    return this.withScene({ extrusion: { buildingsMinimumZoom, riseSeconds } });
+  buildingExtrusion(options: { readonly buildingsMinimumZoom?: number | undefined; readonly riseSeconds?: number | undefined }): ImmersiveMapSettings {
+    const extrusion = this.data.scene.extrusion;
+    return this.withScene({
+      extrusion: {
+        buildingsMinimumZoom: options.buildingsMinimumZoom ?? extrusion.buildingsMinimumZoom,
+        riseSeconds: options.riseSeconds === undefined ? extrusion.riseSeconds : Math.max(options.riseSeconds, 0),
+      },
+    });
   }
 
   /** Optional wall finish, applied to existing geometry on the next frame. */
@@ -1146,8 +1113,8 @@ export class ImmersiveMapSettings {
 
   /**
    * Directional shadows cast by the buildings and the scene models in the
-   * flat presentation, on unless `isEnabled` says otherwise, with any of
-   * their values set in place. An omitted value is left as configured, so a
+   * flat presentation, with any of their values set in place. An omitted
+   * value is left as configured, so a
    * value set here never resets the others. The values are
    * `ShadowSettings`'s, where each is described. `strength`,
    * `nearCoverageMeters` and `farCoverageMeters` are curves over the camera
@@ -1157,9 +1124,8 @@ export class ImmersiveMapSettings {
    * settings.shadows({ nearCoverageMeters: { 14: 4000, 18: 300 } });
    * ```
    */
-  shadows(options: ShadowOptions = {}): ImmersiveMapSettings {
-    const shadows = mergeOptions(this.data.scene.shadows, options, shadowCurveFields);
-    return this.withScene({ shadows: { ...shadows, isEnabled: options.isEnabled ?? true } });
+  shadows(options: ShadowOptions): ImmersiveMapSettings {
+    return this.shadowSettings(options);
   }
 
   // MARK: The tile grid
@@ -1174,7 +1140,7 @@ export class ImmersiveMapSettings {
    *
    * - `zoomRange`: the zooms whose tiles the grid shows: the tiles of the
    *   camera's zoom clamped into the range, so `[15, 15]` shows the zoom 15
-   *   tiles alone at any camera zoom. Every zoom by default.
+   *   tiles alone at any camera zoom. Every zoom in the day's file.
    * - `minimumTileScreenPoints`: the grid hides while a tile is narrower on
    *   screen than this, and the far tiles under a tilted camera fade by it.
    * - `labelMinimumTileScreenPoints`: the texts hide while a tile is
@@ -1233,9 +1199,9 @@ export class ImmersiveMapSettings {
   /**
    * Restyles the attribution badge, the values given, the rest as
    * configured. A full `AttributionSettings` replaces the group, and a
-   * `textColor` of null takes the default white back.
+   * `textColor` of null takes the badge's own white back.
    * `respectsBottomSafeArea: true` keeps a bottom badge above the home
-   * indicator of a map that runs under the safe area. By default it sits at
+   * indicator of a map that runs under the safe area. In the day's file it sits at
    * the very bottom.
    *
    * ```ts
@@ -1252,13 +1218,13 @@ export class ImmersiveMapSettings {
    * warning. The license obligation stays with the app: the credit has to
    * stay visible on or next to the map, on every screen that shows one.
    */
-  attributionProvidedExternally(isProvidedExternally = true): ImmersiveMapSettings {
+  attributionProvidedExternally(isProvidedExternally: boolean): ImmersiveMapSettings {
     return this.with({ attribution: { ...this.data.attribution, isProvidedExternally } });
   }
 
   /**
    * What the badge actually shows: the app override, or, when absent, the
-   * hosted service's credit, which is what the default source requires, and
+   * hosted service's credit, which is what the hosted tiles require, and
    * after either the credit of the overview the engine lays into the tiles
    * while it is on (at the zooms up to `OverviewSettings.creditMaximumZoom`),
    * then the credit of the terrain's source at the zooms the relief rises at
@@ -1274,7 +1240,8 @@ export class ImmersiveMapSettings {
     if (ImmersiveMapAttribution.isEmpty(resolved)) {
       return resolved;
     }
-    if (this.data.tiles.overview.isEnabled) {
+    // The engine's credit is for the engine's own archive: another one credits itself.
+    if (this.data.tiles.overview.isEnabled && this.data.tiles.overview.source.kind === "builtIn") {
       resolved = ImmersiveMapAttribution.appending(resolved, ImmersiveMapAttribution.overviewCredit(this.data.tiles.overview.creditMaximumZoom));
     }
     const reliefCredit = groundReliefCredit(this.data.tiles.groundRelief);
@@ -1295,27 +1262,25 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * FXAA over the finished frame, applied as the last pass, on unless
-   * `isEnabled` says otherwise. Off by default: the map's own lines are
-   * antialiased analytically, and FXAA adds the optional smoothing of
+   * FXAA over the finished frame, applied as the last pass, on or off. The
+   * map's own lines are antialiased analytically, and FXAA adds the optional smoothing of
    * geometry silhouettes (building edges most visibly) at the price of one
    * fullscreen pass.
    */
-  fxaa(options: { readonly isEnabled?: boolean | undefined } = {}): ImmersiveMapSettings {
-    return this.with({ postProcessing: { ...this.data.postProcessing, fxaaEnabled: options.isEnabled ?? true } });
+  fxaa(options: { readonly isEnabled: boolean }): ImmersiveMapSettings {
+    return this.with({ postProcessing: { ...this.data.postProcessing, fxaaEnabled: options.isEnabled } });
   }
 
   /**
    * MSAA 4x on the world pass, or back to one sample per pixel with
-   * `isEnabled: false`. Off by default: four depth and colour samples per
-   * pixel clean geometry silhouettes (buildings, models most visibly) at a
+   * `isEnabled: false`. Four depth and colour samples per pixel clean geometry silhouettes (buildings, models most visibly) at a
    * real cost in memory bandwidth, while the map's own lines are antialiased
    * analytically either way. Falls back to what the device supports.
    * Changing it recreates the renderer. See
    * `PostProcessingSettings.multisampleCount` for other counts.
    */
-  msaa(options: { readonly isEnabled?: boolean | undefined } = {}): ImmersiveMapSettings {
-    return this.with({ postProcessing: { ...this.data.postProcessing, multisampleCount: (options.isEnabled ?? true) ? 4 : 1 } });
+  msaa(options: { readonly isEnabled: boolean }): ImmersiveMapSettings {
+    return this.with({ postProcessing: { ...this.data.postProcessing, multisampleCount: options.isEnabled ? 4 : 1 } });
   }
 
   /** The debug values given, the rest as configured. A full `DebugSettings` replaces the group. */
@@ -1326,10 +1291,10 @@ export class ImmersiveMapSettings {
   /**
    * The debug panel on or off (`DebugSettings.enableDebugPanel`), and its
    * zoom badge in the map's top trailing corner, the camera's zoom and the
-   * planning zoom (`DebugSettings.showsZoomBadge`, on by default), an
-   * omitted `zoomBadge` left as configured.
+   * planning zoom (`DebugSettings.showsZoomBadge`), an omitted `zoomBadge`
+   * left as configured.
    */
-  debugPanel(isEnabled = true, options: { readonly zoomBadge?: boolean | undefined } = {}): ImmersiveMapSettings {
+  debugPanel(isEnabled: boolean, options: { readonly zoomBadge?: boolean | undefined } = {}): ImmersiveMapSettings {
     return this.with({
       debug: { ...this.data.debug, enableDebugPanel: isEnabled, showsZoomBadge: options.zoomBadge ?? this.data.debug.showsZoomBadge },
     });
@@ -1342,15 +1307,7 @@ export class ImmersiveMapSettings {
    * `controlsHidden(false)` brings them back as they were, without rebuilding
    * the renderer. The attribution stays, as the map data's license requires.
    */
-  controlsHidden(isHidden = true): ImmersiveMapSettings {
+  controlsHidden(isHidden: boolean): ImmersiveMapSettings {
     return this.with({ controls: { ...this.data.controls, isHidden } });
   }
-}
-
-/** `ImmersiveMapSettings.default`, by the name the camera's and the presentation's code read it. */
-export const defaultImmersiveMapSettings: ImmersiveMapSettings = ImmersiveMapSettings.default;
-
-/** `settings.globe({ isEnabled })`: the settings with the globe switched on or off, everything else kept. */
-export function withGlobeEnabled(settings: ImmersiveMapSettings, isEnabled: boolean): ImmersiveMapSettings {
-  return settings.globe({ isEnabled });
 }

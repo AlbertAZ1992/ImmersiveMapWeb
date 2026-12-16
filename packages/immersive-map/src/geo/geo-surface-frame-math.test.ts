@@ -5,7 +5,6 @@ import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraState } from "../camera/immersive-map-camera-state.ts";
 import { RenderCamera } from "../camera/render-camera.ts";
 import { RenderCameraPoseResolver } from "../camera/render-camera-pose-resolver.ts";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import { GlobeUnrollMath } from "../globe/globe-unroll-math.ts";
 import { mat4TransformVec4 } from "../math/matrix.ts";
 import { cross3, dot3, length3, type Vec2, type Vec3 } from "../math/vec.ts";
@@ -15,6 +14,7 @@ import { GeoProjectionBasis } from "./geo-projection-basis.ts";
 import { GeoScreenProjectionFrameConstants, GeoScreenProjectionMath } from "./geo-screen-projection-math.ts";
 import { GeoSurfaceFrameMath } from "./geo-surface-frame-math.ts";
 import { ImmersiveMapProjection } from "./immersive-map-projection.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 const drawWidth = 800;
 const drawHeight = 600;
@@ -32,7 +32,7 @@ function expectVector(actual: Vec3, expected: Vec3, accuracy: number): void {
 function makeConstants(latitude: number, longitude: number, zoom: number): GeoScreenProjectionFrameConstants {
   const center = ImmersiveMapProjection.worldMercator((latitude * Math.PI) / 180.0, (longitude * Math.PI) / 180.0);
   const cameraState = ImmersiveMapCameraState.make(center, zoom, 0, 0);
-  const presentation = PresentationStateResolver.resolve(cameraState, defaultPresentationSettings);
+  const presentation = PresentationStateResolver.resolve(cameraState, daySettings.data.presentation);
   const camera = new RenderCamera();
   camera.recalculateProjection(drawWidth / drawHeight);
   new RenderCameraPoseResolver().updateIfNeeded(camera, cameraState, presentation.presentationState.transition);

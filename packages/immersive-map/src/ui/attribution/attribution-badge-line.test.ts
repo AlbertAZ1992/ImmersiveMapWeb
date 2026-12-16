@@ -7,10 +7,10 @@
 
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapAttribution } from "../../configuration/attribution.ts";
-import { attributionSettings } from "../../configuration/attribution-settings.ts";
 import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
 import { AttributionBadgeLayoutMath } from "./attribution-badge-layout-math.ts";
 import { AttributionBadgeLine, AttributionBadgeState } from "./attribution-badge-line.ts";
+import { attributionSettings, daySettings } from "../../testing/day-settings.ts";
 
 function stateFor(settings: ImmersiveMapSettings): AttributionBadgeState {
   const state = new AttributionBadgeState();
@@ -20,11 +20,11 @@ function stateFor(settings: ImmersiveMapSettings): AttributionBadgeState {
 
 const lineOf = (state: AttributionBadgeState) => AttributionBadgeLine.text(state.segments());
 // The relief on, so the terrain's credit is on the line too.
-const withRelief = ImmersiveMapSettings.default.groundRelief({ isEnabled: true });
+const withRelief = daySettings.groundRelief({ isEnabled: true });
 
 describe("the attribution badge's line", () => {
   test("the default badge shows and takes taps", () => {
-    const state = stateFor(ImmersiveMapSettings.default);
+    const state = stateFor(daySettings);
     expect(state.isShown).toBe(true);
     expect(state.isInteractive).toBe(true);
   });
@@ -79,7 +79,7 @@ describe("the attribution badge's line", () => {
   });
 
   test("a hidden badge shows nothing and takes no taps", () => {
-    const state = stateFor(ImmersiveMapSettings.default.attributionSettings({ isVisible: false }));
+    const state = stateFor(daySettings.attributionSettings({ isVisible: false }));
     expect(state.isShown).toBe(false);
     expect(state.isInteractive).toBe(false);
   });
@@ -98,12 +98,12 @@ describe("the attribution badge's line", () => {
   });
 
   /**
-   * By default every credit is set the same way, one list. With
+   * In the day's file every credit is set the same way, one list. With
    * `emphasizesLeadingCredit` the first is bold at full strength and the
    * rest a shade dimmer.
    */
   test("the credits are one list unless the first is asked to lead", () => {
-    const credits = ImmersiveMapAttribution.creditsAtZoom(ImmersiveMapSettings.default.resolvedAttribution, null);
+    const credits = ImmersiveMapAttribution.creditsAtZoom(daySettings.resolvedAttribution, null);
     expect(credits.length).toBeGreaterThanOrEqual(2);
     const list = AttributionBadgeLine.segments(credits, false);
     // Credit, separator, credit.
@@ -118,7 +118,7 @@ describe("the attribution badge's line", () => {
     expect(led[1]!.alphaShare).toBeCloseTo(AttributionBadgeLine.dimmedCreditAlpha, 6);
     expect(led[0]!.fontWeight).not.toBe(led[2]!.fontWeight);
 
-    const state = stateFor(ImmersiveMapSettings.default.attributionSettings({ emphasizesLeadingCredit: true }));
+    const state = stateFor(daySettings.attributionSettings({ emphasizesLeadingCredit: true }));
     expect(state.segments()[0]!.fontWeight).toBe(700);
   });
 });

@@ -26,13 +26,13 @@ export function rasterTileMipLevelCount(size: number): number {
 
 export class RasterTileTexture {
   readonly texture: GPUTexture;
-  /** The draw's group 2: the whole chain and the raster sampler. */
-  readonly bindGroup: GPUBindGroup;
+  /** The draw's group 2 (`bindGroup`) and the sampler it was made with. */
+  private group: { readonly sampler: GPUSampler; readonly bindGroup: GPUBindGroup } | undefined;
   /** Each level from 1 as a render target, and the bind group of the level above it. */
   private readonly levels: { target: GPUTextureView; source: GPUBindGroup }[] = [];
 
   constructor(
-    device: GPUDevice,
+    private readonly device: GPUDevice,
     pipeline: RasterTilePipeline,
     readonly size: number,
   ) {
@@ -44,14 +44,7 @@ export class RasterTileTexture {
       mipLevelCount,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
     });
-    this.bindGroup = device.createBindGroup({
-      label: `raster tile ${size}`,
-      layout: pipeline.textureLayout,
-      entries: [
-        { binding: 0, resource: this.texture.createView() },
-        { binding: 1, resource: pipeline.sampler },
-      ],
-    });
+    this.bindGroup(pipeline);
     for (let level = 1; level < mipLevelCount; level++) {
       this.levels.push({
         target: this.texture.createView({ baseMipLevel: level, mipLevelCount: 1 }),
@@ -65,6 +58,25 @@ export class RasterTileTexture {
         }),
       });
     }
+  }
+
+  /**
+   * The draw's group 2: the whole chain and the pipeline's raster sampler,
+   * made again for a pipeline that samples otherwise (`resampled`).
+   */
+  bindGroup(pipeline: RasterTilePipeline): GPUBindGroup {
+    if (this.group?.sampler !== pipeline.sampler) {
+      const bindGroup = this.device.createBindGroup({
+        label: `raster tile ${this.size}`,
+        layout: pipeline.textureLayout,
+        entries: [
+          { binding: 0, resource: this.texture.createView() },
+          { binding: 1, resource: pipeline.sampler },
+        ],
+      });
+      this.group = { sampler: pipeline.sampler, bindGroup };
+    }
+    return this.group.bindGroup;
   }
 
   /** Draws the chain below level 0, each level from the one above. */

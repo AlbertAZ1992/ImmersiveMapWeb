@@ -559,6 +559,13 @@ export class GroundReliefStore<R extends ResidentTile = ResidentTile> implements
     this.invalidate();
   }
 
+  /** The network is back after being away: the terrain tiles waiting out a pause after a failure are asked again now. */
+  networkDidReturn(): void {
+    if (this.destroyed || !this.loads.retryFailedNow(this.now())) return;
+    this.startWantedLoads();
+    this.invalidate();
+  }
+
   private failLoad(tile: Tile): void {
     this.loadAborts.delete(tileKey(tile));
     const failure = this.loads.fail(tile, this.now());

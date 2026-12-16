@@ -24,6 +24,8 @@
 
 import groundFog from "../../ground-fog/shaders/ground-fog.wgsl?raw";
 import shadowLibrary from "../../shadows/shaders/shadow.wgsl?raw";
+import { colorCurveValue } from "../../configuration/zoom-curve.ts";
+import type { ImmersiveMapTreePalette } from "../../style/theme.ts";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import standingFrame from "../shaders/standing-frame.wgsl?raw";
 import extruded from "../shaders/tile-extruded.wgsl?raw";
@@ -32,6 +34,8 @@ import { TileSourceStencilPriority } from "../drawers/depth-rank.ts";
 import { TreeModelContents } from "../trees/tree-model.ts";
 import { FlatTilePipelines, type TilePipelineContext } from "./tile-pipeline.ts";
 import { stageEntry } from "../../render/core/stage-constants.ts";
+import { TILE_PALETTE_COLOR_BYTES } from "../palette/tile-palette-layout.ts";
+import { ArenaStride } from "../store/tile-gpu.ts";
 
 /** The 12-byte extruded vertex (the Swift `ExtrudedVertexIn`). */
 export const EXTRUDED_VERTEX_STRIDE = 12;
@@ -160,11 +164,13 @@ export class StandingPipelines {
         { binding: 4, visibility: fragment, sampler: { type: "comparison" } },
         { binding: 5, visibility: fragment, buffer: {} },
         { binding: 6, visibility: both, buffer: {} },
+        // The frame's palette (tile/palette/tile-palette.ts): the buildings' colours among it.
+        { binding: 7, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage", minBindingSize: TILE_PALETTE_COLOR_BYTES } },
       ],
     });
     this.extrudedStylesLayout = device.createBindGroupLayout({
       label: "extruded styles",
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage", minBindingSize: 16 } }],
+      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage", minBindingSize: ArenaStride.polygonStyle } }],
     });
     this.treeTileLayout = device.createBindGroupLayout({
       label: "tree tile",
@@ -296,11 +302,12 @@ export class StandingPipelines {
   }
 }
 
-/** Writes the trees' frame uniform: the light normalized, the palette, the crown by the model. */
+/** Writes the trees' frame uniform: the light normalized, the palette at the camera zoom, the crown by the model. */
 export function writeTreeFrameUniform(
   target: Float32Array,
   light: readonly [number, number, number],
-  palette: { readonly crownColor: readonly number[]; readonly crownShadeColor: readonly number[]; readonly trunkColor: readonly number[] },
+  palette: ImmersiveMapTreePalette,
+  zoom: number,
   crownRadiusMetres: number,
   crownCentreHeightMetres: number,
 ): void {
@@ -308,8 +315,8 @@ export function writeTreeFrameUniform(
   const length = Math.hypot(light[0], light[1], light[2]) || 1;
   target.fill(0);
   target.set([light[0] / length, light[1] / length, light[2] / length, 0], L.lightDirection / 4);
-  target.set([palette.crownColor[0]!, palette.crownColor[1]!, palette.crownColor[2]!, 1], L.crownColor / 4);
-  target.set([palette.crownShadeColor[0]!, palette.crownShadeColor[1]!, palette.crownShadeColor[2]!, 1], L.crownShadeColor / 4);
-  target.set([palette.trunkColor[0]!, palette.trunkColor[1]!, palette.trunkColor[2]!, 1], L.trunkColor / 4);
+  target.set([...colorCurveValue(palette.crownColor, zoom), 1], L.crownColor / 4);
+  target.set([...colorCurveValue(palette.crownShadeColor, zoom), 1], L.crownShadeColor / 4);
+  target.set([...colorCurveValue(palette.trunkColor, zoom), 1], L.trunkColor / 4);
   target.set([crownRadiusMetres, crownCentreHeightMetres, 0, 0], L.crown / 4);
 }

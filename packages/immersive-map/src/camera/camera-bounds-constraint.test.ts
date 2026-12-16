@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { type CameraBounds, CameraBoundsEdgeBehavior, cameraBounds, cameraSettings, PullCurve } from "../configuration/camera-settings.ts";
+import { type CameraBounds, CameraBoundsEdgeBehavior, PullCurve } from "../configuration/camera-settings.ts";
 import { geoCoordinate } from "../geo/geo-coordinate.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import type { Vec2 } from "../math/vec.ts";
@@ -10,6 +10,7 @@ import { CameraBoundsConstraint, pullCurveValue } from "./camera-bounds-constrai
 import { CameraStateController } from "./camera-state-controller.ts";
 import { ImmersiveMapCameraPosition } from "./immersive-map-camera-position.ts";
 import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
+import { cameraBounds, cameraSettings } from "../testing/day-settings.ts";
 
 function expectClose(actual: number, expected: number, accuracy: number, message?: string): void {
   expect(Math.abs(actual - expected), message ?? `${actual} vs ${expected}`).toBeLessThanOrEqual(accuracy);

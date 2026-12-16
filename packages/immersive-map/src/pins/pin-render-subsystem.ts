@@ -30,7 +30,8 @@ export class PinRenderSubsystem implements RenderSubsystem {
   readonly layers: readonly RenderLayer[] = ["pins"];
 
   constructor(
-    private readonly renderer: PinsRenderer,
+    /** The pins' renderer, a new one when the pin settings change (`ImmersiveMapRenderer.adoptPinSettings`). */
+    private readonly rendererOf: () => PinsRenderer,
     private readonly controller: () => ImmersiveMapPinsController | null,
     private readonly frame: () => PinFrameInput | undefined,
   ) {}
@@ -38,15 +39,16 @@ export class PinRenderSubsystem implements RenderSubsystem {
   update(context: FrameContext): void {
     const input = this.frame();
     if (input === undefined) return;
-    this.renderer.update(this.controller(), input.timeSeconds);
-    this.renderer.compute(context.drawWidth, context.drawHeight, input.cameraUniform, input.presentation, input.screenMatrix, input.timeSeconds);
+    const renderer = this.rendererOf();
+    renderer.update(this.controller(), input.timeSeconds);
+    renderer.compute(context.drawWidth, context.drawHeight, input.cameraUniform, input.presentation, input.screenMatrix, input.timeSeconds);
   }
 
   contributeAvailability(availability: RenderPassAvailability): void {
-    availability.pinsEnabled = availability.pinsEnabled || this.renderer.hasRenderablePins;
+    availability.pinsEnabled = availability.pinsEnabled || this.rendererOf().hasRenderablePins;
   }
 
   encode(layer: RenderLayer, pass: GPURenderPassEncoder): void {
-    if (layer === "pins") this.renderer.encode(pass);
+    if (layer === "pins") this.rendererOf().encode(pass);
   }
 }

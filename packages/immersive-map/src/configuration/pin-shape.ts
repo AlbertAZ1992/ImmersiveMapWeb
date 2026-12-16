@@ -127,7 +127,7 @@ function roundedRectangle(cornerRadius: number, tail = false): PinShape {
 
 /** The pin shapes. */
 export const PinShape = Object.freeze({
-  /** The engine's own shape: a rounded square with a small tail that points at the pin's place. The default. */
+  /** The engine's own shape: a rounded square with a small tail that points at the pin's place. */
   bubble: Object.freeze({
     kind: "bubble",
     anchor: Object.freeze({ x: 0.5, y: 1 }),

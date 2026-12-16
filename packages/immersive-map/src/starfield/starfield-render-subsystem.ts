@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
+import { deepEqual } from "../configuration/deep.ts";
 import type { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import type { StarfieldSettings } from "../configuration/scene-settings.ts";
 import { GlobeSkyVisibilityMath } from "../globe/globe-sky-visibility-math.ts";
@@ -89,8 +90,10 @@ export class StarfieldRenderSubsystem implements RenderSubsystem {
   private readonly layout: GPUBindGroupLayout;
   private readonly pipeline: GPURenderPipeline;
   /** Undefined when the model is empty (`starCount` 0): the pass is skipped and space still shows. */
-  private readonly starBuffer: GPUBuffer | undefined;
-  private readonly starCount: number;
+  private starBuffer: GPUBuffer | undefined;
+  private starCount = 0;
+  /** The settings the stars were made by and the frame's projection reads, the frame's own since (`update`). */
+  private config: StarfieldSettings;
   private readonly paramsBuffer: GPUBuffer;
   private readonly bindGroup: GPUBindGroup;
   private readonly staging = new Float32Array(PARAMS_BYTES / 4);
@@ -102,7 +105,7 @@ export class StarfieldRenderSubsystem implements RenderSubsystem {
 
   constructor(
     private readonly gpu: StarfieldPipelineContext,
-    private readonly config: StarfieldSettings,
+    config: StarfieldSettings,
     private readonly state: () => SceneFrameState | undefined,
   ) {
     const { device } = gpu;
@@ -111,15 +114,37 @@ export class StarfieldRenderSubsystem implements RenderSubsystem {
       entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { minBindingSize: PARAMS_BYTES } }],
     });
     this.pipeline = makeStarfieldPipeline(gpu, this.layout);
-    const stars = StarfieldModel.makeStars(config);
-    this.starCount = stars.length;
-    if (stars.length > 0) {
-      const data = StarfieldModel.vertexData(stars);
-      this.starBuffer = device.createBuffer({ label: "starfield stars", size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-      device.queue.writeBuffer(this.starBuffer, 0, data);
-    }
+    this.config = config;
+    this.makeStars(config);
     this.paramsBuffer = device.createBuffer({ label: "starfield", size: PARAMS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.bindGroup = device.createBindGroup({ label: "starfield", layout: this.layout, entries: [{ binding: 0, resource: { buffer: this.paramsBuffer } }] });
+  }
+
+  /** The stars of `config`, in a buffer of their own, the last ones let go. */
+  private makeStars(config: StarfieldSettings): void {
+    this.starBuffer?.destroy();
+    this.starBuffer = undefined;
+    const stars = StarfieldModel.makeStars(config);
+    this.starCount = stars.length;
+    if (stars.length === 0) return;
+    const data = StarfieldModel.vertexData(stars);
+    this.starBuffer = this.gpu.device.createBuffer({ label: "starfield stars", size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.gpu.device.queue.writeBuffer(this.starBuffer, 0, data);
+  }
+
+  /**
+   * The frame's starfield settings, so a change applies to the open map:
+   * the stars are made again when what they are made of changes (their
+   * count, sizes and brightness), the projection when its planes do.
+   */
+  private adopt(config: StarfieldSettings): void {
+    if (config === this.config) return;
+    const previous = this.config;
+    this.config = config;
+    // The planes and the radius are the frame's: what is left makes the stars.
+    const made = (settings: StarfieldSettings) => ({ ...settings, near: 0, far: 0, radiusScale: 0 });
+    if (!deepEqual(made(config), made(previous))) this.makeStars(config);
+    if (config.near !== previous.near || config.far !== previous.far) this.projectionAspect = undefined;
   }
 
   /** Whether the space decor is painted at all: the starfield is the only one, and transparent space has none. */
@@ -142,6 +167,7 @@ export class StarfieldRenderSubsystem implements RenderSubsystem {
   update(context: FrameContext): void {
     this.drawsThisFrame = false;
     const scene = this.state();
+    if (scene !== undefined) this.adopt(scene.settings.scene.starfield);
     if (scene === undefined || this.starBuffer === undefined || this.starCount === 0) return;
     if (scene.presentation.renderSurfaceMode !== "spherical" || !StarfieldRenderSubsystem.isStarfieldEnabled(scene.settings) || !this.frameShowsSky(scene)) return;
     const aspect = context.drawWidth / context.drawHeight;

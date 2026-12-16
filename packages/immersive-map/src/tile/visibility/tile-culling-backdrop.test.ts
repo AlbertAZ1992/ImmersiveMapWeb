@@ -9,13 +9,13 @@ import { describe, expect, test } from "vitest";
 import { FrameCameraStateResolver } from "../../camera/frame-camera-state-resolver.ts";
 import { ImmersiveMapCameraState } from "../../camera/immersive-map-camera-state.ts";
 import type { ViewMode } from "../../camera/view-mode.ts";
-import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
 import { ImmersiveMapProjection } from "../../geo/immersive-map-projection.ts";
 import { PresentationStateResolver } from "../../presentation/presentation-state-resolver.ts";
 import { TileCulling, type TileCullingInputs } from "./tile-culling.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 function makeFixture(zoom: number, renderSurfaceMode: ViewMode): Omit<TileCullingInputs, "targetZoom"> {
-  const settings = ImmersiveMapSettings.default;
+  const settings = daySettings;
   const center = ImmersiveMapProjection.worldMercator((40.7 * Math.PI) / 180, (-74.0 * Math.PI) / 180);
   const resolver = new FrameCameraStateResolver(settings);
   resolver.setCameraState(ImmersiveMapCameraState.make(center, zoom, 0, 0));

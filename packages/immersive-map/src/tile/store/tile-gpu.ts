@@ -55,9 +55,10 @@ export function arenaSlots(text: ArenaTextRunCounts): ArenaSlot[] {
 export const ArenaStride = {
   tileVertex: 16,
   extrudedVertex: 12,
-  polygonStyle: 16,
+  /** `TilePolygonStyle`: the colour's place in the frame's palette, then its flags. */
+  polygonStyle: 8,
   zoomFade: 8,
-  lineStyle: 68,
+  lineStyle: 48,
   treeInstance: 16,
   labelVertex: labelVertexLayout.stride,
 } as const;
@@ -188,6 +189,12 @@ export interface GpuTile {
 
 export const roadLayerKey = (structure: RoadStructureKind, role: RoadPassRole) => `${structure}/${role}`;
 
+/** The flags of a style table's entry (the core's `TilePolygonStyle`). */
+export const PolygonStyleFlag = {
+  /** The colour is opaque: the alpha a frame resolves it to is the zoom fade's. */
+  opaque: 1,
+} as const;
+
 /** Reads a road layer's style tables out of the arena before upload. */
 function readRoadStyles(arena: ArrayBuffer, styles: ArenaSpan, fades: ArenaSpan, lines: ArenaSpan): RoadStyleInfo[] {
   const count = styles.elementCount;
@@ -195,11 +202,11 @@ function readRoadStyles(arena: ArrayBuffer, styles: ArenaSpan, fades: ArenaSpan,
   const view = new DataView(arena);
   const out: RoadStyleInfo[] = [];
   for (let i = 0; i < count; i++) {
-    const alpha = view.getFloat32(styles.byteOffset + i * ArenaStride.polygonStyle + 12, true);
+    const flags = view.getUint32(styles.byteOffset + i * ArenaStride.polygonStyle + 4, true);
     const fadeBase = fades.byteOffset + i * ArenaStride.zoomFade;
     const lineBase = lines.byteOffset + i * ArenaStride.lineStyle;
     out.push({
-      isAlphaOpaque: alpha >= 1,
+      isAlphaOpaque: (flags & PolygonStyleFlag.opaque) !== 0,
       zoomFade: [view.getFloat32(fadeBase, true), view.getFloat32(fadeBase + 4, true)],
       // LineStyle: dashLengthPoints at 4, rampStartZoom at 36, rampEndZoom at 40, rampStartAlpha at 44.
       isDashed: view.getFloat32(lineBase + 4, true) > 0,
@@ -269,7 +276,8 @@ export function createGpuTile(device: GPUDevice, stylesLayout: GPUBindGroupLayou
   const buffer = device.createBuffer({
     label: "tile arena",
     size,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE,
+    // Written once more where the tile's label vertices are placed behind its upload (`SystemGlyphAtlas.place`).
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     mappedAtCreation: true,
   });
   const mapped = buffer.getMappedRange();
@@ -291,7 +299,7 @@ export function createGpuTile(device: GPUDevice, stylesLayout: GPUBindGroupLayou
           entries: [
             { binding: 0, resource: { buffer, offset: styles.byteOffset, size: styles.byteCount } },
             { binding: 1, resource: { buffer, offset: fades.byteOffset, size: Math.max(8, fades.byteCount) } },
-            { binding: 2, resource: { buffer, offset: lines.byteOffset, size: Math.max(68, lines.byteCount) } },
+            { binding: 2, resource: { buffer, offset: lines.byteOffset, size: Math.max(ArenaStride.lineStyle, lines.byteCount) } },
           ],
         });
     const isRoad = id.kind === "road";

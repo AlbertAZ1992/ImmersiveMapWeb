@@ -107,7 +107,7 @@ export const ImmersiveMapAttribution = Object.freeze({
   none: make([]),
 
   /**
-   * The engine's own credit, the first on the default badge's line
+   * The engine's own credit, the first on the badge's line
    * (`ImmersiveMapSettings.resolvedAttribution`). A courtesy, not a
    * license term: `AttributionSettings.showsEngineCredit` drops it.
    */

@@ -83,6 +83,19 @@ function px(value: number): string {
  * rules stated as CSS, and the frame functions keep the rules testable as
  * numbers.
  */
+/** The scroll of a line wider than the room it has: from its start to its end and back, resting at each. */
+export interface AttributionBadgeMarquee {
+  /** How far the line moves to show its end, in CSS pixels. */
+  readonly overflow: number;
+  /** The seconds of one way. */
+  readonly travelSeconds: number;
+  /** The seconds of rest at each end. */
+  readonly pauseSeconds: number;
+}
+
+/** A line under this much wider than its room is left still: the measured widths differ by a fraction of a pixel. */
+const minimumMarqueeOverflow = 1;
+
 export const AttributionBadgeLayoutMath = Object.freeze({
   /** The words between two credits on the line. */
   creditSeparator: " · ",
@@ -213,5 +226,32 @@ export const AttributionBadgeLayoutMath = Object.freeze({
       transform: centered ? "translateX(-50%)" : "none",
       maxWidth: `max(0px, calc(100% - ${left} - ${right} - ${px(margin * 2)}))`,
     };
+  },
+
+  /** The scroll of a line of `textWidth` in a room of `visibleWidth`, null for a line that fits or a speed that moves nothing. */
+  marquee(textWidth: number, visibleWidth: number, speed: number, pauseSeconds: number): AttributionBadgeMarquee | null {
+    const overflow = textWidth - visibleWidth;
+    if (!(visibleWidth > 0) || !(overflow >= minimumMarqueeOverflow) || !(speed > 0) || !Number.isFinite(speed)) return null;
+    return { overflow, travelSeconds: overflow / speed, pauseSeconds: Number.isFinite(pauseSeconds) ? Math.max(pauseSeconds, 0) : 0 };
+  },
+
+  /** The seconds of one round of a scroll: a rest, the way out, a rest, the way back. */
+  marqueeCycleSeconds(marquee: AttributionBadgeMarquee): number {
+    return 2 * (marquee.pauseSeconds + marquee.travelSeconds);
+  },
+
+  /**
+   * The scroll's keyframes, as shares of the round (`offset`) and of the
+   * overflow the line has moved (`share`): at rest at the start, at rest at
+   * the end, back.
+   */
+  marqueeKeyframes(marquee: AttributionBadgeMarquee): readonly { readonly offset: number; readonly share: number }[] {
+    const cycle = AttributionBadgeLayoutMath.marqueeCycleSeconds(marquee);
+    const shares = [0, 0, 1, 1, 0];
+    const offsets =
+      cycle > 0
+        ? [0, marquee.pauseSeconds / cycle, (marquee.pauseSeconds + marquee.travelSeconds) / cycle, (2 * marquee.pauseSeconds + marquee.travelSeconds) / cycle, 1]
+        : [0, 0, 0.5, 0.5, 1];
+    return offsets.map((offset, index) => ({ offset, share: shares[index]! }));
   },
 });

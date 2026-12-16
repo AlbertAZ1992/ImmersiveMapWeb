@@ -7,8 +7,8 @@ import { ARENA_SPAN_ALIGNMENT, type ArenaSpan, arenaSlots, ArenaStride, readLabe
 
 const style: PreparedLabelTextStyle = {
   key: 7,
-  fillColor: [0.1, 0.1, 0.1],
-  strokeColor: [1, 1, 1],
+  fillColor: 2,
+  strokeColor: 3,
   haloEm: 0.15,
   sizePoints: 12,
   weight: "thin",
@@ -18,8 +18,6 @@ const style: PreparedLabelTextStyle = {
   opacity: 1,
   haloSoftness: 0,
   isPointOfInterest: false,
-  sphereFillColor: null,
-  sphereStrokeColor: null,
 };
 
 /** An arena's metadata whose label slots hold these vertex counts, the other slots empty. */

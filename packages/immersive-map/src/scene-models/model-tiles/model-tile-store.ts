@@ -87,7 +87,7 @@ export class ModelTileStore<Mesh extends ModelTileStoreMesh> {
   private readonly emptyTiles = new Set<string>();
   private wantedTiles: Set<string> = new Set();
   private readonly zoomsTheArchiveLacks = new Set<number>();
-  private readonly costLimitBytes: number;
+  private costLimitBytes: number;
   private readonly now: () => number;
   private readonly schedule: (seconds: number, body: () => void) => void;
   private readonly warn: (message: string) => void;
@@ -172,6 +172,12 @@ export class ModelTileStore<Mesh extends ModelTileStoreMesh> {
     this.release(this.cache.trim(0, this.wantedTiles));
   }
 
+  /** A new budget for the loaded tiles, which the longest unused past it leave at once. */
+  setCostLimit(bytes: number): void {
+    this.costLimitBytes = Math.max(0, bytes);
+    this.evict();
+  }
+
   /** Releases the longest unused tiles past the budget. */
   evict(): void {
     this.release(this.cache.trim(this.costLimitBytes, this.wantedTiles));
@@ -227,6 +233,23 @@ export class ModelTileStore<Mesh extends ModelTileStoreMesh> {
     // An empty tile changes no picture, but a load that ended frees a slot
     // the next waiting tile takes on the frame this asks for.
     this.options.invalidate();
+  }
+
+  /**
+   * The network is back after being away: the tiles waiting out a pause
+   * after a failure are asked again on the frame this requests, and their
+   * failures are forgotten, so one that fails again (the network is often
+   * up a moment before a request gets through) waits the base pause and not
+   * the minute it had grown to offline.
+   */
+  networkDidReturn(): void {
+    let released = false;
+    for (const [key, state] of this.states) {
+      if (state.kind !== "failed") continue;
+      this.states.delete(key);
+      released = true;
+    }
+    if (released && !this.destroyed) this.options.invalidate();
   }
 
   private failLoad(key: string): void {

@@ -10,11 +10,10 @@
  * cache's namespace (`preparedTileCacheNamespace`).
  */
 
-import { deepEqual } from "../../configuration/deep.ts";
 import type { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
-import { type LabelFallbackPolicy, type LabelGlyphs, resolvedLabelGlyphs } from "../../configuration/label-settings.ts";
+import { type LabelFallbackPolicy, type LabelGlyphs, resolvedLabelGlyphs, resolvedLabelLanguage } from "../../configuration/label-settings.ts";
 import { resolvedGroundFlatteningFromTileZoom, resolvedMaximumZoomLevel } from "../../configuration/tile-settings.ts";
-import { defaultMapStyle, nightMapStyle, type ProtomapsBasemapTheme } from "../../style/theme.ts";
+import type { ProtomapsBasemapTheme } from "../../style/theme.ts";
 import { StableFNV1aHasher } from "../../utils/fnv1a.ts";
 import { BuildingCoveragePlanner } from "../placement/building-coverage-planner.ts";
 
@@ -40,10 +39,8 @@ export interface TileParseOptionsConfig {
 
 /** The whole parser configuration (crates/worker-wasm `ParserConfig`). */
 export interface TileParserConfig {
-  /** The built-in palette the theme starts from. */
-  readonly palette: "light" | "night";
-  /** A theme of the app's own, in place of the palette's: present only when the style is neither built-in one. */
-  readonly theme?: ProtomapsBasemapTheme;
+  /** The style's theme, the style file's: the parser has none of its own. */
+  readonly theme: ProtomapsBasemapTheme;
   /** The label language's code. */
   readonly language: string;
   readonly fallbackPolicy: LabelFallbackPolicy;
@@ -65,10 +62,10 @@ export function tileParseOptionsConfig(settings: ImmersiveMapSettings): TilePars
   const grids: Record<string, number> = {};
   for (const [zoom, grid] of Object.entries(tiles.groundFlattening.gridByTileZoom)) grids[zoom] = clampGrid(grid);
   return {
-    labelsEnabled: settings.data.labels.isEnabled,
+    labelsEnabled: settings.data.labels.isPrepared,
     addTestBorders: tiles.parsing.addTestBorders,
     buildingMinimumSourceZoom,
-    buildingDeepestSourceZoom: resolvedMaximumZoomLevel(tiles.coverage),
+    buildingDeepestSourceZoom: resolvedMaximumZoomLevel(tiles),
     groundFlatteningFromTileZoom: resolvedGroundFlatteningFromTileZoom(tiles),
     groundFlatteningGrid: clampGrid(tiles.groundFlattening.grid),
     groundFlatteningGridByTileZoom: grids,
@@ -85,14 +82,10 @@ export function tileParseOptionsConfig(settings: ImmersiveMapSettings): TilePars
  * falls back as the label policy says, at parse time.
  */
 export function tileParserConfig(settings: ImmersiveMapSettings, glyphs: readonly number[]): TileParserConfig {
-  const mapStyle = settings.data.mapStyle;
   const labels = settings.data.labels;
-  const night = deepEqual(mapStyle, nightMapStyle);
-  const builtIn = night || deepEqual(mapStyle, defaultMapStyle);
   return {
-    palette: night ? "night" : "light",
-    ...(builtIn ? {} : { theme: mapStyle.theme }),
-    language: labels.language.code,
+    theme: settings.data.mapStyle.theme,
+    language: resolvedLabelLanguage(labels).code,
     fallbackPolicy: labels.fallbackPolicy,
     glyphs,
     glyphSource: resolvedLabelGlyphs(labels.glyphs),
@@ -124,9 +117,11 @@ export function labelAtlasGlyphs(atlases: readonly LabelAtlasGlyphs[]): number[]
  * namespace is never served to a map that wants another (the Swift
  * `PreparedTileCacheIdentity`).
  */
-export function preparedTileCacheNamespace(settings: ImmersiveMapSettings, archiveURL: string, config: TileParserConfig): string {
+export function preparedTileCacheNamespace(settings: ImmersiveMapSettings, archiveURL: string, config: TileParserConfig, overviewRevision = ""): string {
   const source = new StableFNV1aHasher().combineString(archiveURL);
   for (const field of Object.keys(settings.tiles.network.tileRequestHeaders).sort()) source.combineString(`header:${field}`);
   const parse = new StableFNV1aHasher().combineString(JSON.stringify(config));
-  return `u${source.finalize().toString(16)}-p${parse.finalize().toString(16)}-o${settings.tiles.overview.isEnabled ? 1 : 0}`;
+  // The overview's archive, when it is not the engine's own (`resolvedOverviewSource`).
+  const overview = !settings.tiles.overview.isEnabled ? "0" : overviewRevision === "" ? "1" : `1a${new StableFNV1aHasher().combineString(overviewRevision).finalize().toString(16)}`;
+  return `u${source.finalize().toString(16)}-p${parse.finalize().toString(16)}-o${overview}`;
 }

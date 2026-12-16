@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { defaultRenderLoopSettings, renderLoopSettings } from "../configuration/view-settings.ts";
 import { PowerConstraintState, RenderLoopDriver, RenderLoopPacing } from "./render-loop-pacing.ts";
+import { daySettings, renderLoopSettings } from "../testing/day-settings.ts";
 
 /**
  * Swift `RenderLoopPacingParkedTests`. A parked map has nothing to present
@@ -13,7 +13,7 @@ import { PowerConstraintState, RenderLoopDriver, RenderLoopPacing } from "./rend
  */
 describe("RenderLoopPacing parked", () => {
   test("parked pacing pauses despite pending work", () => {
-    const pacing = new RenderLoopPacing(defaultRenderLoopSettings);
+    const pacing = new RenderLoopPacing(daySettings.data.renderLoop);
     pacing.requestOneFrame("tileAvailable");
     pacing.setRenderingActivity("labelFade", true);
     expect(pacing.needsFrameRendering).toBe(true);
@@ -30,7 +30,7 @@ describe("RenderLoopPacing parked", () => {
   });
 
   test("accumulated work resumes when shown again", () => {
-    const pacing = new RenderLoopPacing(defaultRenderLoopSettings);
+    const pacing = new RenderLoopPacing(daySettings.data.renderLoop);
     pacing.setParked(true);
     pacing.requestOneFrame("tileAvailable");
     pacing.setRenderingActivity("labelFade", true);
@@ -51,17 +51,17 @@ describe("RenderLoopPacing external camera drive", () => {
   const grace = RenderLoopPacing.externalCameraDriveGraceSeconds;
 
   test("a jump keeps the loop awake at the interaction rate", () => {
-    const pacing = new RenderLoopPacing(defaultRenderLoopSettings);
+    const pacing = new RenderLoopPacing(daySettings.data.renderLoop);
     expect(pacing.shouldPauseDisplayLink).toBe(true);
     pacing.noteExternalCameraDrive(10);
     expect(pacing.needsFrameRendering).toBe(true);
     expect(pacing.shouldPauseDisplayLink).toBe(false);
-    expect(pacing.targetFramesPerSecond).toBe(defaultRenderLoopSettings.interactionFramesPerSecond);
+    expect(pacing.targetFramesPerSecond).toBe(daySettings.data.renderLoop.interactionFramesPerSecond);
     expect(pacing.allowsFrameRateHeadroom).toBe(true);
   });
 
   test("the drive expires once its grace has passed", () => {
-    const pacing = new RenderLoopPacing(defaultRenderLoopSettings);
+    const pacing = new RenderLoopPacing(daySettings.data.renderLoop);
     pacing.noteExternalCameraDrive(10);
     pacing.expireExternalCameraDrive(10 + grace / 2);
     expect(pacing.needsFrameRendering, "still inside the grace").toBe(true);
@@ -71,7 +71,7 @@ describe("RenderLoopPacing external camera drive", () => {
   });
 
   test("consecutive jumps push the deadline", () => {
-    const pacing = new RenderLoopPacing(defaultRenderLoopSettings);
+    const pacing = new RenderLoopPacing(daySettings.data.renderLoop);
     pacing.noteExternalCameraDrive(10);
     pacing.expireExternalCameraDrive(10 + grace * 0.8);
     pacing.noteExternalCameraDrive(10 + grace * 0.8);
@@ -82,12 +82,12 @@ describe("RenderLoopPacing external camera drive", () => {
   });
 
   test("the expiry leaves other activities alone", () => {
-    const pacing = new RenderLoopPacing(defaultRenderLoopSettings);
+    const pacing = new RenderLoopPacing(daySettings.data.renderLoop);
     pacing.setRenderingActivity("labelFade", true);
     pacing.noteExternalCameraDrive(10);
     pacing.expireExternalCameraDrive(10 + grace);
     expect(pacing.needsFrameRendering).toBe(true);
-    expect(pacing.targetFramesPerSecond).toBe(defaultRenderLoopSettings.labelFadeFramesPerSecond);
+    expect(pacing.targetFramesPerSecond).toBe(daySettings.data.renderLoop.labelFadeFramesPerSecond);
   });
 });
 
@@ -147,7 +147,7 @@ describe("RenderLoopPacing power constraints", () => {
 
 /** The loop on `requestAnimationFrame`, driven by a fake scheduler and clock. */
 describe("RenderLoopDriver", () => {
-  function makeDriver(rendered: number[], configuration = defaultRenderLoopSettings) {
+  function makeDriver(rendered: number[], configuration = daySettings.data.renderLoop) {
     const callbacks: ((time: number) => void)[] = [];
     let time = 0;
     const driver = new RenderLoopDriver({

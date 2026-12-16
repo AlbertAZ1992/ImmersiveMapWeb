@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import type { VisibleTile } from "../../tile/placement/place-tile.ts";
 import { type Tile, tileKey } from "../../tile/tile.ts";
 import { modelTileDetailOfZoom, modelTileDetailZoom } from "./model-tile-detail.ts";
-import { defaultModelArchiveSettings } from "../../configuration/model-archive-settings.ts";
 import { type ModelTileDetailZooms, modelTileDetailAtZoom, modelTileZoomOfDetail, planModelTiles } from "./model-tile-planner.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 /**
  * Swift `ModelTilePlannerTests`: which level of detail a frame shows, and
@@ -43,7 +43,7 @@ describe("the levels of detail", () => {
   });
 
   it("are the camera zoom's", () => {
-    const settings = defaultModelArchiveSettings;
+    const settings = daySettings.data.modelArchive;
     expect(modelTileDetailAtZoom(14.5, undefined, settings)).toBe("low");
     expect(modelTileDetailAtZoom(15, undefined, settings)).toBe("medium");
     expect(modelTileDetailAtZoom(15.9, undefined, settings)).toBe("medium");

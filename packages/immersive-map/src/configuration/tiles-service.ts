@@ -6,7 +6,7 @@ import { ImmersiveMapAttribution } from "./attribution.ts";
 /**
  * The hosted ImmersiveMap tiles: vector tiles built from OpenStreetMap data,
  * under ODbL, and the tiles of building models, each at an address of its
- * own. Both are PMTiles archives too, readable over HTTP range requests. A map with the default settings renders
+ * own. Both are PMTiles archives too, readable over HTTP range requests. A map of the style files the engine ships renders
  * with both, and `.modelArchive(null)` leaves the models out. The ground
  * relief on Mapterhorn's open terrain is off until a map asks for it
  * (`.groundRelief({ isEnabled: true })`, `ImmersiveMapTerrainSource.mapterhorn`).
@@ -16,7 +16,8 @@ import { ImmersiveMapAttribution } from "./attribution.ts";
  */
 export const ImmersiveMapTilesService = Object.freeze({
   /**
-   * The hosted vector tiles by address, what a map reads by default. The
+   * The hosted vector tiles by address, what a map of the style files the
+   * engine ships reads. The
    * planet's date is in it, so a tile never changes under its address, and
    * the CDN and the browser keep it for good: a new planet is a new
    * template, which starts new cache namespaces.

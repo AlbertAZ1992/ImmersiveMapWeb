@@ -19,9 +19,10 @@ export interface WorkerArchives {
   /** The map's tiles: a PMTiles archive, by its absolute URL or as a Blob for an offline map, or tiles by address. */
   archive: string | Blob | TileAddresses;
   requestHeaders: Record<string, string>;
-  /** Lays the bundled overview into the tiles of zooms 0 to 7. */
+  /** Lays the overview into the tiles of zooms 0 to 7. */
   overviewEnabled: boolean;
-  overviewURL: string;
+  /** The overview's archive: the bundled one's URL, another URL, or the bytes a style file carried. */
+  overviewURL: string | Blob;
   /** Whether the setup will name a prepared-tile cache. */
   cacheEnabled: boolean;
 }

@@ -17,11 +17,12 @@ export function facadeTable(meta: TileArenaMeta, slots: ArenaSlot[], bytes: numb
   const count = meta.buildingAnchors.length;
   if (!count || !vertices || !indices || !styles || !indices.indexWidth) return;
   if (vertices.byteCount !== vertices.elementCount * stride || count > vertices.elementCount) return;
-  if (styles.byteCount < 16 || styles.byteCount % 16 !== 0) return;
+  if (!styles.byteCount || styles.byteCount !== styles.elementCount * 8) return;
+  const padded = Math.ceil(styles.byteCount / 16) * 16;
   const table: FacadeTable = {
     offset: Math.ceil(bytes / 256) * 256,
-    first: styles.byteCount / 16,
-    byteCount: styles.byteCount + count * 16,
+    first: padded / 16,
+    byteCount: padded + count * 16,
   };
   return { table, styles, vertices, indices };
 }
@@ -55,7 +56,7 @@ export function writeFacades(
   const { table, vertices, indices, styles } = layout;
   const bytes = new Uint8Array(arena, styles.byteOffset, styles.byteCount);
   new Uint8Array(output, table.offset, styles.byteCount).set(bytes);
-  const records = new Float32Array(output, table.offset + styles.byteCount, meta.buildingAnchors.length * 4);
+  const records = new Float32Array(output, table.offset + table.first * 16, meta.buildingAnchors.length * 4);
   meta.buildingAnchors.forEach(([x, y], i) => {
     records[i * 4] = x;
     records[i * 4 + 1] = y;

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { type CameraSettings, cameraSettings, clampZoom, defaultCameraSettings } from "../configuration/camera-settings.ts";
+import { type CameraSettings, clampZoom } from "../configuration/camera-settings.ts";
 import { CameraStateController } from "./camera-state-controller.ts";
 import { ImmersiveMapCameraPosition } from "./immersive-map-camera-position.ts";
 import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
+import { cameraSettings, daySettings } from "../testing/day-settings.ts";
 
 /**
  * The zoom range is a single funnel: every gesture, command and camera flight
@@ -23,11 +24,11 @@ describe("Camera zoom range", () => {
 
   // Clamping rules
 
-  test("the default settings keep the whole globe reachable", () => {
+  test("the day's settings keep the whole globe reachable", () => {
     // The default range must stay open at the bottom: an app that never
     // touches minimumZoom keeps the globe overview.
-    expect(defaultCameraSettings.minimumZoom).toBe(0);
-    expect(clampZoom(defaultCameraSettings, 0)).toBe(0);
+    expect(daySettings.data.camera.minimumZoom).toBe(0);
+    expect(clampZoom(daySettings.data.camera, 0)).toBe(0);
   });
 
   test("the clamp pulls the zoom up to the minimum", () => {

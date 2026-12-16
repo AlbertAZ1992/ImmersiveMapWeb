@@ -42,6 +42,7 @@ import relief_ from "../relief/shaders/ground-relief.wgsl?raw";
 import { TileSourceStencilPriority } from "../drawers/depth-rank.ts";
 import { groundReliefBindGroupLayout } from "../relief/frame/ground-relief-gpu.ts";
 import { stageEntry } from "../../render/core/stage-constants.ts";
+import { TILE_PALETTE_COLOR_BYTES } from "../palette/tile-palette-layout.ts";
 
 export type FlatTileClass = "opaqueFills" | "fills" | "lines" | "roadOpaque" | "roadBlended" | "roadEdgeLines";
 
@@ -134,6 +135,8 @@ export class FlatTilePipelines {
         // The shadow map's windows, which the relief samples at its raised points.
         { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d-array" } },
         { binding: 8, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
+        // The frame's palette (tile/palette/tile-palette.ts, `kTilePaletteBinding`): the colour every style names.
+        { binding: 9, visibility, buffer: { type: "read-only-storage", minBindingSize: TILE_PALETTE_COLOR_BYTES } },
       ],
     });
     this.drawLayout = device.createBindGroupLayout({

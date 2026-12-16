@@ -12,11 +12,11 @@ use pmtiles::{ArchiveContents, ArchiveDirectories};
 use tile_prep::Preparer;
 use wasm_bindgen::prelude::*;
 
+mod glyph_host;
 mod parse;
-mod system_glyphs;
 mod terrain;
 pub use parse::{ParsedTile, TileParser, glyph_distance_field};
-pub use system_glyphs::GlyphHost;
+pub use glyph_host::CanvasGlyphHost;
 pub use terrain::{DecodedTerrain, decode_terrain_tile};
 
 #[wasm_bindgen]

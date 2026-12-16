@@ -9,7 +9,7 @@
 // tests' pages.
 //   npm run dev        (the address Vite prints)
 
-import { type FrameEvent, ImmersiveMap, ImmersiveMapGeoBounds, ImmersiveMapSettings, ImmersiveMapTileGridController, ImmersiveMapTileID, ImmersiveMapTilesService } from "@artembobkin/immersive-map";
+import { type FrameEvent, ImmersiveMap, ImmersiveMapGeoBounds, ImmersiveMapSettings, ImmersiveMapTileGridController, ImmersiveMapTileID, ImmersiveMapTilesService, dayStyleFile, nightStyleFile } from "@artembobkin/immersive-map";
 
 const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const input = (id: string): HTMLInputElement => element<HTMLInputElement>(id);
@@ -22,6 +22,7 @@ const gridZoom = 15;
 const grid = new ImmersiveMapTileGridController();
 const map = await ImmersiveMap.create({
   container: element("map"),
+  settings: dayStyleFile,
   camera: { center: [37.6175, 55.752], zoom: 15.5, pitch: 55 * degrees },
   tileGrid: grid,
 });
@@ -29,10 +30,10 @@ const map = await ImmersiveMap.create({
 /** The centre of Moscow within the Garden Ring, roughly. */
 const gardenRing = ImmersiveMapGeoBounds.make({ latitude: 55.729, longitude: 37.583 }, { latitude: 55.774, longitude: 37.658 });
 
-/** The settings of the page's controls, over the map's defaults. */
+/** The settings of the page's controls, over the style file the page chose: the day's or the night's. */
 function settingsOfThePanel(): ImmersiveMapSettings {
   const format = select("labelFormat").value;
-  let settings = ImmersiveMapSettings.default
+  let settings = ImmersiveMapSettings.fromStyleFile(input("night").checked ? nightStyleFile : dayStyleFile)
     .tileGridSettings({
       zoomRange: [gridZoom, gridZoom],
       labelFormat: format === "xyz" || format === "hidden" ? format : "zxy",
@@ -44,7 +45,6 @@ function settingsOfThePanel(): ImmersiveMapSettings {
     })
     .tileGridSelection({ limit: null, selectableBounds: input("bounds").checked ? gardenRing : null })
     .doubleTapZoom(input("doubleTapZoom").checked);
-  if (input("night").checked) settings = settings.night();
   if (input("flat").checked) settings = settings.globe({ isEnabled: false });
   settings = settings.modelArchive(input("models").checked ? ImmersiveMapTilesService.modelArchiveURL : null);
   return settings;

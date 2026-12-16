@@ -5,11 +5,11 @@
 // of `DebugOverlayShadowGroupTests`.
 
 import { describe, expect, test } from "vitest";
-import { defaultSceneLightSettings } from "../../configuration/scene-settings.ts";
 import type { Vector3 } from "../../configuration/color.ts";
 import { ShadowFrameStateResolver } from "../../shadows/shadow-frame-state-resolver.ts";
 import { DebugOverlayShadowSettingsPlanner } from "./debug-overlay-shadow-settings-planner.ts";
 import { DebugOverlaySunAngles, DebugOverlaySunDial } from "./debug-overlay-sun-angles.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 const elevationRange = DebugOverlayShadowSettingsPlanner.elevationRange;
 
@@ -35,9 +35,9 @@ describe("DebugOverlaySunAngles", () => {
     }
   });
 
-  /** Every shadow of a map with the defaults is aimed by a sun in the south-west. */
+  /** Every shadow of a map with the day's values is aimed by a sun in the south-west. */
   test("the default light reads as a south-western sun", () => {
-    const angles = DebugOverlaySunAngles.angles(defaultSceneLightSettings.direction);
+    const angles = DebugOverlaySunAngles.angles(daySettings.data.scene.light.direction);
     expect(angles.azimuthDegrees).toBeGreaterThan(180);
     expect(angles.azimuthDegrees).toBeLessThan(270);
     expect(Math.abs(angles.elevationDegrees - 54.2)).toBeLessThanOrEqual(0.5);

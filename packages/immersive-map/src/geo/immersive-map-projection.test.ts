@@ -3,10 +3,10 @@
 
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraState } from "../camera/immersive-map-camera-state.ts";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import { PresentationStateResolver } from "../presentation/presentation-state-resolver.ts";
 import { ImmersiveMapProjection } from "./immersive-map-projection.ts";
 import { lonLatToWorld, worldToLonLat } from "./mercator.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 function expectClose(actual: number, expected: number, accuracy: number): void {
   expect(Math.abs(actual - expected), `${actual} vs ${expected}`).toBeLessThanOrEqual(accuracy);
@@ -40,8 +40,8 @@ describe("ImmersiveMapProjection meter scale", () => {
    */
   test("the render map size doubles across an integer zoom", () => {
     const center = ImmersiveMapProjection.worldMercator(0.6, 0.4);
-    const atFive = PresentationStateResolver.resolve(ImmersiveMapCameraState.make(center, 5.0, 0, 0), defaultPresentationSettings);
-    const atSix = PresentationStateResolver.resolve(ImmersiveMapCameraState.make(center, 6.0, 0, 0), defaultPresentationSettings);
+    const atFive = PresentationStateResolver.resolve(ImmersiveMapCameraState.make(center, 5.0, 0, 0), daySettings.data.presentation);
+    const atSix = PresentationStateResolver.resolve(ImmersiveMapCameraState.make(center, 6.0, 0, 0), daySettings.data.presentation);
     expectClose(atSix.flatRenderState.renderMapSize / atFive.flatRenderState.renderMapSize, 2, 1e-9);
   });
 });

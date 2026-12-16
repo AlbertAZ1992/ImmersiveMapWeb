@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { type ImmersiveMapStillConfiguration, type ImmersiveMapStillOptions, immersiveMapStillConfiguration, validateStillConfiguration } from "../configuration/export-configuration.ts";
-import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
+import { ImmersiveMapSettings, type ImmersiveMapSettingsSource } from "../configuration/immersive-map-settings.ts";
 import type { ImmersiveMapLayersController } from "../layers/immersive-map-layers-controller.ts";
 import type { ImmersiveMapPin } from "../pins/immersive-map-pin.ts";
 import type { ImmersiveMapSceneModel } from "../scene-models/immersive-map-scene-model.ts";
@@ -14,8 +14,8 @@ import { OffscreenExportSession, yieldToEventLoop } from "./offscreen-export-ses
 
 /** What one still is made of. */
 export interface ImmersiveMapStillCaptureOptions {
-  /** The map to draw, the tile source and the style included. `ImmersiveMapSettings.default` when left out. */
-  readonly settings?: ImmersiveMapSettings | undefined;
+  /** The map to draw, the tile source and the style included: a style file's bytes, or settings made of one. */
+  readonly settings: ImmersiveMapSettingsSource;
   /** Where to look from, the start an untouched map opens at when left out. */
   readonly camera?: ImmersiveMapCameraOption | undefined;
   /** The pins to draw: values, or a controller whose pins and groups are copied as they are now. */
@@ -96,7 +96,7 @@ export class ImmersiveMapStillRecorder {
    * otherwise (the canvas encodes it). Rejects with an
    * `ImmersiveMapStillCaptureError`.
    */
-  capture(options: ImmersiveMapStillCaptureOptions & ImmersiveMapStillEncoding = {}): Promise<Blob> {
+  capture(options: ImmersiveMapStillCaptureOptions & ImmersiveMapStillEncoding): Promise<Blob> {
     return this.run(options, (canvas) => {
       const { type = "image/png", quality } = options;
       return new Promise<Blob>((resolve, reject) => {
@@ -106,7 +106,7 @@ export class ImmersiveMapStillRecorder {
   }
 
   /** Renders one frame and returns it as a picture to draw (the Swift `CGImage`). Rejects with an `ImmersiveMapStillCaptureError`. */
-  captureImageBitmap(options: ImmersiveMapStillCaptureOptions = {}): Promise<ImageBitmap> {
+  captureImageBitmap(options: ImmersiveMapStillCaptureOptions): Promise<ImageBitmap> {
     return this.run(options, (canvas) => createImageBitmap(canvas));
   }
 
@@ -142,7 +142,7 @@ async function captureSettledStill<Output>(
   let session: OffscreenExportSession;
   try {
     session = await OffscreenExportSession.open({
-      settings: options.settings ?? ImmersiveMapSettings.default,
+      settings: ImmersiveMapSettings.of(options.settings),
       camera: options.camera,
       pins,
       layers: options.layers ?? undefined,

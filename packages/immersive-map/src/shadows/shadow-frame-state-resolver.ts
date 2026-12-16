@@ -3,6 +3,7 @@
 
 import type { ViewMode } from "../camera/view-mode.ts";
 import { type SceneSettings, shadowFarCoverageMeters, shadowNearCoverageMeters, shadowStrength } from "../configuration/scene-settings.ts";
+import { colorCurveValue, zoomCurveValue } from "../configuration/zoom-curve.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import { mat4Invert } from "../math/mat4-invert.ts";
 import { type Mat4, Matrix, mat4Multiply } from "../math/matrix.ts";
@@ -10,6 +11,7 @@ import type { Vec2, Vec3 } from "../math/vec.ts";
 import type { ShadowCascadeSlot } from "./shadow-cascade-atlas.ts";
 import type { ShadowFrameState } from "./shadow-frame-state.ts";
 import { type ShadowCascadeUniform, ShadowCascadeUniform as CascadeUniform, type ShadowUniform } from "./shadow-uniform.ts";
+import { clamp } from "../math/scalar.ts";
 
 /**
  * Fits the directional light's camera and produces the frame's
@@ -123,8 +125,6 @@ export interface MaterializedShadowWindow {
   readonly uniform: ShadowCascadeUniform;
 }
 
-const clamp = (value: number, lower: number, upper: number): number => Math.min(Math.max(value, lower), upper);
-
 function cascadeOf(inputs: ShadowFitInputs, slot: ShadowCascadeSlot): ShadowCascadeInputs | undefined {
   return slot === "near" ? inputs.near : inputs.far;
 }
@@ -237,7 +237,7 @@ export const ShadowFrameStateResolver = {
 
     const heights = input.groundHeights;
     const groundHeights: readonly [number, number] = heights === undefined ? [0, 0] : [Math.min(heights[0], 0), Math.max(heights[1], 0)];
-    const tint = shadows.tint;
+    const tint = colorCurveValue(shadows.tint, input.zoom);
     return {
       lightDirection,
       lightView,
@@ -248,7 +248,7 @@ export const ShadowFrameStateResolver = {
       far,
       groundHeights,
       normalOffsetTexels: clamp(shadows.normalOffsetTexels, R.normalOffsetTexelsRange[0], R.normalOffsetTexelsRange[1]),
-      softness: clamp(shadows.softness, R.softnessRange[0], R.softnessRange[1]),
+      softness: clamp(zoomCurveValue(shadows.softness, input.zoom), R.softnessRange[0], R.softnessRange[1]),
       panShift,
       strength,
       tint: [clamp(tint[0], 0, 1), clamp(tint[1], 0, 1), clamp(tint[2], 0, 1)],

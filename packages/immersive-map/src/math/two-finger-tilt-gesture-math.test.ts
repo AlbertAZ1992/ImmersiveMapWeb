@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { defaultCameraSettings } from "../configuration/camera-settings.ts";
 import { TwoFingerTiltGestureMath } from "./two-finger-tilt-gesture-math.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 /**
  * The two-finger tilt shares its touches with the pinch and rotation
@@ -66,8 +66,8 @@ describe("TwoFingerTiltGestureMath", () => {
     expect(TwoFingerTiltGestureMath.pitchDelta(-100, 800, 1.2, -2.0)).toBeCloseTo(0.3, 4);
   });
 
-  test("the default settings tilt at double speed", () => {
-    expect(defaultCameraSettings.tiltGestureSensitivity).toBeCloseTo(2.0, 4);
+  test("the day's settings tilt at double speed", () => {
+    expect(daySettings.data.camera.tiltGestureSensitivity).toBeCloseTo(2.0, 4);
   });
 
   test("a zero-height view produces no delta", () => {

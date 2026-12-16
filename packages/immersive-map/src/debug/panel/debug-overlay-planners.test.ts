@@ -7,12 +7,9 @@
 // smaller planners' edits and the panel's number formats.
 
 import { describe, expect, test } from "vitest";
-import { defaultModelArchiveSettings, maximumModelDepthBias } from "../../configuration/model-archive-settings.ts";
-import { defaultAtmosphereSettings, defaultFogSettings, defaultGlobeLightSettings } from "../../configuration/scene-settings.ts";
-import { defaultTileSettings } from "../../configuration/tile-settings.ts";
-import { zoomCurve, zoomCurveStops } from "../../configuration/zoom-curve.ts";
+import { maximumModelDepthBias } from "../../configuration/model-archive-settings.ts";
+import { zoomCurve, zoomCurveStops, zoomCurveValue } from "../../configuration/zoom-curve.ts";
 import { DebugOverlayHUDContentRequest } from "../../render/debug/debug-overlay-hud-snapshot-store.ts";
-import { defaultTerrainOcclusion } from "../../style/theme.ts";
 import { DebugOverlayAtmosphereSettingsPlanner, DebugOverlaySkySettingsPlanner } from "./debug-overlay-atmosphere-settings-planner.ts";
 import { DebugOverlayColor } from "./debug-overlay-color.ts";
 import { DebugOverlayValueText, formatG } from "./debug-overlay-geometry.ts";
@@ -22,6 +19,7 @@ import { DebugOverlayModelArchiveSettingsPlanner } from "./debug-overlay-model-a
 import { DebugOverlayOcclusionPlanner } from "./debug-overlay-occlusion-planner.ts";
 import { DebugOverlayPanelCategory } from "./debug-overlay-panel-category.ts";
 import { DebugOverlayTerrainSurroundingsSettingsPlanner } from "./debug-overlay-terrain-surroundings-settings-planner.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 const contains = (range: { readonly lowerBound: number; readonly upperBound: number }, value: number) =>
   value >= range.lowerBound && value <= range.upperBound;
@@ -54,13 +52,13 @@ describe("DebugOverlayPanelCategory", () => {
 
 describe("the atmosphere and the sky", () => {
   test("the sliders cover the shipping default", () => {
-    const atmosphere = defaultAtmosphereSettings;
-    expect(contains(DebugOverlayAtmosphereSettingsPlanner.intensityRange, atmosphere.intensity)).toBe(true);
+    const atmosphere = daySettings.data.scene.atmosphere;
+    expect(contains(DebugOverlayAtmosphereSettingsPlanner.intensityRange, zoomCurveValue(atmosphere.intensity, 3))).toBe(true);
     for (const stop of zoomCurveStops(atmosphere.thickness)) {
       expect(contains(DebugOverlayAtmosphereSettingsPlanner.thicknessAxes.valueRange, stop.value)).toBe(true);
       expect(contains(DebugOverlayAtmosphereSettingsPlanner.thicknessAxes.zoomRange, stop.zoom)).toBe(true);
     }
-    expect(contains(DebugOverlayAtmosphereSettingsPlanner.sunInfluenceRange, atmosphere.sunInfluence)).toBe(true);
+    expect(contains(DebugOverlayAtmosphereSettingsPlanner.sunInfluenceRange, zoomCurveValue(atmosphere.sunInfluence, 3))).toBe(true);
   });
 
   test("the titles carry the value", () => {
@@ -71,7 +69,7 @@ describe("the atmosphere and the sky", () => {
   });
 
   test("the sky's controls edit the colours and mean nothing with it off", () => {
-    const sky = DebugOverlaySkySettingsPlanner.withSkyColor(defaultFogSettings, [0.1, 0.2, 0.3]);
+    const sky = DebugOverlaySkySettingsPlanner.withSkyColor(daySettings.data.scene.fog, [0.1, 0.2, 0.3], 14);
     expect(sky.skyColor).toEqual([0.1, 0.2, 0.3]);
     expect(DebugOverlaySkySettingsPlanner.controlsEnabled(DebugOverlaySkySettingsPlanner.withEnabled(sky, false))).toBe(false);
   });
@@ -84,9 +82,9 @@ describe("the globe light", () => {
     expect(planner.softnessTitle(0.25)).toBe("Terminator softness 0.25");
     expect(planner.subsolarLatitudeTitle(10)).toBe("Sun latitude 10°");
     expect(planner.subsolarLongitudeTitle(-15)).toBe("Sun longitude -15°");
-    expect(contains(planner.softnessRange, defaultGlobeLightSettings.terminatorSoftness)).toBe(true);
-    expect(planner.withSubsolarLatitude(defaultGlobeLightSettings, 10.6).subsolarLatitudeDegrees).toBe(11);
-    expect(planner.withTerminatorSoftness(defaultGlobeLightSettings, 0.256).terminatorSoftness).toBe(0.26);
+    expect(contains(planner.softnessRange, zoomCurveValue(daySettings.data.scene.globeLight.terminatorSoftness, 3))).toBe(true);
+    expect(planner.withSubsolarLatitude(daySettings.data.scene.globeLight, 10.6).subsolarLatitudeDegrees).toBe(11);
+    expect(planner.withTerminatorSoftness(daySettings.data.scene.globeLight, 0.256, 3).terminatorSoftness).toEqual(zoomCurve(0.26));
   });
 });
 
@@ -105,21 +103,20 @@ describe("the ambient occlusion", () => {
   });
 
   test("the controls read as one occlusion", () => {
-    const occlusion = DebugOverlayOcclusionPlanner.occlusion(defaultTerrainOcclusion, {
+    const occlusion = DebugOverlayOcclusionPlanner.occlusion(daySettings.data.mapStyle.theme.terrainOcclusion, {
       isEnabled: false,
-      strengthSlider: 0.456,
       radiusSlider: 1,
       directionsSegment: 9,
       resolutionSegment: 0,
     });
-    expect(occlusion).toEqual({ isEnabled: false, strength: 0.46, radiusMeters: 20_000, directions: 32, resolution: 64 });
+    expect(DebugOverlayOcclusionPlanner.withStrength(occlusion, 0.456, 12)).toEqual({ isEnabled: false, strength: zoomCurve(0.46), radiusMeters: 20_000, directions: 32, resolution: 64 });
   });
 });
 
 describe("the smaller planners", () => {
   test("the surroundings go out in round metres and hundredths of a second", () => {
     const planner = DebugOverlayTerrainSurroundingsSettingsPlanner;
-    const settings = planner.settings(defaultTileSettings.groundRelief.surroundings, {
+    const settings = planner.settings(daySettings.data.tiles.groundRelief.surroundings, {
       sampleRadiusMetres: 4000.4,
       plainBelowMetres: 149.6,
       mountainsAboveMetres: 600,
@@ -128,7 +125,7 @@ describe("the smaller planners", () => {
     expect(settings).toEqual({ sampleRadiusMetres: 4000, plainBelowMetres: 150, mountainsAboveMetres: 600, smoothingHalfLife: 0.46 });
     expect(planner.smoothingHalfLifeTitle(0.5)).toBe("Smoothing 0.50 s");
     expect(planner.sampleRadiusTitle(4000)).toBe("Radius 4000 m");
-    const surroundings = defaultTileSettings.groundRelief.surroundings;
+    const surroundings = daySettings.data.tiles.groundRelief.surroundings;
     expect(contains(planner.sampleRadiusRange, surroundings.sampleRadiusMetres)).toBe(true);
     expect(contains(planner.plainBelowRange, surroundings.plainBelowMetres)).toBe(true);
     expect(contains(planner.mountainsAboveRange, surroundings.mountainsAboveMetres)).toBe(true);
@@ -140,8 +137,8 @@ describe("the smaller planners", () => {
     expect(DebugOverlayLabelOpacitySettingsPlanner.poisTitle(zoomCurve(1), 12)).toBe("POI opacity 1.00");
     const planner = DebugOverlayModelArchiveSettingsPlanner;
     expect(planner.depthBiasAxes.valueRange.upperBound).toBe(maximumModelDepthBias);
-    expect(planner.depthBiasTitle(defaultModelArchiveSettings.depthBias, 14)).toBe("Depth bias 0.050");
-    expect(planner.depthBias({ ...defaultModelArchiveSettings, archiveURL: null })).toBeUndefined();
+    expect(planner.depthBiasTitle(daySettings.data.modelArchive.depthBias, 14)).toBe("Depth bias 0.050");
+    expect(planner.depthBias({ ...daySettings.data.modelArchive, archiveURL: null })).toBeUndefined();
     expect(planner.edited(zoomCurve(1))).toEqual(zoomCurve(maximumModelDepthBias));
   });
 

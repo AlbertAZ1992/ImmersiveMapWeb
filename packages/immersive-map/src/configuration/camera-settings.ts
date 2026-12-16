@@ -3,13 +3,11 @@
 
 import type { GeoCoordinate } from "../geo/geo-coordinate.ts";
 import type { ClosedRange } from "../math/closed-range.ts";
-import { deepFreeze, mergeOptions } from "./deep.ts";
-import type { Options } from "./deep.ts";
 
 /**
  * The invisible drag zones in the bottom corners that let one thumb drive
  * the camera: pitch in the bottom leading corner, zoom in the bottom
- * trailing one. Both are on by default, so a map on a phone is driven with
+ * trailing one. Both are on in the day's file, so a map on a phone is driven with
  * one hand out of the box. A zone captures the drags that would otherwise
  * pan the map there, and nothing on screen announces it: turn a zone off
  * (`cameraControlZones({ pitch, zoom })`) where the corner belongs to the
@@ -18,11 +16,6 @@ import type { Options } from "./deep.ts";
 export interface ControlZoneSettings {
   readonly isPitchZoneEnabled: boolean;
   readonly isZoomZoneEnabled: boolean;
-}
-
-/** The control zones, both on unless stated. */
-export function controlZoneSettings(options: Options<ControlZoneSettings> = {}): ControlZoneSettings {
-  return deepFreeze(mergeOptions({ isPitchZoneEnabled: true, isZoomZoneEnabled: true }, options));
 }
 
 /**
@@ -65,11 +58,6 @@ export interface GlobeUprightPull {
 /** The name the camera's code reads the upright pull by. */
 export type GlobeUprightPullSettings = GlobeUprightPull;
 
-/** The upright pull, over zooms 3 to 6 with a 0.2 s half-life unless stated. */
-export function globeUprightPull(options: Options<GlobeUprightPull> = {}): GlobeUprightPull {
-  return deepFreeze(mergeOptions<GlobeUprightPull>({ zoomRange: { lowerBound: 3, upperBound: 6 }, halfLife: 0.2 }, options));
-}
-
 /**
  * What happens at the edge of the area the map center belongs in.
  *
@@ -102,19 +90,13 @@ export type CameraBoundsEdgeBehavior =
 export const CameraBoundsEdgeBehavior = Object.freeze({
   /** A wall. */
   hard: Object.freeze({ kind: "hard" }) as CameraBoundsEdgeBehavior,
-  /** An elastic band, 200 points of stretch, a 0.35 s half-life and a progression of 2 unless stated. */
-  elastic(
-    options: {
-      readonly maximumStretch?: number | undefined;
-      readonly pullHalfLife?: number | undefined;
-      readonly pullProgression?: number | undefined;
-    } = {},
-  ): CameraBoundsEdgeBehavior {
+  /** An elastic band of the stretch, the half-life and the progression given. */
+  elastic(options: { readonly maximumStretch: number; readonly pullHalfLife: number; readonly pullProgression: number }): CameraBoundsEdgeBehavior {
     return Object.freeze({
       kind: "elastic",
-      maximumStretch: options.maximumStretch ?? 200,
-      pullHalfLife: options.pullHalfLife ?? 0.35,
-      pullProgression: options.pullProgression ?? 2,
+      maximumStretch: options.maximumStretch,
+      pullHalfLife: options.pullHalfLife,
+      pullProgression: options.pullProgression,
     });
   },
 });
@@ -173,35 +155,33 @@ export interface CameraBounds {
   readonly pullZoomRange: ClosedRange;
   /** How the pull runs across `pullZoomRange`. */
   readonly pullCurve: PullCurve;
-  /** A wall or an elastic band at the edge of the area, elastic by default. */
+  /** A wall or an elastic band at the edge of the area. */
   readonly edgeBehavior: CameraBoundsEdgeBehavior;
 }
 
-/** The fields of camera bounds: the corners required, the pull over zooms 1 to 2, ease-in-out, elastic, unless stated. */
-export interface CameraBoundsOptions {
-  readonly southWest: GeoCoordinate;
-  readonly northEast: GeoCoordinate;
-  readonly pullZoomRange?: ClosedRange | undefined;
-  readonly pullCurve?: PullCurve | undefined;
-  readonly edgeBehavior?: CameraBoundsEdgeBehavior | undefined;
-}
-
-export function cameraBounds(options: CameraBoundsOptions): CameraBounds {
-  return deepFreeze({
-    southWest: options.southWest,
-    northEast: options.northEast,
-    pullZoomRange: options.pullZoomRange ?? { lowerBound: 1, upperBound: 2 },
-    pullCurve: options.pullCurve ?? PullCurve.easeInOut,
-    edgeBehavior: options.edgeBehavior ?? CameraBoundsEdgeBehavior.elastic(),
-  });
+/**
+ * The part of the map view the camera leaves out when it centres, in
+ * points: the point the camera looks at is the centre of the view's bounds
+ * inset by the padding. A map under a bottom sheet gives the sheet's height
+ * as `bottom`, and the map's centre is then the centre of what the sheet
+ * leaves uncovered. The whole view is still drawn: the padding moves the
+ * centre, it clips nothing. A style file holds it for every engine. This
+ * engine keeps the value and writes it back, and its camera does not read
+ * it yet.
+ */
+export interface CameraPadding {
+  readonly top: number;
+  readonly left: number;
+  readonly bottom: number;
+  readonly right: number;
 }
 
 export interface CameraSettings {
-  /** The highest pitch the camera can reach, in radians from straight down: 85 degrees by default. */
+  /** The highest pitch the camera can reach, in radians from straight down: 85 degrees in the day's file. */
   readonly maximumPitch: number;
   /**
    * The lowest pitch the camera can reach, in radians from straight down.
-   * Zero (the default) allows the top-down view. A floor above the ceiling
+   * Zero (as in the day's file) allows the top-down view. A floor above the ceiling
    * yields to it.
    */
   readonly minimumPitch: number;
@@ -212,40 +192,38 @@ export interface CameraSettings {
    */
   readonly minimumZoom: number;
   /**
-   * The highest zoom the camera can reach: 20 by default, five levels past
+   * The highest zoom the camera can reach: 20 in the day's file, five levels past
    * the deepest tile (15), close enough to stand among the trees and read
    * the facades. The tiles' detail is blown up there past what it was drawn
-   * for. The flattened ground (`GroundFlatteningSettings`, on by default)
+   * for. The flattened ground (`GroundFlatteningSettings`, on in the day's file)
    * keeps the near ground whole at any depth. A layered ground's rank depth
    * holds a level past the tiles' zoom, so with the flattening off a street
    * tilt this deep can drop blocks of the near ground: a map that turns the
    * flattening off lowers this with it.
    */
   readonly maximumZoom: number;
-  /** The zoom the camera flies to when it focuses a marker. */
-  readonly focusedMarkerZoom: number;
   /**
    * How far the camera may rotate away from north, in radians, symmetric
-   * around it. Null (the default) leaves rotation unbounded. The cap applies
+   * around it. Null leaves rotation unbounded. The cap applies
    * on both surfaces. With a `globeBearingLimit` the globe's window opens
    * with zoom, and the cap becomes the widest that window opens instead of
    * the full half turn.
    */
   readonly maximumAbsoluteBearing: number | null;
-  /** The globe's zoom-dependent rotation window, null (the default) for none: the globe then turns as freely as the flat map. */
+  /** The globe's zoom-dependent rotation window, null for none: the globe then turns as freely as the flat map. */
   readonly globeBearingLimit: GlobeBearingLimit | null;
   /**
-   * The pull that keeps a zoomed-out globe upright, on by default. Null
+   * The pull that keeps a zoomed-out globe upright, on in the day's file. Null
    * turns it off: the globe then keeps any bearing and pitch at every zoom.
    */
   readonly globeUprightPull: GlobeUprightPull | null;
-  /** The region the camera is held to, null (the default) for the whole world. */
+  /** The region the camera is held to, null for the whole world. */
   readonly bounds: CameraBounds | null;
-  /** Extra pitch, in radians, the ceiling gains from `highZoomPitchExtensionStartZoom` to `highZoomPitchExtensionEndZoom`. 0 by default. */
+  /** Extra pitch, in radians, the ceiling gains from `highZoomPitchExtensionStartZoom` to `highZoomPitchExtensionEndZoom`. 0 in the day's file. */
   readonly highZoomPitchExtension: number;
   readonly highZoomPitchExtensionStartZoom: number;
   readonly highZoomPitchExtensionEndZoom: number;
-  /** A second extension of the ceiling, in radians, over `extraHighZoomPitchExtensionStartZoom` to `extraHighZoomPitchExtensionEndZoom`. 0 by default. */
+  /** A second extension of the ceiling, in radians, over `extraHighZoomPitchExtensionStartZoom` to `extraHighZoomPitchExtensionEndZoom`. 0 in the day's file. */
   readonly extraHighZoomPitchExtension: number;
   readonly extraHighZoomPitchExtensionStartZoom: number;
   readonly extraHighZoomPitchExtensionEndZoom: number;
@@ -273,7 +251,7 @@ export interface CameraSettings {
   readonly rotationGestureSensitivity: number;
   /**
    * Whether a double tap (a double click with a mouse) zooms the map in by
-   * one level toward the point. On by default. While it is on, a single tap
+   * one level toward the point. On in the day's file. While it is on, a single tap
    * is not known to be single until the double tap interval has passed, so
    * everything a tap does (a pin, a shape of a layer, a tile of the tile
    * grid) answers that much later, and two quick taps on one place are the
@@ -288,7 +266,7 @@ export interface CameraSettings {
    * mouse button and still make a click, in points. A drag of the map
    * begins only past it. A hand that clicks moves the mouse a point or two,
    * and without a tolerance such a click is taken for a drag: the map
-   * shifts and nothing is picked. 4 by default. Raise it for a mouse that
+   * shifts and nothing is picked. 4 in the day's file. Raise it for a mouse that
    * slips under a click, lower it for a drag that answers sooner. A touch
    * keeps its own, wider tolerance.
    */
@@ -298,7 +276,7 @@ export interface CameraSettings {
    * drag across the whole view height sweeps. Applies to the two-finger
    * vertical drag on touch input and to the tilt drag (right button, or
    * Alt-drag) with a mouse. 1 makes a full-height drag exactly span the
-   * range, the default 2 reaches it in half. Dragging down tilts further and
+   * range, 2 reaches it in half. Dragging down tilts further and
    * up levels off. A negative value inverts the direction, so -2 tilts on
    * the way up at the same speed.
    */
@@ -327,59 +305,8 @@ export interface CameraSettings {
    */
   readonly animatedZoomHalfLife: number;
   readonly controlZones: ControlZoneSettings;
-}
-
-/**
- * The default camera: tilted nearly to the horizon, 85 degrees from
- * straight down, on both surfaces and at every zoom, so a camera can look
- * along the streets at the skyline.
- */
-export const defaultCameraSettings: CameraSettings = deepFreeze({
-  maximumPitch: (Math.PI * 17) / 36,
-  minimumPitch: 0,
-  minimumZoom: 0,
-  maximumZoom: 20,
-  focusedMarkerZoom: 15.25,
-  maximumAbsoluteBearing: null,
-  globeBearingLimit: null,
-  globeUprightPull: globeUprightPull(),
-  bounds: null,
-  highZoomPitchExtension: 0,
-  highZoomPitchExtensionStartZoom: 15,
-  highZoomPitchExtensionEndZoom: 16,
-  extraHighZoomPitchExtension: 0,
-  extraHighZoomPitchExtensionStartZoom: 18.4,
-  extraHighZoomPitchExtensionEndZoom: 20,
-  gesturePanTranslationScale: 0.1,
-  worldPanSensitivity: 0.05,
-  worldPanSpeed: 0.5,
-  pinchZoomFactor: 0.4,
-  pinchZoomVelocityFactor: 0.2,
-  pinchZoomVelocityLimit: 8,
-  zoomAnchorFactor: 1,
-  dragZoomFactor: 2,
-  dragZoomVelocityFactor: 0.35,
-  dragZoomVelocityLimit: 5,
-  rotationGestureSensitivity: 0.6,
-  isDoubleTapZoomEnabled: true,
-  tapMovementTolerancePoints: 4,
-  tiltGestureSensitivity: 2,
-  globePanInertiaEnabled: true,
-  globePanInertiaHalfLife: 0.28,
-  globePanInertiaActivationVelocity: 450,
-  globePanInertiaStopVelocity: 60,
-  globePanInertiaMaxInitialVelocity: 7000,
-  pitchFollowEnabled: true,
-  pitchFollowHalfLife: 0.06,
-  bearingFollowEnabled: true,
-  bearingFollowHalfLife: 0.06,
-  animatedZoomHalfLife: 0.15,
-  controlZones: controlZoneSettings(),
-});
-
-/** Camera settings, every field not stated at the default camera's value. */
-export function cameraSettings(options: Options<CameraSettings> = {}): CameraSettings {
-  return deepFreeze(mergeOptions(defaultCameraSettings, options));
+  /** The part of the map view the camera leaves out when it centres, see `CameraPadding`. */
+  readonly padding: CameraPadding;
 }
 
 /**

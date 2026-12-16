@@ -8,13 +8,13 @@
 // store/ground-relief-store.test.ts, read off a loaded tile as the Swift test does.
 
 import { describe, expect, test } from "vitest";
-import { groundReliefSettings } from "../../../configuration/tile-settings.ts";
 import { GroundRelief } from "../lifts/ground-relief.ts";
 import relief from "../shaders/ground-relief.wgsl?raw";
 import { GroundReliefTile } from "../store/ground-relief-tile.ts";
 import { halves } from "../store/half-float.ts";
 import { flatAnswer, makeTestRelief } from "../testing/ground-relief-fakes.ts";
 import { GroundReliefUniform } from "./ground-relief-uniform.ts";
+import { groundReliefSettings } from "../../../testing/day-settings.ts";
 
 /** The members of a WGSL struct, `[name, type]`, in order. */
 function members(source: string, struct: string): [string, string][] {

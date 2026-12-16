@@ -6,7 +6,6 @@
 // merging and the locality of clusters, run against the engine's solver.
 
 import { describe, expect, test } from "vitest";
-import { defaultPinSettings } from "../../configuration/pin-settings.ts";
 import type { ScreenPointOutput } from "../../geo/geo-screen-projection-math.ts";
 import { ImmersiveMapPin, PinImageSource } from "../immersive-map-pin.ts";
 import type { PinClusterPolicy } from "../immersive-map-pin.ts";
@@ -15,12 +14,13 @@ import { PinCollisionGeometry, PinCollisionLayout, projectedPinFromScreen } from
 import type { PinCollisionItem, ProjectedPin } from "./pin-collision-types.ts";
 import { PinCollisionLayoutSolver } from "./pin-collision-layout-solver.ts";
 import type { PinCollisionSettings } from "./pin-collision-layout-solver.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 /** Test geometry: a pin body of radius 50, a visible circle of 46, the body center 55 px above the anchor. */
 const geometry: PinCollisionGeometry = { pinSizePx: 100, bodyRadiusPx: 50, circleBodyRadiusPx: 46, bodyCenterOffsetX: 0, bodyCenterOffsetY: 55 };
 
 function makeConfig(overrides: Partial<PinCollisionSettings> = {}): PinCollisionSettings {
-  return { ...defaultPinSettings, collisionPaddingPx: 0, maxOffsetPx: 220, collisionIterations: 10, springK: 0.25, smoothing: 0.35, compressedScale: 0.55, groupingThreshold: 10, ...overrides };
+  return { ...daySettings.data.pins, collisionPaddingPx: 0, maxOffsetPx: 220, collisionIterations: 10, springK: 0.25, smoothing: 0.35, compressedScale: 0.55, groupingThreshold: 10, ...overrides };
 }
 
 const image = PinImageSource.remote("https://example.invalid/pin.png");
@@ -393,8 +393,8 @@ describe("PinCollisionLayoutSolver: flowers", () => {
     }
   });
 
-  test("ten piled pins form a flower with the default settings", () => {
-    const config = { ...defaultPinSettings, smoothing: 0.35 };
+  test("ten piled pins form a flower with the day's settings", () => {
+    const config = { ...daySettings.data.pins, smoothing: 0.35 };
     const layout = solveUntilSettled(new PinCollisionLayoutSolver(), range(1, 10).map((id) => makeProjected(id, 400 + id * 0.5, 300)), config);
     expect(layout.flowerGroups.length).toBe(1);
     expect(layout.flowerGroups[0]!.memberIDs.length).toBe(10);
@@ -403,7 +403,7 @@ describe("PinCollisionLayoutSolver: flowers", () => {
   });
 
   test("the default grouping boundary is five pins", () => {
-    const config = { ...defaultPinSettings, smoothing: 0.35 };
+    const config = { ...daySettings.data.pins, smoothing: 0.35 };
     expect(config.groupingThreshold).toBe(5);
     const pile = (count: number) => solveUntilSettled(new PinCollisionLayoutSolver(), range(1, count).map((id) => makeProjected(id, 400 + id * 0.5, 300)), config);
     const five = pile(5);
@@ -581,7 +581,7 @@ describe("PinCollisionLayoutSolver: large scenes do bounded work", () => {
     const bigGeometry: PinCollisionGeometry = { pinSizePx: 128, bodyRadiusPx: 64, circleBodyRadiusPx: 59, bodyCenterOffsetX: 0, bodyCenterOffsetY: 70 };
     const solver = new PinCollisionLayoutSolver();
     let layout = PinCollisionLayout.empty;
-    for (let frame = 0; frame < 3; frame++) layout = solver.solve(pins, bigGeometry, { ...defaultPinSettings, smoothing: 0.35 }, frame / 60);
+    for (let frame = 0; frame < 3; frame++) layout = solver.solve(pins, bigGeometry, { ...daySettings.data.pins, smoothing: 0.35 }, frame / 60);
     expect(layout.pinItems.length).toBeLessThanOrEqual(30_000);
     expect(layout.flowerGroups.length).toBeGreaterThan(0);
     expect(layout.flowerGroups.reduce((sum, group) => sum + group.memberIDs.length, 0)).toBeGreaterThan(29_000);

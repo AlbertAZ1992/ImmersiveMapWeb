@@ -288,6 +288,18 @@ export class PinsGpu {
     return true;
   }
 
+  /**
+   * Lets the pictures' and the counters' atlases go, for pin settings of
+   * another size: the next renderer makes them again on its first pin.
+   */
+  resetAtlases(): void {
+    this.atlasTexture?.destroy();
+    this.atlasTexture = undefined;
+    this.badgeTexture?.destroy();
+    this.badgeTexture = undefined;
+    this.group = undefined;
+  }
+
   /** The counters' atlas, made when the first counter is drawn. */
   ensureBadgeAtlas(width: number, height: number): void {
     if (this.badgeTexture !== undefined) return;

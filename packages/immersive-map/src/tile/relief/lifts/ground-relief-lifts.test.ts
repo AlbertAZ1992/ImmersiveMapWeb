@@ -9,7 +9,6 @@
 // surroundings' reading, which follow their doc comments.
 
 import { afterEach, describe, expect, test } from "vitest";
-import { defaultTerrainSurroundingsSettings, groundReliefSettings } from "../../../configuration/tile-settings.ts";
 import { ImmersiveMapProjection } from "../../../geo/immersive-map-projection.ts";
 import type { Vec2 } from "../../../math/vec.ts";
 import type { Tile } from "../../tile.ts";
@@ -20,6 +19,7 @@ import { type BuildingAnchorTile, BuildingReliefLifts } from "./building-relief-
 import { GroundRelief } from "./ground-relief.ts";
 import { GroundReliefSurroundings } from "./ground-relief-surroundings.ts";
 import { terrainSurroundingsEqual } from "./terrain-surroundings.ts";
+import { daySettings, groundReliefSettings } from "../../../testing/day-settings.ts";
 
 function expectClose(actual: number | undefined, expected: number, accuracy: number, message?: string): void {
   expect(actual, message).toBeDefined();
@@ -106,7 +106,7 @@ describe("BuildingReliefLifts", () => {
 });
 
 describe("GroundReliefSurroundings", () => {
-  const settings = defaultTerrainSurroundingsSettings;
+  const settings = daySettings.data.tiles.groundRelief.surroundings;
 
   test("the span lies between the thresholds, and the kind holds between them", () => {
     expect(GroundReliefSurroundings.mountainousness(150, settings)).toBe(0);

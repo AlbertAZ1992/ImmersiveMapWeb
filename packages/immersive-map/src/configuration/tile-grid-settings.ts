@@ -53,55 +53,55 @@ export interface TileGridSettings {
    * shows the tiles of the camera's zoom, clamped into this range: `[12, 15]`
    * follows the camera between those zooms and stays at 12 above and at 15
    * below, and `[15, 15]` shows the zoom 15 tiles alone, whatever the
-   * camera's zoom. Every zoom by default.
+   * camera's zoom. Every zoom in the day's file.
    */
   readonly zoomRange: readonly [number, number];
   /**
    * The grid hides while a tile is narrower on screen than this, in points,
    * so a deep zoom seen from far above is not a mesh of lines. Under a
    * tilted camera the far tiles fade by the same width. Lower it to see the
-   * grid from farther, at the price of more tiles drawn. 48 by default.
+   * grid from farther, at the price of more tiles drawn. 48 in the day's file.
    */
   readonly minimumTileScreenPoints: number;
-  /** The texts hide while a tile is narrower on screen than this, in points: below it the numbers are too small to read. 96 by default. */
+  /** The texts hide while a tile is narrower on screen than this, in points: below it the numbers are too small to read. 96 in the day's file. */
   readonly labelMinimumTileScreenPoints: number;
   /**
    * The most tiles the grid draws in a frame, those nearest to where the
    * camera looks first. It bounds the work of a frame under a camera tilted
-   * to the horizon. 512 by default.
+   * to the horizon. 512 in the day's file.
    */
   readonly maximumDrawnTiles: number;
   /** The color of the borders. */
   readonly lineColor: Rgba;
-  /** The width of a border, in points, the same at every zoom. 1 by default. */
+  /** The width of a border, in points, the same at every zoom. 1 in the day's file. */
   readonly lineWidthPoints: number;
   /** The color of the text. */
   readonly labelColor: Rgba;
   /** The color of the outline round the text, which keeps it readable over any ground. */
   readonly labelHaloColor: Rgba;
-  /** The width of the outline round the text, in points, 0 for none. 1.5 by default. */
+  /** The width of the outline round the text, in points, 0 for none. 1.5 in the day's file. */
   readonly labelHaloWidthPoints: number;
   /** The color laid over a selected tile. */
   readonly selectedFillColor: Rgba;
-  /** What is written inside a tile. An `ImmersiveMapTileGridController.labelProvider` takes its place. `zxy` by default. */
+  /** What is written inside a tile. An `ImmersiveMapTileGridController.labelProvider` takes its place. `zxy` in the day's file. */
   readonly labelFormat: TileGridLabelFormat;
-  /** The widest the text may be, as a share of the tile's width. The text is sized to the tile, so it grows and shrinks with it. 0.7 by default. */
+  /** The widest the text may be, as a share of the tile's width. The text is sized to the tile, so it grows and shrinks with it. 0.7 in the day's file. */
   readonly labelMaximumWidthShare: number;
-  /** The tallest the text may be, as a share of the tile's height. 0.12 by default. */
+  /** The tallest the text may be, as a share of the tile's height. 0.12 in the day's file. */
   readonly labelMaximumHeightShare: number;
   /**
    * Whether the user can select and deselect tiles on the map, by
    * `selectionGesture`. Turn it off to show the grid and a selection made
-   * from code without letting the user change it. On by default.
+   * from code without letting the user change it. On in the day's file.
    */
   readonly isTapSelectionEnabled: boolean;
   /**
-   * The gesture that selects and deselects a tile, a tap by default. Change
+   * The gesture that selects and deselects a tile, a tap in the day's file. Change
    * it when the tap or the double tap is wanted for something else, or to
    * keep a stray tap from changing the selection.
    */
   readonly selectionGesture: TileGridSelectionGesture;
-  /** Whether the gesture may hold many tiles selected or one, many by default. A selection made from code is not held to it. */
+  /** Whether the gesture may hold many tiles selected or one, many in the day's file. A selection made from code is not held to it. */
   readonly selectionMode: TileGridSelectionMode;
   /**
    * The most tiles taps may select, null for no limit. A tap past the limit
@@ -117,27 +117,6 @@ export interface TileGridSettings {
    */
   readonly selectableBounds: ImmersiveMapGeoBounds | null;
 }
-
-export const defaultTileGridSettings: TileGridSettings = deepFreeze({
-  zoomRange: [0, ImmersiveMapTileID.maximumZoom],
-  minimumTileScreenPoints: 48,
-  labelMinimumTileScreenPoints: 96,
-  maximumDrawnTiles: 512,
-  lineColor: [0.05, 0.07, 0.1, 0.75],
-  lineWidthPoints: 1,
-  labelColor: [0.05, 0.07, 0.1, 1],
-  labelHaloColor: [1, 1, 1, 0.9],
-  labelHaloWidthPoints: 1.5,
-  selectedFillColor: [0.1, 0.45, 1, 0.35],
-  labelFormat: "zxy",
-  labelMaximumWidthShare: 0.7,
-  labelMaximumHeightShare: 0.12,
-  isTapSelectionEnabled: true,
-  selectionGesture: "tap",
-  selectionMode: "multiple",
-  selectionLimit: null,
-  selectableBounds: null,
-});
 
 const share = (value: number): number => Math.min(Math.max(value, 0), 1);
 
@@ -155,7 +134,7 @@ export function clampedTileGridZoomRange(range: readonly [number, number]): read
  * `selectableBounds` are set when given, null included: null is a value
  * there, no limit and the whole map.
  */
-export function tileGridSettings(options: Options<TileGridSettings> = {}, base: TileGridSettings = defaultTileGridSettings): TileGridSettings {
+export function tileGridSettings(options: Options<TileGridSettings>, base: TileGridSettings): TileGridSettings {
   const o = options as Partial<TileGridSettings>;
   const bounds = o.selectableBounds === undefined ? base.selectableBounds : o.selectableBounds;
   return deepFreeze({

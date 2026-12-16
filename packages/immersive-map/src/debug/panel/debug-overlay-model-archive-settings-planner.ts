@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { closedRange } from "../../math/closed-range.ts";
-import { clampedModelDepthBias, defaultModelDepthBias, maximumModelDepthBias } from "../../configuration/model-archive-settings.ts";
+import { clampedModelDepthBias, maximumModelDepthBias } from "../../configuration/model-archive-settings.ts";
 import type { ModelArchiveSettings } from "../../configuration/model-archive-settings.ts";
 import { zoomCurveValue } from "../../configuration/zoom-curve.ts";
 import type { ImmersiveMapZoomCurve } from "../../configuration/zoom-curve.ts";
@@ -26,7 +26,7 @@ export const DebugOverlayModelArchiveSettingsPlanner = {
   absentTitle: "No model archive on this map",
 
   depthBiasTitle(depthBias: ImmersiveMapZoomCurve, cameraZoom: number): string {
-    return DebugOverlayModelArchiveSettingsPlanner.depthBiasText(zoomCurveValue(depthBias, cameraZoom, depthBiasAxes.interpolation));
+    return DebugOverlayModelArchiveSettingsPlanner.depthBiasText(zoomCurveValue(depthBias, cameraZoom));
   },
 
   depthBiasText(depthBias: number): string {
@@ -38,9 +38,9 @@ export const DebugOverlayModelArchiveSettingsPlanner = {
     return archive.archiveURL === null ? undefined : archive.depthBias;
   },
 
-  /** The curve the graph draws: the archive's bias, or the default faintly on a map without an archive (the graph then disabled). */
-  displayedDepthBias(depthBias: ImmersiveMapZoomCurve | undefined): ImmersiveMapZoomCurve {
-    return depthBias ?? defaultModelDepthBias;
+  /** The curve the graph draws: the settings' bias, faintly on a map without an archive (the graph then disabled). */
+  displayedDepthBias(archive: ModelArchiveSettings): ImmersiveMapZoomCurve {
+    return archive.depthBias;
   },
 
   /** The graph's edited curve, held under the ceiling as the settings hold it. */

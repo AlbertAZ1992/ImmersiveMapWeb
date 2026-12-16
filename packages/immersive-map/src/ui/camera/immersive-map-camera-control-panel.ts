@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import { ImmersiveMapCameraPosition } from "../../camera/immersive-map-camera-position.ts";
-import { defaultCameraSettings } from "../../configuration/camera-settings.ts";
 import { CameraControlMath, type CameraControlDegreesRange } from "./camera-control-math.ts";
 import type { ImmersiveMapCameraController } from "./immersive-map-camera-controller.ts";
 import { ImmersiveMapCameraAngleLimits, ImmersiveMapCameraBearingLimits, ImmersiveMapCameraSnapshot } from "./immersive-map-camera-snapshot.ts";
@@ -15,8 +14,8 @@ export interface ImmersiveMapCameraControlPanelOptions {
   readonly camera: ImmersiveMapCameraController;
   /** The position the panel shows until the camera reports a snapshot. The origin, north up and top-down, by default. */
   readonly initialCameraPosition?: ImmersiveMapCameraPosition;
-  /** The pitch ceiling, in radians, until the camera reports a snapshot. The default camera's `maximumPitch` by default. */
-  readonly maximumPitch?: number;
+  /** The pitch ceiling, in radians, until the camera reports a snapshot: the settings' `camera.maximumPitch`. */
+  readonly maximumPitch: number;
 }
 
 const accentColor = "rgb(5,140,242)";
@@ -115,7 +114,7 @@ export class ImmersiveMapCameraControlPanel {
   /** Builds the panel over `options.container`, enabled, and starts following the camera. */
   constructor(options: ImmersiveMapCameraControlPanelOptions) {
     this.camera = options.camera;
-    this.maximumPitch = options.maximumPitch ?? defaultCameraSettings.maximumPitch;
+    this.maximumPitch = options.maximumPitch;
     this.livePosition = options.initialCameraPosition ?? ImmersiveMapCameraPosition.default;
 
     const element = document.createElement("div");

@@ -48,13 +48,6 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
   readonly ready: Promise<void>;
   /** Turns a prepared tile into GPU state, on the main thread. */
   materialize: (tile: Tile, prepared: PreparedTilePayload) => MaterializeOutcome = () => "allocationOrStoreFailed";
-  /**
-   * What a prepared tile takes before it is materialized, where its names
-   * are set with glyphs drawn as the map shows them: the glyphs are put
-   * in the atlas and the tile's vertices moved to them. It waits for the
-   * pictures the atlas lacks.
-   */
-  placeGlyphs: ((prepared: PreparedTilePayload) => Promise<void>) | undefined;
   onParsed: ((tile: Tile, timings: { parse: number }) => void) | undefined;
   /** The archive's deepest zoom as a worker read it from the header. */
   onArchiveDepth: ((maxZoom: number) => void) | undefined;
@@ -82,7 +75,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
   ) {
     this.hasPreparedDiskCache = archives.cacheEnabled;
     if (typeof archives.archive === "string") this.directories.warm(archives.archive, archives.requestHeaders);
-    if (archives.overviewEnabled) this.directories.warm(archives.overviewURL, {});
+    if (archives.overviewEnabled && typeof archives.overviewURL === "string") this.directories.warm(archives.overviewURL, {});
     const readies: Promise<void>[] = [];
     for (let index = 0; index < size; index++) {
       const worker = new Worker(new URL("./tile-worker.ts", import.meta.url), { type: "module", name: `tiles-${index}` });
@@ -128,7 +121,7 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
   }
 
   private directorySource(source: "archive" | "overview"): { url: string; headers: Record<string, string> } | undefined {
-    if (source === "overview") return { url: this.archives.overviewURL, headers: {} };
+    if (source === "overview") return typeof this.archives.overviewURL === "string" ? { url: this.archives.overviewURL, headers: {} } : undefined;
     return typeof this.archives.archive === "string" ? { url: this.archives.archive, headers: this.archives.requestHeaders } : undefined;
   }
 
@@ -167,7 +160,6 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     const answer = await this.call(tile, (id) => ({ type: "disk", id, tile }), signal);
     if (answer.type !== "disk" || !answer.prepared) return undefined;
     await this.landing;
-    await this.placeGlyphs?.(answer.prepared);
     return this.materialize(tile, answer.prepared);
   }
 
@@ -201,7 +193,6 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     this.onParsed?.(tile, answer.timings);
     onParsed?.(noLayerTimings);
     await this.landing;
-    await this.placeGlyphs?.(answer.prepared);
     return { ok: true, materialize: this.materialize(tile, answer.prepared) };
   }
 

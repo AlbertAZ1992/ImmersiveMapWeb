@@ -26,11 +26,15 @@ import { keyHalves } from "../collisions/base-label-rank.ts";
 import { type LabelBlockMove, LabelWorkingSetChange } from "../common/label-working-set-change.ts";
 import { type RoadLabelGeometry, RoadLabelPlacement } from "./road-label-placer.ts";
 
-/** The style a tile without one of its own draws its road names in (the Swift `RoadLabelCache.fallbackStyle`). */
+/**
+ * The style a tile without one of its own stands in for its road names
+ * with (the Swift `RoadLabelCache.fallbackStyle`): such a tile has no road
+ * name to draw, so its colours are the palette's transparent place.
+ */
 export const roadLabelFallbackStyle: PreparedLabelTextStyle = Object.freeze<PreparedLabelTextStyle>({
   key: 0,
-  fillColor: [0.54, 0.54, 0.52],
-  strokeColor: [0.54, 0.54, 0.52],
+  fillColor: 0,
+  strokeColor: 0,
   haloEm: 0,
   sizePoints: 18,
   weight: "thin",
@@ -40,8 +44,6 @@ export const roadLabelFallbackStyle: PreparedLabelTextStyle = Object.freeze<Prep
   opacity: 1,
   haloSoftness: 0,
   isPointOfInterest: false,
-  sphereFillColor: null,
-  sphereStrokeColor: null,
 });
 
 /** One tile's road labels in the working set. */

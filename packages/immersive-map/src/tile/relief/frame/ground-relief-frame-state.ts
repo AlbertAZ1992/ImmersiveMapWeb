@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { CameraTerrainFollow } from "../../../camera/relief/camera-terrain-follow.ts";
+import { deepEqual } from "../../../configuration/deep.ts";
+import { zoomCurveValue } from "../../../configuration/zoom-curve.ts";
 import { groundReliefTileZoom, type GroundReliefSettings } from "../../../configuration/tile-settings.ts";
 import type { Vec2, Vec3 } from "../../../math/vec.ts";
-import { defaultHillshade, defaultTerrainOcclusion, type ImmersiveMapHillshade, type ImmersiveMapTerrainOcclusion } from "../../../style/theme.ts";
+import type { ImmersiveMapHillshade, ImmersiveMapTerrainOcclusion } from "../../../style/theme.ts";
 import type { FlatRingBand } from "../../visibility/flat-ring-rules.ts";
 import { TileCoverageZoomPolicy } from "../../visibility/tile-coverage-zoom-policy.ts";
 import { GroundReliefOcclusionKey } from "../store/ground-relief-occlusion.ts";
@@ -12,6 +14,7 @@ import { GroundReliefStore } from "../store/ground-relief-store.ts";
 import { GroundReliefFrame } from "./ground-relief-frame.ts";
 import { GroundReliefHillshade, type GroundReliefHillshadeAmounts, type GroundReliefHillshadeFade } from "./ground-relief-hillshade.ts";
 import { GroundReliefUniform } from "./ground-relief-uniform.ts";
+import { clamp, smooth } from "../../../math/scalar.ts";
 
 /**
  * The ground relief's state across frames, which the frame sets once a
@@ -31,12 +34,12 @@ import { GroundReliefUniform } from "./ground-relief-uniform.ts";
  * after reads `frame`.
  */
 export class GroundReliefFrameState {
-  private readonly configuredExaggeration: number;
+  private configuredExaggeration: number;
   private readonly appearZoom: number;
-  private readonly collapseZoom: number;
-  private readonly collapsesWhereTerrainIsMissing: boolean;
+  private collapseZoom: number;
+  private collapsesWhereTerrainIsMissing: boolean;
   private readonly deepestTileZoom: number;
-  private readonly transitionSeconds: number;
+  private transitionSeconds: number;
   /**
    * The frame's tile zoom the ground rises from, the tile zoom of
    * `GroundReliefSettings.appearZoom`: a frame of coarser tiles, and
@@ -44,7 +47,7 @@ export class GroundReliefFrameState {
    */
   readonly fromTileZoom: number;
   /** The least height the camera keeps over the relief under it. */
-  readonly cameraClearanceMetres: number;
+  cameraClearanceMetres: number;
 
   private hillshadeStyle: ImmersiveMapHillshade;
   private occlusionStyle: ImmersiveMapTerrainOcclusion;
@@ -81,9 +84,9 @@ export class GroundReliefFrameState {
   constructor(
     readonly store: GroundReliefStore,
     settings: GroundReliefSettings,
-    deepestTileZoom = 15,
-    hillshade: ImmersiveMapHillshade = defaultHillshade,
-    occlusion: ImmersiveMapTerrainOcclusion = defaultTerrainOcclusion,
+    deepestTileZoom: number,
+    hillshade: ImmersiveMapHillshade,
+    occlusion: ImmersiveMapTerrainOcclusion,
   ) {
     this.configuredExaggeration = settings.exaggeration;
     this.appearZoom = settings.appearZoom;
@@ -101,6 +104,21 @@ export class GroundReliefFrameState {
     store.setOcclusionKey(GroundReliefOcclusionKey.ofStyle(occlusion));
     this.resolveHillshade();
     this.publishDemandFrame();
+  }
+
+  /**
+   * The settings a running map changes in place (the Swift
+   * `GroundReliefFrameState.apply(settings:)`): the exaggeration, the
+   * collapse, the transition and the camera's clearance, which the next
+   * frame reads. The rest of the relief is built with it.
+   */
+  apply(settings: GroundReliefSettings): void {
+    this.configuredExaggeration = settings.exaggeration;
+    this.collapseZoom = settings.collapseZoom;
+    this.collapsesWhereTerrainIsMissing = settings.collapsesWhereTerrainIsMissing;
+    this.transitionSeconds = Math.max(settings.transitionSeconds, 0);
+    this.cameraClearanceMetres = Math.max(0, settings.cameraClearanceMetres);
+    this.settledFrame = undefined;
   }
 
   /** The relief as the frame draws it, settled by the setters before it. */
@@ -169,8 +187,7 @@ export class GroundReliefFrameState {
     } else {
       this.standing = target;
     }
-    const share = this.standing;
-    const eased = share * share * (3 - 2 * share);
+    const eased = smooth(this.standing);
     this.risenShare = eased;
     this.strength = this.configuredExaggeration * eased;
     this.resolveHillshade();
@@ -252,23 +269,14 @@ export class GroundReliefFrameState {
     const resolved = style ?? this.occlusionStyle;
     this.occlusionDebugView = debugView;
     this.changed();
-    const current = this.occlusion;
-    if (
-      resolved.isEnabled === current.isEnabled &&
-      resolved.strength === current.strength &&
-      resolved.radiusMeters === current.radiusMeters &&
-      resolved.directions === current.directions &&
-      resolved.resolution === current.resolution
-    ) {
-      return;
-    }
+    if (deepEqual(resolved, this.occlusion)) return;
     this.occlusion = resolved;
     this.store.setOcclusionKey(GroundReliefOcclusionKey.ofStyle(resolved));
   }
 
   /** The strength the fills darken by this frame and whether they draw the occlusion alone. */
   private get occlusionUniform(): [number, number, number, number] {
-    const strength = this.occlusion.isEnabled ? Math.min(Math.max(this.occlusion.strength, 0), 1) * this.risenShare : 0;
+    const strength = this.occlusion.isEnabled ? clamp(zoomCurveValue(this.occlusion.strength, this.frameZoom), 0, 1) * this.risenShare : 0;
     return [strength, this.occlusionDebugView ? 1 : 0, 0, 0];
   }
 

@@ -6,14 +6,13 @@ import type { ImmersiveMapAttributionCredit } from "./attribution.ts";
 import { deepFreeze, mergeOptions } from "./deep.ts";
 import type { Options } from "./deep.ts";
 import { ImmersiveMapTerrainSource } from "./terrain-source.ts";
-import { ImmersiveMapTilesService } from "./tiles-service.ts";
 
 export type { GroundReliefEncoding } from "./terrain-source.ts";
 
 export interface CoverageSettings {
   /**
-   * The deepest tile zoom the map asks the archive for, at most: null, the
-   * default, takes the archive's own depth, the deepest zoom its header
+   * The deepest tile zoom the map asks the archive for, at most: null
+   * takes the archive's own depth, the deepest zoom its header
    * names. A cap under it leaves the archive's deepest zooms unread. Past
    * the deepest zoom the camera keeps zooming and the deepest tiles are
    * stretched.
@@ -28,7 +27,7 @@ export interface CoverageSettings {
   /**
    * How far past the visible ground the flat map's texture bands (the ring
    * rules with a `rasterSize`) ask for their tiles, as a share of the
-   * footprint's reach from the camera: 0.25 by default, a quarter of the way
+   * footprint's reach from the camera: 0.25 in the day's file, a quarter of the way
    * further out on every side, 0 for the visible ground alone. A far band's
    * tile has no resident stand-in when it comes into view (its ancestors are
    * the world cover, which nothing goes down to), so a turn of the camera
@@ -46,40 +45,30 @@ export interface CoverageSettings {
   readonly zoomBias?: number | undefined;
 }
 
-/** The depth a map plans by before its archive's header was ever read: the hosted archive's. */
-export const provisionalMaximumZoomLevel = ImmersiveMapTilesService.maximumTileZoomLevel;
-
-export const defaultCoverageSettings: CoverageSettings = Object.freeze({
-  maximumZoomLevel: null,
-  archiveMaximumZoomLevel: null,
-  rasterBandMarginShare: 0.25,
-});
-
-export function coverageSettings(options: Options<CoverageSettings> = {}): CoverageSettings {
-  return deepFreeze(mergeOptions(defaultCoverageSettings, options));
-}
-
 /**
  * The deepest tile zoom the map asks for: the archive's depth, under the
  * cap when there is one. Before the archive's depth is known, the cap, or
- * the provisional depth without one.
+ * without one the depth the tiles by address go to
+ * (`NetworkSettings.tileURLMaximumZoom`), which the map plans by until it
+ * has read an archive's header.
  */
-export function resolvedMaximumZoomLevel(coverage: CoverageSettings): number {
+export function resolvedMaximumZoomLevel(tiles: Pick<TileSettings, "coverage" | "network">): number {
+  const coverage = tiles.coverage;
   const archive = coverage.archiveMaximumZoomLevel;
   if (archive === null) {
-    return coverage.maximumZoomLevel ?? provisionalMaximumZoomLevel;
+    return coverage.maximumZoomLevel ?? tiles.network.tileURLMaximumZoom;
   }
   return Math.min(coverage.maximumZoomLevel ?? archive, archive);
 }
 
 export interface NetworkSettings {
-  /** How many tile requests run at once. 5 by default. */
+  /** How many tile requests run at once. 5 in the day's file. */
   readonly maxConcurrentFetches: number;
-  /** How many tile requests may wait for a fetch slot. 50 by default. */
+  /** How many tile requests may wait for a fetch slot. 50 in the day's file. */
   readonly pendingRequestQueueCapacity: number;
   /**
    * The tile source by address: a URL over HTTP(S) with `{z}`, `{x}` and
-   * `{y}` in it, of MVT tiles in the XYZ scheme. The hosted tiles by default
+   * `{y}` in it, of MVT tiles in the XYZ scheme. The hosted tiles in the day's file
    * (`ImmersiveMapTilesService.tileURLTemplate`). Read unless
    * `tileArchiveURL` names an archive. A query string is sent as written, so
    * a key can live there.
@@ -89,7 +78,7 @@ export interface NetworkSettings {
   readonly tileURLMaximumZoom: number;
   /**
    * The tile source as one PMTiles v3 archive over HTTP(S), read with range
-   * requests, in place of tiles by address. Null, the default, for none. The
+   * requests, in place of tiles by address. Null for none. The
    * archive holds MVT tiles, gzip-compressed or not. A query string in the
    * URL is sent as written, so a key can live there.
    */
@@ -101,24 +90,8 @@ export interface NetworkSettings {
   readonly tileRequestHeaders: Readonly<Record<string, string>>;
 }
 
-export const defaultNetworkSettings: NetworkSettings = deepFreeze({
-  maxConcurrentFetches: 5,
-  pendingRequestQueueCapacity: 50,
-  tileURLTemplate: ImmersiveMapTilesService.tileURLTemplate,
-  tileURLMaximumZoom: ImmersiveMapTilesService.maximumTileZoomLevel,
-  tileArchiveURL: null,
-  tileRequestHeaders: {},
-});
-
-export function networkSettings(options: Options<NetworkSettings> = {}): NetworkSettings {
-  return deepFreeze(mergeOptions(defaultNetworkSettings, options));
-}
-
-/** The default quota of the prepared tile cache on disk: 2 GiB. */
-export const defaultPreparedDiskCacheSizeInBytes = 2 * 1024 * 1024 * 1024;
-
 export interface CacheSettings {
-  /** Whether the disk caches are emptied when the map starts. Off by default. */
+  /** Whether the disk caches are emptied when the map starts. Off in the day's file. */
   readonly clearDiskCachesOnLaunch: boolean;
   /**
    * On-disk cache of parsed and tessellated tiles: the layer every tile the
@@ -133,11 +106,11 @@ export interface CacheSettings {
    * variants stay readable regardless of this flag.
    */
   readonly preparedDiskCompressionEnabled: boolean;
-  /** How long a prepared tile stays on disk, in seconds. A week by default. */
+  /** How long a prepared tile stays on disk, in seconds. A week in the day's file. */
   readonly preparedDiskTimeToLive: number;
   /**
    * Root-wide byte quota for all prepared-tile format and style namespaces
-   * (2 GiB by default). The most recently initialized map makes its quota
+   * (2 GiB in the day's file). The most recently initialized map makes its quota
    * the active root-wide policy. Tiles stay in GPU memory only while a frame
    * draws them, so this quota decides how much of a revisited area comes
    * back without a re-download and re-parse.
@@ -145,60 +118,18 @@ export interface CacheSettings {
   readonly preparedDiskCacheSizeInBytes: number;
 }
 
-export const defaultCacheSettings: CacheSettings = Object.freeze({
-  clearDiskCachesOnLaunch: false,
-  preparedTileCacheEnabled: true,
-  preparedDiskCompressionEnabled: true,
-  preparedDiskTimeToLive: 7 * 24 * 60 * 60,
-  preparedDiskCacheSizeInBytes: defaultPreparedDiskCacheSizeInBytes,
-});
-
-export function cacheSettings(options: Options<CacheSettings> = {}): CacheSettings {
-  return deepFreeze(mergeOptions(defaultCacheSettings, options));
-}
-
-/** How many tiles are parsed at once by default. */
-export const defaultMaximumConcurrentParses = 4;
-
 export interface ParsingSettings {
-  /** Draws the outline of every tile into it, a debugging aid. Off by default. */
+  /** Draws the outline of every tile into it, a debugging aid. Off in the day's file. */
   readonly addTestBorders: boolean;
   /**
    * How many tiles are parsed at once, at least one. A parse runs in a
    * worker and holds its slot until the tile is in the GPU's buffers and
    * saved. More slots land a burst of tiles sooner and take the cores the
    * frame and the rest of the page share with them, fewer keep a fast zoom
-   * from crowding the device. 4 by default.
+   * from crowding the device. 4 in the day's file.
    */
   readonly maximumConcurrentParses: number;
 }
-
-export const defaultParsingSettings: ParsingSettings = Object.freeze({
-  addTestBorders: false,
-  maximumConcurrentParses: defaultMaximumConcurrentParses,
-});
-
-export function parsingSettings(options: Options<ParsingSettings> = {}): ParsingSettings {
-  return deepFreeze(mergeOptions(defaultParsingSettings, options));
-}
-
-/**
- * The grids of the zooms the defaults name: 128 cells at the relief's zooms
- * 9 to 12, 64 at 13 and 32 at 14, and the globe's zooms the grid the sphere
- * is split by otherwise, 64 at 0 and 1 and 32 at 2 and 3.
- */
-export const defaultGridByTileZoom: Readonly<Record<number, number>> = Object.freeze({
-  0: 64,
-  1: 64,
-  2: 32,
-  3: 32,
-  9: 128,
-  10: 128,
-  11: 128,
-  12: 128,
-  13: 64,
-  14: 32,
-});
 
 /**
  * The flattened ground: the tiles of the deep zooms, which the camera blows
@@ -215,7 +146,7 @@ export interface GroundFlatteningSettings {
   /**
    * The tile zoom the ground is flattened from: a tile of this zoom or
    * deeper is flattened whatever the camera's zoom, a coarser one keeps its
-   * layers. Null, the default, is the tileset's deepest zoom
+   * layers. Null is the tileset's deepest zoom
    * (`CoverageSettings.maximumZoomLevel`, `tileMaximumZoomLevel(...)`): only
    * the tiles the camera blows up to many screens are flattened, whatever
    * depth the archive is built to. With the ground relief on, the relief's
@@ -227,11 +158,11 @@ export interface GroundFlatteningSettings {
    * crosses a cell. More cells, more triangles. Clamped to `1...256`. With
    * the ground relief on, the relief is as fine as the grid: a cell of a
    * coarse tile covers far more ground than a cell of a deep one, so
-   * `gridByTileZoom` gives the coarse zooms more cells. 16 by default.
+   * `gridByTileZoom` gives the coarse zooms more cells. 16 in the day's file.
    */
   readonly grid: number;
   /**
-   * The grid of a tile zoom, over `grid` for the zooms it names. By default
+   * The grid of a tile zoom, over `grid` for the zooms it names. In the day's file
    * the zooms the relief is drawn at (`GroundReliefSettings.appearZoom`,
    * `collapseZoom`) take a cell of about the same ground. A tile of 256
    * cells is some 130 thousand triangles, so the overrides cost memory and
@@ -251,17 +182,6 @@ export interface GroundFlatteningSettings {
   readonly gridByTileZoom: Readonly<Record<number, number>>;
 }
 
-export const defaultGroundFlatteningSettings: GroundFlatteningSettings = deepFreeze({
-  isEnabled: true,
-  fromTileZoom: null,
-  grid: 16,
-  gridByTileZoom: defaultGridByTileZoom,
-});
-
-export function groundFlatteningSettings(options: Options<GroundFlatteningSettings> = {}): GroundFlatteningSettings {
-  return deepFreeze(mergeOptions(defaultGroundFlatteningSettings, options));
-}
-
 /** The grid of a tile of `tileZoom`. */
 export function groundFlatteningGrid(flattening: GroundFlatteningSettings, tileZoom: number): number {
   return flattening.gridByTileZoom[tileZoom] ?? flattening.grid;
@@ -277,28 +197,28 @@ export function groundFlatteningGrid(flattening: GroundFlatteningSettings, tileZ
  */
 export interface TerrainSurroundingsSettings {
   /**
-   * The radius of the disc the heights are read over, in metres, 4000 by
-   * default, at least 1. Wider reads the region, so a town at the foot of a
+   * The radius of the disc the heights are read over, in metres, 4000 in the
+   * day's file, at least 1. Wider reads the region, so a town at the foot of a
    * range counts as mountains sooner, narrower reads the ground at hand, so
    * a wide valley floor counts as a plain.
    */
   readonly sampleRadiusMetres: number;
   /**
    * The span of heights under which the country is a plain, in metres, 150
-   * by default: the mountainousness is 0 there, and the kind falls back to a
+   * in the day's file: the mountainousness is 0 there, and the kind falls back to a
    * plain once the span is under it.
    */
   readonly plainBelowMetres: number;
   /**
    * The span of heights from which the country is mountains, in metres, 600
-   * by default: the mountainousness is 1 there, and the kind rises to
+   * in the day's file: the mountainousness is 1 there, and the kind rises to
    * mountains once the span reaches it. The band between the two thresholds
    * is the kind's hysteresis.
    */
   readonly mountainsAboveMetres: number;
   /**
    * How long the span takes to go half the way to a new reading, in
-   * seconds, 0.5 by default: a pan into the mountains fades the reading in
+   * seconds, 0.5 in the day's file: a pan into the mountains fades the reading in
    * rather than steps it. 0 follows at once.
    */
   readonly smoothingHalfLife: number;
@@ -310,18 +230,6 @@ const surroundingsClamps = {
   mountainsAboveMetres: (value: number) => Math.max(value, 0),
   smoothingHalfLife: (value: number) => Math.max(value, 0),
 };
-
-export const defaultTerrainSurroundingsSettings: TerrainSurroundingsSettings = Object.freeze({
-  sampleRadiusMetres: 4000,
-  plainBelowMetres: 150,
-  mountainsAboveMetres: 600,
-  smoothingHalfLife: 0.5,
-});
-
-/** The surroundings' reading, each value held to its floor as the Swift initializer holds it. */
-export function terrainSurroundingsSettings(options: Options<TerrainSurroundingsSettings> = {}): TerrainSurroundingsSettings {
-  return deepFreeze(mergeOptions(defaultTerrainSurroundingsSettings, options, surroundingsClamps));
-}
 
 /** Applies the floors of the surroundings' values, for an edit that sets them in place. */
 export function withTerrainSurroundings(
@@ -343,18 +251,18 @@ export function withTerrainSurroundings(
  * A first step of the terrain: only the ground's fills rise. The roads, the
  * ground lines, the buildings, the models, the labels and the ground's
  * shadows stay on the plane, so a hill covers the roads that cross it. Read
- * at draw time, not baked into the prepared tiles. Off by default, the map
+ * at draw time, not baked into the prepared tiles. Off in the day's file, the map
  * lying flat and the tiles flattened from the flattening's own zoom, not
  * from the relief's (`appearZoom`): `groundRelief({ isEnabled: true })`
- * raises the ground on the terrain of `source`, Mapterhorn's open terrain by
- * default.
+ * raises the ground on the terrain of `source`, Mapterhorn's open terrain in the
+ * day's file.
  */
 export interface GroundReliefSettings {
-  /** Whether the flattened ground rises. False by default. */
+  /** Whether the flattened ground rises. False in the day's file. */
   readonly isEnabled: boolean;
   /**
    * Where the heights come from (`ImmersiveMapTerrainSource`): Mapterhorn's
-   * open global terrain by default (`ImmersiveMapTerrainSource.mapterhorn`).
+   * open global terrain in the day's file (`ImmersiveMapTerrainSource.mapterhorn`).
    * Set with `ImmersiveMapSettings.terrain(...)`.
    */
   readonly source: ImmersiveMapTerrainSource;
@@ -367,7 +275,7 @@ export interface GroundReliefSettings {
    * The camera zoom the relief rises out of the plane at: below it the map
    * is flat, no terrain is read or loaded and the camera stands on the
    * plane, and the rise is a short animation in time (`transitionSeconds`)
-   * once the zoom crosses it, not a scaling with the zoom. 10 by default. 0
+   * once the zoom crosses it, not a scaling with the zoom. 10 in the day's file. 0
    * draws the relief from the plane's first frame. Read at the zoom a drag
    * over the terrain began with, held through the drag, as `collapseZoom`
    * is.
@@ -391,7 +299,7 @@ export interface GroundReliefSettings {
    * again. The terrain sources are 30 m cells over most of the world, with
    * the buildings and the forests in them, and close up those cells read as
    * hills where there are none, so a street-level view stands on the plane
-   * the way the big map services draw it. 13.7 by default. A zoom past the
+   * the way the big map services draw it. 13.7 in the day's file. A zoom past the
    * deepest keeps the relief at every zoom. Once collapsed no terrain is
    * read or loaded and the camera stands on the plane. Read at the camera's
    * zoom as a drag over the terrain began with it, held through the drag,
@@ -406,7 +314,7 @@ export interface GroundReliefSettings {
   /**
    * Whether the relief collapses where the terrain source has no tile at the
    * zoom the near ring reads it, under the point the camera looks at. True
-   * by default. A missing tile is no hole: the ring draws the finest
+   * in the day's file. A missing tile is no hole: the ring draws the finest
    * ancestor the source has, and past the ancestor's own zoom its cells, 30
    * m over most of the world, read as hills where there are none, which is
    * what `collapseZoom` guards against. With this on the guard reads the
@@ -423,17 +331,17 @@ export interface GroundReliefSettings {
   /**
    * How long the relief takes to rise out of the plane and to collapse back
    * into it, in seconds, when the zoom crosses `appearZoom` or
-   * `collapseZoom`: 0.3 by default. 0 switches at once.
+   * `collapseZoom`: 0.3 in the day's file. 0 switches at once.
    */
   readonly transitionSeconds: number;
   /**
    * The coarsest terrain zoom a tile falls back to when the source has no
    * terrain tile at its own zoom. Mapterhorn covers the whole world to zoom
-   * 12. 12 by default.
+   * 12. 12 in the day's file.
    */
   readonly minimumSourceZoom: number;
   /**
-   * The zoom of the terrain tiles the camera flies over, 10 by default: one
+   * The zoom of the terrain tiles the camera flies over, 10 in the day's file: one
    * map at every zoom, the map the point the camera looks at lies on and its
    * height over the ground is kept by. The ground is drawn by its rings' own
    * terrain, which the ring rules pick (the ring rule's `terrainZoomDrop`,
@@ -449,7 +357,7 @@ export interface GroundReliefSettings {
    */
   readonly cameraTerrainZoom: number;
   /**
-   * The finest terrain zoom the ground's vertices rise by, 10 by default: a
+   * The finest terrain zoom the ground's vertices rise by, 10 in the day's file: a
    * ring whose terrain is finer than this (the ring rule's
    * `terrainZoomDrop`, zoom 13 at the near ring of a zoom 13 frame) still
    * shades its slopes by that terrain, pixel by pixel, but displaces its
@@ -468,7 +376,7 @@ export interface GroundReliefSettings {
    * How many terrain tiles load at once, at least one. The frame asks for
    * the terrain it needs nearest first, and the loads take that order. More
    * slots fill a fresh view sooner over a fast network, fewer leave the
-   * network and the decoding cores to the map's tiles. 4 by default.
+   * network and the decoding cores to the map's tiles. 4 in the day's file.
    */
   readonly maximumConcurrentLoads: number;
   /**
@@ -477,7 +385,7 @@ export interface GroundReliefSettings {
    * zoom out below the relief's zoom and back, or a pan away and back, finds
    * its terrain without a load or a decode. The frame's own terrain is never
    * counted against it, it is kept for as long as the frame reads it. 50 MB
-   * by default, about fifty tiles. 0 keeps nothing: every terrain the frame
+   * in the day's file, about fifty tiles. 0 keeps nothing: every terrain the frame
    * stops reading is loaded again when it is read again. Lower it on a
    * device short of memory.
    */
@@ -485,7 +393,7 @@ export interface GroundReliefSettings {
   /**
    * The height in metres the camera keeps over a ridge under it, the terrain
    * between the eye and the point it looks at that rises over that point.
-   * Zero by default: the camera flies right up to the ridge and is held only
+   * Zero in the day's file: the camera flies right up to the ridge and is held only
    * from going under its surface. Set, the margin grows with the ridge's
    * rise, from nothing over ground level with the point to this over a ridge
    * this much higher, so over level ground nothing ever holds the camera off
@@ -500,10 +408,10 @@ export interface GroundReliefSettings {
    * and the ground, its buildings and its labels' ground take the shadow.
    * Within the shadow map's windows only (`ShadowSettings.nearCoverageMeters`,
    * `farCoverageMeters`), fading at their rim, only with the shadows on and
-   * from the zoom the shadows' strength rises from (14 by default, past the
+   * from the zoom the shadows' strength rises from (14 in the day's file, past the
    * zoom the relief collapses at, so the mountains cast only where that zoom
    * is set lower, and the hillshade carries them otherwise). The slopes' own
-   * shading is the hillshade's (`ImmersiveMapHillshade`). True by default.
+   * shading is the hillshade's (`ImmersiveMapHillshade`). True in the day's file.
    * The shadow map is drawn again when the terrain under it changes, so a
    * camera at rest costs nothing.
    */
@@ -514,28 +422,6 @@ export interface GroundReliefSettings {
    * map reports as the terrain's surroundings.
    */
   readonly surroundings: TerrainSurroundingsSettings;
-}
-
-export const defaultGroundReliefSettings: GroundReliefSettings = deepFreeze({
-  isEnabled: false,
-  source: ImmersiveMapTerrainSource.mapterhorn,
-  exaggeration: 1,
-  appearZoom: 10,
-  collapseZoom: 13.7,
-  collapsesWhereTerrainIsMissing: true,
-  transitionSeconds: 0.3,
-  minimumSourceZoom: 12,
-  cameraTerrainZoom: 10,
-  displacementMaximumZoom: 10,
-  maximumConcurrentLoads: 4,
-  releasedCacheBytes: 50 * 2 ** 20,
-  cameraClearanceMetres: 0,
-  castsShadows: true,
-  surroundings: defaultTerrainSurroundingsSettings,
-});
-
-export function groundReliefSettings(options: Options<GroundReliefSettings> = {}): GroundReliefSettings {
-  return deepFreeze(mergeOptions(defaultGroundReliefSettings, options));
 }
 
 /**
@@ -579,20 +465,11 @@ export interface RasterizationSettings {
   /**
    * The anisotropic filtering of the textures, 1 to 16 samples. The far
    * rings are seen almost edge on, where a texture without it blurs along
-   * the view. Lower it only on a GPU short of bandwidth. 16 by default.
+   * the view. Lower it only on a GPU short of bandwidth. 16 in the day's file.
    */
   readonly maximumAnisotropy: number;
   /** Added to the mip level the GPU picks: above 0 the far ground is softer and quieter, below 0 sharper and busier. */
   readonly mipLevelBias: number;
-}
-
-export const defaultRasterizationSettings: RasterizationSettings = Object.freeze({
-  maximumAnisotropy: 16,
-  mipLevelBias: 0,
-});
-
-export function rasterizationSettings(options: Options<RasterizationSettings> = {}): RasterizationSettings {
-  return deepFreeze(mergeOptions(defaultRasterizationSettings, options));
 }
 
 /**
@@ -601,9 +478,26 @@ export function rasterizationSettings(options: Options<RasterizationSettings> = 
  * cover, which the built-in style paints and draws the land cover over
  * (`BiomeStyles` of the theme, where the zooms are set).
  */
+/**
+ * The archive of the overview's layers (`OverviewSettings.source`), in the
+ * style file's shape:
+ * - `builtIn`: the one the engine ships, the biomes of RESOLVE Ecoregions
+ *   2017, the lakes and the Natural Earth roads, credited on the badge;
+ * - `asset`: an archive a style file carries, by its name in the file. The
+ *   map finds its bytes among the assets of the style files read in the
+ *   page (`ImmersiveMapStyleFileAssets`);
+ * - `url`: an archive at a URL, read over HTTP range requests.
+ * An archive of another data credits itself: the badge names RESOLVE only
+ * for the engine's own.
+ */
+export type ImmersiveMapOverviewSource =
+  | { readonly kind: "builtIn" }
+  | { readonly kind: "asset"; readonly name: string }
+  | { readonly kind: "url"; readonly url: string };
+
 export interface OverviewSettings {
   /**
-   * Whether the overview's layers are laid into the tiles. On by default.
+   * Whether the overview's layers are laid into the tiles. On in the day's file.
    * Off, the overview zooms draw the tile source's own land cover alone: for
    * a source in another schema whose style has no use for the layers, or to
    * see the source's land cover on the globe. Part of the prepared tiles'
@@ -613,19 +507,19 @@ export interface OverviewSettings {
   /**
    * The camera zoom the overview's credit (the biomes' license asks for one)
    * stays on the attribution line up to: from there on the map draws none of
-   * the overview and the credit goes. 8 by default, where the built-in style
+   * the overview and the credit goes. 8 in the day's file, where the built-in style
    * has faded the biomes out (the fade from tile zoom
    * `BiomeStyles.maximumTileZoom` to the next). Raise or lower it with a
    * theme that keeps the biomes to another zoom. A change applies live,
    * without a re-parse.
    */
   readonly creditMaximumZoom: number;
-}
-
-export const defaultOverviewSettings: OverviewSettings = Object.freeze({ isEnabled: true, creditMaximumZoom: 8 });
-
-export function overviewSettings(options: Options<OverviewSettings> = {}): OverviewSettings {
-  return deepFreeze(mergeOptions(defaultOverviewSettings, options));
+  /**
+   * The archive the overview's layers come from: the engine's own in the
+   * day's file. Part of the prepared tiles' identity, so a change prepares
+   * them again behind the tiles on screen.
+   */
+  readonly source: ImmersiveMapOverviewSource;
 }
 
 export interface TileSettings {
@@ -639,21 +533,6 @@ export interface TileSettings {
   readonly overview: OverviewSettings;
 }
 
-export const defaultTileSettings: TileSettings = deepFreeze({
-  coverage: defaultCoverageSettings,
-  network: defaultNetworkSettings,
-  cache: defaultCacheSettings,
-  parsing: defaultParsingSettings,
-  groundFlattening: defaultGroundFlatteningSettings,
-  groundRelief: defaultGroundReliefSettings,
-  rasterization: defaultRasterizationSettings,
-  overview: defaultOverviewSettings,
-});
-
-export function tileSettings(options: Options<TileSettings> = {}): TileSettings {
-  return deepFreeze(mergeOptions(defaultTileSettings, options));
-}
-
 /**
  * The tile zoom the ground is flattened from, with the relief in: the
  * relief's (`GroundReliefSettings.appearZoom`), the zoom of the frame's own
@@ -664,10 +543,10 @@ export function tileSettings(options: Options<TileSettings> = {}): TileSettings 
  */
 export function resolvedGroundFlatteningFromTileZoom(tiles: TileSettings): number | null {
   if (tiles.groundRelief.isEnabled) {
-    return groundReliefTileZoom(tiles.groundRelief, resolvedMaximumZoomLevel(tiles.coverage));
+    return groundReliefTileZoom(tiles.groundRelief, resolvedMaximumZoomLevel(tiles));
   }
   if (!tiles.groundFlattening.isEnabled) {
     return null;
   }
-  return tiles.groundFlattening.fromTileZoom ?? resolvedMaximumZoomLevel(tiles.coverage);
+  return tiles.groundFlattening.fromTileZoom ?? resolvedMaximumZoomLevel(tiles);
 }

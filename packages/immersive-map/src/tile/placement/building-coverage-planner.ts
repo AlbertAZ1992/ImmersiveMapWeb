@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-import { type CoverageSettings, resolvedMaximumZoomLevel } from "../../configuration/tile-settings.ts";
+import { type TileSettings, resolvedMaximumZoomLevel } from "../../configuration/tile-settings.ts";
 import { quarterChild, quarterCount, quartersAll } from "../tile-quarters.ts";
 import { tileKey, tileParentAt } from "../tile.ts";
 import { makePlaceTile, type PlaceTile, type ResidentTile, type VisibleTile, visibleTileKey } from "./place-tile.ts";
@@ -20,7 +20,7 @@ export interface BuildingSourceTile extends ResidentTile {
 /** The settings `minimumDrawZoom` reads. Structural, so `ImmersiveMapSettings` passes. */
 export interface BuildingDrawZoomSettings {
   readonly scene: { readonly extrusion: { readonly buildingsMinimumZoom: number } };
-  readonly tiles: { readonly coverage: CoverageSettings };
+  readonly tiles: Pick<TileSettings, "coverage" | "network">;
 }
 
 /**
@@ -68,7 +68,7 @@ export const BuildingCoveragePlanner = {
   minimumDrawZoom(settings: BuildingDrawZoomSettings): number {
     const minimumZoom = settings.scene.extrusion.buildingsMinimumZoom;
     const wanted = Number.isFinite(minimumZoom) ? Math.floor(Math.max(minimumZoom, 0)) : Number.MAX_SAFE_INTEGER;
-    return Math.max(minimumSourceZoom, Math.min(wanted, resolvedMaximumZoomLevel(settings.tiles.coverage)));
+    return Math.max(minimumSourceZoom, Math.min(wanted, resolvedMaximumZoomLevel(settings.tiles)));
   },
 
   /**

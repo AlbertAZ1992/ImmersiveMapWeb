@@ -5,7 +5,6 @@ import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraState } from "../camera/immersive-map-camera-state.ts";
 import { RenderCamera } from "../camera/render-camera.ts";
 import { RenderCameraPoseResolver } from "../camera/render-camera-pose-resolver.ts";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import { mat4TransformVec4 } from "../math/matrix.ts";
 import { type Vec2, type Vec3, vec2 } from "../math/vec.ts";
 import { PresentationStateResolver } from "../presentation/presentation-state-resolver.ts";
@@ -14,6 +13,7 @@ import { geoCoordinate } from "./geo-coordinate.ts";
 import { GeoProjectionBasis } from "./geo-projection-basis.ts";
 import { GeoScreenProjectionFrameConstants, GeoScreenProjectionMath } from "./geo-screen-projection-math.ts";
 import { ImmersiveMapProjection } from "./immersive-map-projection.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 const drawWidth = 800;
 const drawHeight = 600;
@@ -29,7 +29,7 @@ interface ProjectionEnvironment {
 
 /** The camera assembled as the renderer assembles it (RenderCamera and its pose resolver). */
 function makeEnvironment(cameraState: ImmersiveMapCameraState): ProjectionEnvironment {
-  const presentation = PresentationStateResolver.resolve(cameraState, defaultPresentationSettings);
+  const presentation = PresentationStateResolver.resolve(cameraState, daySettings.data.presentation);
   const camera = new RenderCamera();
   camera.recalculateProjection(drawWidth / drawHeight);
   new RenderCameraPoseResolver().updateIfNeeded(camera, cameraState, presentation.presentationState.transition);
@@ -172,7 +172,7 @@ describe("GeoScreenProjectionMath", () => {
 
   /** Mid-morph, a point must ride the unroll rather than a uniform lerp of the global transition. */
   test("mid-morph applies the unroll instead of a uniform lerp", () => {
-    const zoom = defaultPresentationSettings.automaticTransitionStartZoom + defaultPresentationSettings.automaticTransitionSpan * 0.45;
+    const zoom = daySettings.data.presentation.automaticTransitionStartZoom + daySettings.data.presentation.automaticTransitionSpan * 0.45;
     const environment = makeEnvironment(makeCameraState(0.0, 0.0, zoom));
     expect(environment.constants.mode).toBe("globe");
     const transition = environment.constants.globe.transition;
@@ -231,7 +231,7 @@ describe("GeoScreenProjectionMath", () => {
    * leak through: the point is still on the spherical far side.
    */
   test("mid-morph keeps a far side marker hidden", () => {
-    const zoom = defaultPresentationSettings.automaticTransitionStartZoom + defaultPresentationSettings.automaticTransitionSpan * 0.37;
+    const zoom = daySettings.data.presentation.automaticTransitionStartZoom + daySettings.data.presentation.automaticTransitionSpan * 0.37;
     const environment = makeEnvironment(makeCameraState(51.209, 39.205, zoom));
     expect(environment.constants.mode).toBe("globe");
     expect(environment.constants.globe.transition).toBeGreaterThan(0.0);
@@ -249,7 +249,7 @@ describe("GeoScreenProjectionMath", () => {
    * over empty ocean.
    */
   test("a late morph keeps a far marker hidden during the unfurl transit", () => {
-    const zoom = defaultPresentationSettings.automaticTransitionStartZoom + defaultPresentationSettings.automaticTransitionSpan * 0.79;
+    const zoom = daySettings.data.presentation.automaticTransitionStartZoom + daySettings.data.presentation.automaticTransitionSpan * 0.79;
     const environment = makeEnvironment(makeCameraState(35.6595, 139.7005, zoom, 0, 1.28));
     expect(environment.constants.mode).toBe("globe");
     expect(environment.constants.globe.transition).toBeGreaterThan(0.8);
@@ -261,7 +261,7 @@ describe("GeoScreenProjectionMath", () => {
 
   /** With the morph nearly complete (geometry already flat, surface still globe) the former far side is legitimately visible. */
   test("a near-flat morph shows a former far side marker", () => {
-    const zoom = defaultPresentationSettings.automaticTransitionStartZoom + defaultPresentationSettings.automaticTransitionSpan * 0.92;
+    const zoom = daySettings.data.presentation.automaticTransitionStartZoom + daySettings.data.presentation.automaticTransitionSpan * 0.92;
     const environment = makeEnvironment(makeCameraState(0.0, 39.205, zoom));
     expect(environment.constants.mode).toBe("globe");
     expect(environment.constants.globe.transition).toBeGreaterThanOrEqual(0.95);

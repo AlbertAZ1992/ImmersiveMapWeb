@@ -9,13 +9,13 @@ import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraState } from "../camera/immersive-map-camera-state.ts";
 import { RenderCamera } from "../camera/render-camera.ts";
 import { RenderCameraPoseResolver } from "../camera/render-camera-pose-resolver.ts";
-import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import { type GeoCoordinate, geoCoordinate } from "../geo/geo-coordinate.ts";
 import { GeoProjectionBasis } from "../geo/geo-projection-basis.ts";
 import { GeoScreenProjectionFrameConstants } from "../geo/geo-screen-projection-math.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import { PresentationStateResolver } from "../presentation/presentation-state-resolver.ts";
 import { projectAnnotations } from "./annotation-projection.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 const drawWidth = 640;
 const drawHeight = 480;
@@ -23,7 +23,7 @@ const drawHeight = 480;
 function constantsLookingAt(center: GeoCoordinate, zoom: number): GeoScreenProjectionFrameConstants {
   const world = ImmersiveMapProjection.worldMercator((center.latitude * Math.PI) / 180, (center.longitude * Math.PI) / 180);
   const cameraState = ImmersiveMapCameraState.make(world, zoom, 0, 0);
-  const presentation = PresentationStateResolver.resolve(cameraState, ImmersiveMapSettings.default.presentation);
+  const presentation = PresentationStateResolver.resolve(cameraState, daySettings.presentation);
   const renderCamera = new RenderCamera();
   renderCamera.recalculateProjection(drawWidth / drawHeight);
   new RenderCameraPoseResolver().updateIfNeeded(renderCamera, cameraState, presentation.presentationState.transition);

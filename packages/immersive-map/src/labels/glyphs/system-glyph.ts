@@ -9,7 +9,7 @@
  * A browser draws text with the system's fonts but names no glyph of a
  * font, so a glyph here is a piece of text a canvas draws whole: a
  * character with its marks, or a whole word of a script whose letters join
- * (crates/worker-wasm `system_glyphs`). Its key in a label vertex is a face
+ * (the core's `system-glyphs`). Its key in a label vertex is a face
  * over a number, 21 bits (`text_layout::GlyphKey`): the faces 0 and 1 name a
  * single character in bold and in thin, the faces 2 and 3 a piece of the
  * tile's own list (`glyphTexts` in its metadata).

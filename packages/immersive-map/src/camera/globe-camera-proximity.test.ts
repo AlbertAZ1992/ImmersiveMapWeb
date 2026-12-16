@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { defaultCameraSettings } from "../configuration/camera-settings.ts";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import { GeoProjectionBasis } from "../geo/geo-projection-basis.ts";
 import { GeoScreenProjectionFrameConstants } from "../geo/geo-screen-projection-math.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
@@ -18,6 +16,7 @@ import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
 import { RenderCamera } from "./render-camera.ts";
 import { RenderCameraPoseResolver } from "./render-camera-pose-resolver.ts";
 import { SurfaceScaleMath } from "./surface-scale-math.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 function expectClose(actual: number, expected: number, accuracy: number, message?: string): void {
   expect(Math.abs(actual - expected), message ?? `${actual} vs ${expected}`).toBeLessThanOrEqual(accuracy);
@@ -76,7 +75,7 @@ describe("GlobeCameraProximity", () => {
       for (const transition of [0, 0.2, 0.45, 0.7, 0.9, 1.0]) {
         const latitude = (latitudeDegrees * Math.PI) / 180;
         const cameraState = ImmersiveMapCameraState.make([0.5, yOfLatitude(latitude)], 6.5, 0, 0);
-        const base = PresentationStateResolver.resolve(cameraState, defaultPresentationSettings, "spherical");
+        const base = PresentationStateResolver.resolve(cameraState, daySettings.data.presentation, "spherical");
         const globe = { ...base.globeRenderState.globeUniform, transition: PresentationStateResolver.geometryTransition(transition) };
         const presentation: ResolvedPresentationState = {
           ...base,
@@ -123,7 +122,7 @@ describe("GlobeCameraProximity", () => {
   });
 
   test("the transition window no longer stretches with latitude", () => {
-    const settings = defaultPresentationSettings;
+    const settings = daySettings.data.presentation;
     const zoom = settings.automaticTransitionStartZoom + settings.automaticTransitionSpan;
     const equator = ImmersiveMapCameraState.make([0.5, 0.5], zoom, 0, 0);
     const polar = ImmersiveMapCameraState.make([0.5, yOfLatitude((80 * Math.PI) / 180)], zoom, 0, 0);
@@ -138,7 +137,7 @@ describe("GlobeCameraProximity", () => {
     // At 60 degrees, zoom 8 on the sphere: the camera is at half distance, so
     // a swipe moves the same Mercator as on the plane and the vertical
     // compensation is 1. At zoom 2 (no move-in) it is the old 1 / cos = 2.
-    const controller = new CameraStateController(defaultCameraSettings);
+    const controller = new CameraStateController(daySettings.data.camera);
     const centerY = yOfLatitude(sixtyDegrees);
     const verticalMove = (zoom: number): number => {
       controller.setCameraState(ImmersiveMapCameraState.make([0.5, centerY], zoom, 0, 0));
@@ -146,7 +145,7 @@ describe("GlobeCameraProximity", () => {
       controller.pan(0, 10, 0);
       return (controller.cameraState.centerWorldMercator[1] - before) * 2.0 ** zoom;
     };
-    const equatorController = new CameraStateController(defaultCameraSettings);
+    const equatorController = new CameraStateController(daySettings.data.camera);
     equatorController.setCameraState(ImmersiveMapCameraState.make([0.5, 0.5], 8, 0, 0));
     const equatorBefore = equatorController.cameraState.centerWorldMercator[1];
     equatorController.pan(0, 10, 0);

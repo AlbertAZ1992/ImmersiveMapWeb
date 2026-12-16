@@ -123,16 +123,30 @@ export class RasterTilePipeline {
    * `clipDistances`: the device has the feature (the unroll's cut).
    */
   static start(context: TilePipelineContext, layouts: RasterTileLayouts, settings: RasterizationSettings, clipDistances: boolean): RasterTilePipeline {
+    return RasterTilePipeline.make(context, layouts, settings, clipDistances, undefined);
+  }
+
+  /**
+   * The pipeline sampling by other rasterization settings (the anisotropy,
+   * the mip bias), for a running map: the layouts, the bake and the
+   * downsample are this one's, so the textures drawn stay, and only the
+   * draws compile again. `ready` says when they have.
+   */
+  resampled(context: TilePipelineContext, layouts: RasterTileLayouts, settings: RasterizationSettings, clipDistances: boolean): RasterTilePipeline {
+    return RasterTilePipeline.make(context, layouts, settings, clipDistances, this);
+  }
+
+  private static make(context: TilePipelineContext, layouts: RasterTileLayouts, settings: RasterizationSettings, clipDistances: boolean, previous: RasterTilePipeline | undefined): RasterTilePipeline {
     const { device, colorFormat, depthStencilFormat, sampleCount } = context;
     const fragment = GPUShaderStage.FRAGMENT;
-    const textureLayout = device.createBindGroupLayout({
+    const textureLayout = previous?.textureLayout ?? device.createBindGroupLayout({
       label: "raster tile texture",
       entries: [
         { binding: 0, visibility: fragment, texture: { sampleType: "float" } },
         { binding: 1, visibility: fragment, sampler: { type: "filtering" } },
       ],
     });
-    const mipLayout = device.createBindGroupLayout({
+    const mipLayout = previous?.mipLayout ?? device.createBindGroupLayout({
       label: "raster tile mip",
       entries: [
         { binding: 0, visibility: fragment, texture: { sampleType: "float" } },
@@ -150,7 +164,7 @@ export class RasterTilePipeline {
       addressModeU: "clamp-to-edge",
       addressModeV: "clamp-to-edge",
     });
-    const mipSampler = device.createSampler({ label: "raster tile mip", minFilter: "linear", magFilter: "linear" });
+    const mipSampler = previous?.mipSampler ?? device.createSampler({ label: "raster tile mip", minFilter: "linear", magFilter: "linear" });
 
     const bakeModule = device.createShaderModule({ label: "raster tile bake", code: shading + "\n" + bake });
     const mipModule = device.createShaderModule({ label: "raster tile mip", code: mip });
@@ -187,7 +201,7 @@ export class RasterTilePipeline {
       });
     };
     const compiling = Promise.all([
-      device.createRenderPipelineAsync({
+      previous?.ready.then(() => previous.bake) ?? device.createRenderPipelineAsync({
         label: "raster tile bake",
         layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frameLayout, layouts.stylesLayout] }),
         vertex: { module: bakeModule, entryPoint: "tileRasterBakeVertex", buffers: [bakeVertexLayout] },
@@ -196,7 +210,7 @@ export class RasterTilePipeline {
         primitive: { topology: "triangle-list", cullMode: "none" },
         multisample: { count: RASTER_TILE_BAKE_SAMPLE_COUNT },
       }),
-      device.createRenderPipelineAsync({
+      previous?.ready.then(() => previous.mip) ?? device.createRenderPipelineAsync({
         label: "raster tile mip",
         layout: device.createPipelineLayout({ bindGroupLayouts: [mipLayout] }),
         vertex: { module: mipModule, entryPoint: "rasterMipVertex" },

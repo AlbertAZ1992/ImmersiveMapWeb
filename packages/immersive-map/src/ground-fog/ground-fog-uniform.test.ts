@@ -7,15 +7,16 @@
 import { describe, expect, test } from "vitest";
 import type { ViewMode } from "../camera/view-mode.ts";
 import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
-import { presentationSettings } from "../configuration/presentation-settings.ts";
+import { colorCurveValue } from "../configuration/zoom-curve.ts";
 import type { Vec3 } from "../math/vec.ts";
 import { GroundFogUniform } from "./ground-fog-uniform.ts";
 import groundFogSource from "./shaders/ground-fog.wgsl?raw";
+import { daySettings, presentationSettings } from "../testing/day-settings.ts";
 
 const eye: Vec3 = [0, -3, 4];
 /** One render unit is 100 m. */
 const worldUnitsPerMeter = 0.01;
-const base = ImmersiveMapSettings.default;
+const base = daySettings;
 
 function uniform(settings: ImmersiveMapSettings, surface: ViewMode = "flat", zoom = 16) {
   return GroundFogUniform.resolve({ settings, renderSurfaceMode: surface, cameraEye: eye, worldUnitsPerMeter, zoom });
@@ -47,7 +48,7 @@ describe("GroundFogUniform", () => {
     expect(fromPlane.startSoftness[2]).toBe(0);
   });
 
-  test("the fog is on by default and off the globe", () => {
+  test("the fog is on in the day's file and off the globe", () => {
     expect(base.scene.groundFog.isEnabled).toBe(true);
     expect(uniform(base).parameters[3]).toBe(1);
     expect(uniform(base, "spherical").parameters[3]).toBe(0);
@@ -65,9 +66,9 @@ describe("GroundFogUniform", () => {
 
   test("the values follow the zoom", () => {
     const settings = base.groundFog({
-      densityPerKilometer: { 12: 0.1, 16: 1.6 },
-      heightMeters: { 12: 2000, 16: 125 },
-      startDistanceMeters: { 12: 3200, 16: 200 },
+      densityPerKilometer: { 12: 0.1, 16: 1.6, interpolation: "geometric" },
+      heightMeters: { 12: 2000, 16: 125, interpolation: "geometric" },
+      startDistanceMeters: { 12: 3200, 16: 200, interpolation: "geometric" },
       maximumOpacity: { 12: 0.5, 16: 1 },
     });
     const low = uniform(settings, "flat", 10);
@@ -102,8 +103,8 @@ describe("GroundFogUniform", () => {
     expect(uniform(base).skyColorAndGradient[3]).toBe(0);
     const settings = base.groundFog({ takesSkyColor: true });
     const fog = uniform(settings);
-    const horizon = settings.scene.fog.horizonColor;
-    const sky = settings.scene.fog.skyColor;
+    const horizon = colorCurveValue(settings.scene.fog.horizonColor, 12);
+    const sky = colorCurveValue(settings.scene.fog.skyColor, 12);
     expect(fog.skyColorAndGradient[3]).toBeCloseTo((2.5 * Math.PI) / 180, 12);
     expect(GroundFogUniform.color(fog, -0.1)).toEqual([...horizon]);
     expect(GroundFogUniform.color(fog, 0)).toEqual([...horizon]);
@@ -113,7 +114,7 @@ describe("GroundFogUniform", () => {
     expect(GroundFogUniform.color(uniform(settings.fog({ isEnabled: false })), Math.PI / 4)).toEqual([...horizon]);
   });
 
-  test("the colour is the horizon's by default", () => {
+  test("the colour is the horizon's in the day's file", () => {
     const settings = base.fogSettings({ horizonColor: [0.1, 0.2, 0.3] });
     expect(uniform(settings).colorAndDensity.slice(0, 3)).toEqual([0.1, 0.2, 0.3]);
     expect(uniform(settings.groundFog({ color: [0.9, 0.8, 0.7] })).colorAndDensity.slice(0, 3)).toEqual([0.9, 0.8, 0.7]);
@@ -140,5 +141,14 @@ describe("GroundFogUniform", () => {
     GroundFogUniform.write(target, 0, uniform(base));
     expect(target[11]).toBe(1);
     expect(groundFogSource).toContain("fn applyGroundFog(");
+  });
+
+  test("the colours follow the zoom", () => {
+    const own = base.groundFog({ color: { 12: [0, 0, 0], 16: [1, 0, 0] } });
+    expect(GroundFogUniform.color(uniform(own, "flat", 12), -0.1)).toEqual([0, 0, 0]);
+    expect(GroundFogUniform.color(uniform(own, "flat", 16), -0.1)).toEqual([1, 0, 0]);
+    const horizons = base.groundFog({ color: null }).fogSettings({ horizonColor: { 12: [0, 1, 0], 16: [0, 0, 1] } });
+    expect(GroundFogUniform.color(uniform(horizons, "flat", 12), -0.1)).toEqual([0, 1, 0]);
+    expect(GroundFogUniform.color(uniform(horizons, "flat", 16), -0.1)).toEqual([0, 0, 1]);
   });
 });

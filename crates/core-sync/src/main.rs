@@ -9,7 +9,9 @@
 //! paths the TypeScript imports them by and the assets into `assets` beside
 //! the package's own, and the schema's table into `src/style-file/schema.ts` (its comments into
 //! `schema-docs.ts`)
-//! with the core's example file beside it (`src/style-file/testdata`), all
+//! with the core's example file and the settings of the day and the night
+//! beside it (`src/style-file/testdata`), and the two style files the
+//! engines ship as modules of their bytes (`src/style-file/presets`), all
 //! where git ignores them, the way `npm run build:wasm` writes src/wasm:
 //!   cargo run -p core-sync              (npm run core, or npm run shaders)
 //!   cargo run -p core-sync -- --force   (the same, discarding edits made here)
@@ -78,6 +80,42 @@ fn counted() -> String {
     format!("{} shaders, {assets} {} and the .imstyle schema", map_shaders::SHADERS.len(), if assets == 1 { "asset" } else { "assets" })
 }
 
+/// The two style files the engines ship (`map_style_file::presets`), the
+/// day and the night, each a TypeScript module of the file's bytes in
+/// base64, so a map reads one without a request and a bundler leaves out
+/// the one a map does not import.
+fn style_file_preset_modules() -> [(&'static str, String); 2] {
+    let header = "// Written by crates/core-sync from ImmersiveMapCore's crates/map-style-file/presets. Change\n// the file there, never here.\n";
+    [
+        (
+            "src/style-file/presets/day-bytes.ts",
+            format!("{header}\n/** The day, `presets/day.imstyle`, in base64. */\nexport const dayStyleFileBase64 = \"{}\";\n", base64(map_style_file::presets::DAY_FILE)),
+        ),
+        (
+            "src/style-file/presets/night-bytes.ts",
+            format!("{header}\n/** The night, `presets/night.imstyle`, in base64. */\nexport const nightStyleFileBase64 = \"{}\";\n", base64(map_style_file::presets::NIGHT_FILE)),
+        ),
+    ]
+}
+
+/// The bytes in base64, with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// The .imstyle schema's table, and its comments, as the TypeScript modules
 /// the package imports: two, so that a map that does not show the comments
 /// does not carry them.
@@ -129,7 +167,14 @@ fn main() -> ExitCode {
         core.insert(path.into(), Box::leak(module.into_boxed_str()).as_bytes());
     }
     core.insert("src/style-file/testdata/example.imstyle".into(), map_style_file::example::FILE);
-    core.insert("src/style-file/testdata/example.json".into(), map_style_file::example::PATCH.as_bytes());
+    core.insert("src/style-file/testdata/example.json".into(), map_style_file::example::SETTINGS.as_bytes());
+    // The settings of the two files the engines ship, as the tests read them.
+    core.insert("src/style-file/testdata/day.json".into(), map_style_file::presets::DAY_SETTINGS.as_bytes());
+    core.insert("src/style-file/testdata/night.json".into(), map_style_file::presets::NIGHT_SETTINGS.as_bytes());
+    // The two files the engines ship, each a style file the package carries in its code.
+    for (path, module) in style_file_preset_modules() {
+        core.insert(path.into(), Box::leak(module.into_boxed_str()).as_bytes());
+    }
     // What is here and the core no longer has: every `.wgsl` under src, and
     // the assets the last sync wrote (the package's own assets are not the core's).
     let mut present = Vec::new();

@@ -6,12 +6,12 @@
 // Metal frame there. These follow its doc comments.
 
 import { describe, expect, test } from "vitest";
-import { defaultPresentationSettings } from "../../configuration/presentation-settings.ts";
 import { inOwnSlot, type VisibleTile } from "../placement/place-tile.ts";
 import { type Tile, tileKey } from "../tile.ts";
 import { VisibleContentState } from "../visibility/visible-content-state.ts";
 import { TileWorkingSetStore } from "./tile-working-set-store.ts";
 import { TileWorkingSet, type TileWorkingSetFrame, type WorkingSetTile } from "./working-set.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 class RecordingLoader {
   readonly requests: string[][] = [];
@@ -34,7 +34,7 @@ function frame(coverageVersion: number, renderSurfaceMode: "flat" | "spherical" 
     visibleContent: VisibleContentState.make([0.5, 0.5], { tileX: 16, tileY: 16 }, targets, 5, coverageVersion),
     renderSurfaceMode,
     transition: renderSurfaceMode === "flat" ? 1 : 0,
-    presentation: defaultPresentationSettings,
+    presentation: daySettings.data.presentation,
     reliefActive: false,
   };
 }

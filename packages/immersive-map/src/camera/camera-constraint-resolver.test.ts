@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { type CameraSettings, cameraSettings, defaultCameraSettings, globeBearingLimit } from "../configuration/camera-settings.ts";
+import { type CameraSettings, globeBearingLimit } from "../configuration/camera-settings.ts";
 import { type CameraConstraints, CameraConstraintResolver } from "./camera-constraint-resolver.ts";
 import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
 import type { ViewMode } from "./view-mode.ts";
+import { cameraSettings, daySettings } from "../testing/day-settings.ts";
 
 const degrees = (value: number): number => (value * Math.PI) / 180;
 
 describe("CameraConstraintResolver", () => {
-  function resolve(renderSurfaceMode: ViewMode, zoom = 10, settings: CameraSettings = defaultCameraSettings): CameraConstraints {
+  function resolve(renderSurfaceMode: ViewMode, zoom = 10, settings: CameraSettings = daySettings.data.camera): CameraConstraints {
     return CameraConstraintResolver.resolve(ImmersiveMapCameraState.make([0.5, 0.5], zoom, 0, 0), settings, renderSurfaceMode);
   }
 
@@ -36,13 +37,13 @@ describe("CameraConstraintResolver", () => {
     }
   });
 
-  test("the defaults leave the pitch floor, the bearing cap and the bounds off", () => {
+  test("the day's values leave the pitch floor, the bearing cap and the bounds off", () => {
     // Every camera limit is opt-in: a reachable top-down view, unbounded
     // rotation on both surfaces at every zoom, and the whole world open.
-    expect(defaultCameraSettings.minimumPitch).toBe(0);
-    expect(defaultCameraSettings.maximumAbsoluteBearing).toBeNull();
-    expect(defaultCameraSettings.globeBearingLimit).toBeNull();
-    expect(defaultCameraSettings.bounds).toBeNull();
+    expect(daySettings.data.camera.minimumPitch).toBe(0);
+    expect(daySettings.data.camera.maximumAbsoluteBearing).toBeNull();
+    expect(daySettings.data.camera.globeBearingLimit).toBeNull();
+    expect(daySettings.data.camera.bounds).toBeNull();
     expect(resolve("flat").bearing.maximumAbsoluteBearing).toBeNull();
     expect(resolve("spherical", 0).bearing.maximumAbsoluteBearing).toBeNull();
   });

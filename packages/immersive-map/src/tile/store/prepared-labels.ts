@@ -31,15 +31,21 @@ export const labelVertexLayout = {
   spriteUV: 24,
 } as const;
 
-/** How a label's text is drawn (the Swift `LabelTextStyle`): the appearance with the run identity and the globe's colours. */
-export interface PreparedLabelTextStyle extends LabelAppearance {
+/**
+ * How a label's text is drawn (the Swift `LabelTextStyle`): the appearance
+ * with the run identity, its colours places of the frame's palette
+ * (`TilePaletteFrame.colors`), which carries their look on the globe too,
+ * so a recolour of the map draws from the tiles it has.
+ */
+export interface PreparedLabelTextStyle extends Omit<LabelAppearance, "fillColor" | "strokeColor"> {
   /** The style identity the runs are grouped by. */
   readonly key: number;
+  /** The place of the letters' colour in the frame's palette. */
+  readonly fillColor: number;
+  /** The place of the halo's colour in the frame's palette. */
+  readonly strokeColor: number;
   /** Whether the label is a POI's name, which fades with the POIs. */
   readonly isPointOfInterest: boolean;
-  /** The fill and the halo the label wears on the globe, null for its own. */
-  readonly sphereFillColor: Rgb | null;
-  readonly sphereStrokeColor: Rgb | null;
 }
 
 /** What the frame places and collides a screen label by (the Swift `TextLabelPlacementInput`). */
@@ -64,13 +70,16 @@ export interface TextLabelPlacementInput {
   readonly isLocal: boolean;
 }
 
-/** The look of one run of route sign plates (the Swift `RouteShieldRunStyle`), the em fractions resolved to points. */
+/**
+ * The look of one run of route sign plates (the Swift `RouteShieldRunStyle`),
+ * the em fractions resolved to points, the colours places of the frame's palette.
+ */
 export interface RouteShieldRunStyle {
   readonly shape: RouteShieldShape;
-  readonly fillColor: Rgb;
-  readonly borderColor: Rgb;
+  readonly fillColor: number;
+  readonly borderColor: number;
   /** The band across the top, null for a plate in one colour. */
-  readonly headerColor: Rgb | null;
+  readonly headerColor: number | null;
   /** The band's height as a share of the plate's, zero without a band. */
   readonly headerFraction: number;
   readonly borderWidthPoints: number;

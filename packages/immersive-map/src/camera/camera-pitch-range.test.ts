@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { type CameraSettings, cameraSettings, clampPitch, defaultCameraSettings } from "../configuration/camera-settings.ts";
+import { type CameraSettings, clampPitch } from "../configuration/camera-settings.ts";
 import { CameraConstraintResolver } from "./camera-constraint-resolver.ts";
 import { CameraStateController } from "./camera-state-controller.ts";
 import { ImmersiveMapCameraPosition } from "./immersive-map-camera-position.ts";
 import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
+import { cameraSettings, daySettings } from "../testing/day-settings.ts";
 
 /**
  * The pitch range is the same funnel as the zoom range: every gesture,
@@ -15,7 +16,7 @@ import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
  * `maximumPitch`.
  */
 describe("Camera pitch range", () => {
-  function settings(minimumPitch: number, maximumPitch: number = defaultCameraSettings.maximumPitch): CameraSettings {
+  function settings(minimumPitch: number, maximumPitch: number = daySettings.data.camera.maximumPitch): CameraSettings {
     return cameraSettings({ minimumPitch, maximumPitch });
   }
 
@@ -25,9 +26,9 @@ describe("Camera pitch range", () => {
 
   // Clamping rules
 
-  test("the default settings keep the top-down view reachable", () => {
-    expect(defaultCameraSettings.minimumPitch).toBe(0);
-    expect(clampPitch(defaultCameraSettings, 0, 10)).toBe(0);
+  test("the day's settings keep the top-down view reachable", () => {
+    expect(daySettings.data.camera.minimumPitch).toBe(0);
+    expect(clampPitch(daySettings.data.camera, 0, 10)).toBe(0);
   });
 
   test("the clamp pulls the pitch up to the floor", () => {

@@ -10,13 +10,13 @@
 // does not. Nothing coarser than the buildings' zoom draws.
 
 import { describe, expect, test } from "vitest";
-import { coverageSettings } from "../../configuration/tile-settings.ts";
 import { quartersAll } from "../tile-quarters.ts";
 import { type Tile, tileKey } from "../tile.ts";
 import { BuildingCoveragePlanner, type BuildingSourceTile } from "./building-coverage-planner.ts";
 import { inOwnSlot, makePlaceTile, type VisibleTile } from "./place-tile.ts";
 import type { PlaceTilesContext } from "./place-tiles-context.ts";
 import { buildPlacements } from "./tile-placement-planner.ts";
+import { coverageSettings, daySettings } from "../../testing/day-settings.ts";
 
 const cell: Tile = { x: 9908, y: 5140, z: 14 };
 const children: Tile[] = [
@@ -129,7 +129,7 @@ describe("BuildingCoveragePlanner", () => {
     const drawZoom = (minimumZoom: number, maximumTileZoom = 15) =>
       BuildingCoveragePlanner.minimumDrawZoom({
         scene: { extrusion: { buildingsMinimumZoom: minimumZoom } },
-        tiles: { coverage: coverageSettings({ maximumZoomLevel: maximumTileZoom }) },
+        tiles: { ...daySettings.data.tiles, coverage: coverageSettings({ maximumZoomLevel: maximumTileZoom }) },
       });
     expect(drawZoom(15)).toBe(15);
     expect(drawZoom(15.5)).toBe(15);

@@ -10,7 +10,6 @@ import { describe, expect, test } from "vitest";
 import { ImmersiveMapCameraState } from "../camera/immersive-map-camera-state.ts";
 import { RenderCamera } from "../camera/render-camera.ts";
 import { RenderCameraPoseResolver } from "../camera/render-camera-pose-resolver.ts";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import { GeoProjectionBasis } from "../geo/geo-projection-basis.ts";
 import { GeoScreenProjectionFrameConstants, GeoScreenProjectionMath } from "../geo/geo-screen-projection-math.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
@@ -24,10 +23,11 @@ import { SceneModelAnimationMath } from "./presentation/scene-model-animation-ma
 import type { PresentedSceneModel } from "./presentation/scene-model-presentation-state-store.ts";
 import { landmarkLift, SceneModelAnchorMath } from "./scene-model-anchor-math.ts";
 import { makeSceneModelBounds } from "./scene-model-bounds.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 const drawWidth = 800;
 const drawHeight = 600;
-const settings = defaultPresentationSettings;
+const settings = daySettings.data.presentation;
 
 test("landmark stands at the sampled terrain plus its own altitude, also below datum", () => {
   const { constants } = makeEnvironment(35, 139, 15);

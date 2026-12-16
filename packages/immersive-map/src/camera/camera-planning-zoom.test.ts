@@ -2,15 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { cameraSettings } from "../configuration/camera-settings.ts";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import type { Vec2 } from "../math/vec.ts";
-import { defaultCameraPresentationSettings } from "../presentation/camera-presentation-settings.ts";
 import { CameraStateController } from "./camera-state-controller.ts";
 import { FrameCameraStateResolver } from "./frame-camera-state-resolver.ts";
 import { ImmersiveMapCameraPosition } from "./immersive-map-camera-position.ts";
 import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
 import { CameraTerrainFollow } from "./relief/camera-terrain-follow.ts";
+import { cameraSettings, daySettings } from "../testing/day-settings.ts";
 
 /**
  * The planning zoom (`CameraStateController.planningZoom`): the zoom the
@@ -36,7 +34,7 @@ describe("CameraPlanningZoom", () => {
     return new CameraTerrainFollow({
       terrainMetres: (point) => Math.max(0, (point[1] - origin[1]) * -4_000_000),
       clearanceMetres: 0,
-      globeRadiusScale: defaultPresentationSettings.globeRadiusScale,
+      globeRadiusScale: daySettings.data.presentation.globeRadiusScale,
     });
   }
 
@@ -82,7 +80,7 @@ describe("CameraPlanningZoom", () => {
   });
 
   test("the frame carries the planning zoom", () => {
-    const resolver = new FrameCameraStateResolver(defaultCameraPresentationSettings);
+    const resolver = new FrameCameraStateResolver(daySettings.data);
     resolver.setCameraPosition(ImmersiveMapCameraPosition.make(46, 7, 11, 0, 0));
     expect(resolver.planningZoom).toBe(11);
     const state = resolver.makeFrameState(400, 300);

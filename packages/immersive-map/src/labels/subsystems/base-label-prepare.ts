@@ -29,6 +29,7 @@
  * runs (`traceRecorder`).
  */
 
+import { deepEqual } from "../../configuration/deep.ts";
 import type { GroundReliefFrame } from "../../tile/relief/frame/ground-relief-frame.ts";
 import { GroundReliefTileLift } from "../../tile/relief/lifts/ground-relief-tile-lift.ts";
 import { PlaceTilesContext } from "../../tile/placement/place-tiles-context.ts";
@@ -158,14 +159,16 @@ export class BaseLabelPrepare {
   private sourceEntries: BaseLabelSourceEntry<LabelSourceTile>[] = [];
   private hasSourceEntries = false;
 
-  private readonly fadeInSeconds: number;
-  private readonly fadeOutSeconds: number;
-  private readonly maxGlyphTurnRadians: number;
-  private readonly collisionGridCellSizePoints: number;
+  // The label settings the frames read (`adopt`).
+  private settings!: LabelSettings;
+  private fadeInSeconds = 0;
+  private fadeOutSeconds = 0;
+  private maxGlyphTurnRadians = 0;
+  private collisionGridCellSizePoints = 0;
   /** Half of the collision spacing: what every base label's box grows by on each side, so two kept labels never touch. */
-  private readonly collisionMarginPoints: number;
-  private readonly perspectiveMinimumScale: number;
-  private readonly localDetailMaximumDistanceMeters: number;
+  private collisionMarginPoints = 0;
+  private perspectiveMinimumScale = 1;
+  private localDetailMaximumDistanceMeters = 0;
 
   private readonly cameraFingerprint = new Float64Array(17);
   private projectedFingerprint: Float64Array | undefined;
@@ -220,6 +223,19 @@ export class BaseLabelPrepare {
    */
   constructor(settings: LabelSettings, reliefSubdivisionStep: (tileZoom: number) => number | undefined = () => undefined) {
     this.roadCache = new RoadLabelCache(reliefSubdivisionStep);
+    this.adopt(settings);
+  }
+
+  /**
+   * The label settings the next frame places by: the fades, the spacing,
+   * the reach and whether the labels show (`LabelSettings.isEnabled`) are
+   * read by the frames, so a change applies to the open map. A change of
+   * any of them other than the show places the labels again.
+   */
+  adopt(settings: LabelSettings): void {
+    if (this.settings === settings) return;
+    const placedAlike = this.settings !== undefined && deepEqual(this.settings.base, settings.base) && this.settings.road.maxGlyphTurnRadians === settings.road.maxGlyphTurnRadians;
+    this.settings = settings;
     this.fadeInSeconds = settings.base.fadeInSeconds;
     this.fadeOutSeconds = settings.base.fadeOutSeconds;
     this.maxGlyphTurnRadians = settings.road.maxGlyphTurnRadians;
@@ -227,6 +243,11 @@ export class BaseLabelPrepare {
     this.collisionMarginPoints = Math.max(0, settings.base.collisionSpacingPoints) * 0.5;
     this.perspectiveMinimumScale = Math.min(Math.max(settings.base.perspectiveMinimumScale, 0), 1);
     this.localDetailMaximumDistanceMeters = settings.base.localDetailMaximumDistanceMeters;
+    if (!placedAlike) {
+      this.projectedFingerprint = undefined;
+      this.solvedFingerprint = undefined;
+      this.solvedPixelsPerPoint = 0;
+    }
   }
 
   /** Whether any label fade runs: the render loop's label fade activity. */
@@ -308,8 +329,10 @@ export class BaseLabelPrepare {
   /** One frame's decisions. */
   update(frame: LabelFrameInput): void {
     // A placement whose rules draw no labels offers none: a tile keeps its
-    // labels while any placement of it draws them.
-    const entries = buildBaseLabelSourceEntries(frame.placements.filter((p) => p.rules.drawsLabels));
+    // labels while any placement of it draws them. Nor does a tile whose
+    // glyphs are still being drawn (`LabelSourceTile.isTextReady`): its
+    // labels come once they are in.
+    const entries = buildBaseLabelSourceEntries(frame.placements.filter((p) => p.rules.drawsLabels && p.resident.isTextReady !== false));
     this.writeCameraFingerprint(frame);
     const topologyChanged = !this.hasSourceEntries || !sameSourceEntries(entries, this.sourceEntries);
     if (topologyChanged) {
@@ -352,6 +375,8 @@ export class BaseLabelPrepare {
 
     const presentation = this.baseCache.presentation;
     BaseLabelVisibilityResolver.targetVisibility(presentation, this.baseCollisionVisible, this.baseHorizonVisible, this.baseLocalSuppressed, cameraZoom, spans, this.baseTargetVisible);
+    // Labels off: every label fades out, and the tiles keep their text for the way back.
+    if (!this.settings.isEnabled) this.baseTargetVisible.fill(0);
     this.baseFadesActive = this.baseFade.advance(this.baseTargetVisible, frame.timeSeconds, this.fadeInSeconds, this.fadeOutSeconds, spans);
     const overviewAlpha = overviewFadeAlpha(frame.planningZoom);
     this.baseCache.updateFadeAlphas(this.baseFade.currentAlphas, overviewAlpha, spans);
@@ -753,7 +778,7 @@ export class BaseLabelPrepare {
     }
     if (this.roadTargetVisible.length !== instanceCount) this.roadTargetVisible = new Uint8Array(instanceCount);
     this.roadTargetVisible.fill(0);
-    this.roadTargetVisible.set(this.roadCollisionVisible.subarray(0, Math.min(instanceCount, this.roadCollisionVisible.length)));
+    if (this.settings.isEnabled) this.roadTargetVisible.set(this.roadCollisionVisible.subarray(0, Math.min(instanceCount, this.roadCollisionVisible.length)));
     this.roadFadesActive = this.roadFade.advance(this.roadTargetVisible, frame.timeSeconds, this.fadeInSeconds, this.fadeOutSeconds);
     const alphas = this.roadFade.currentAlphas;
     let totalGlyphs = 0;

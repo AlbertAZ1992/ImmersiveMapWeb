@@ -6,8 +6,6 @@ import { CameraFlightOptions, ImmersiveMapCameraPosition } from "../../camera/im
 import { ImmersiveMapCameraState } from "../../camera/immersive-map-camera-state.ts";
 import { RenderCamera } from "../../camera/render-camera.ts";
 import { RenderCameraPoseResolver } from "../../camera/render-camera-pose-resolver.ts";
-import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
-import { defaultRenderLoopSettings } from "../../configuration/view-settings.ts";
 import { type GeoCoordinate, geoCoordinate } from "../../geo/geo-coordinate.ts";
 import { GeoPathMetrics } from "../../geo/geo-path-sampler.ts";
 import { GeoProjectionBasis } from "../../geo/geo-projection-basis.ts";
@@ -21,6 +19,7 @@ import { RenderLoopDriver } from "../render-loop-pacing.ts";
 import { ImmersiveMapCameraController } from "./immersive-map-camera-controller.ts";
 import { ImmersiveMapCameraFollowBearing, ImmersiveMapCameraFollowOptions } from "./immersive-map-camera-follow-options.ts";
 import { createImmersiveMapCameraRuntimes } from "./immersive-map-camera-runtimes.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 function expectClose(actual: number, expected: number, accuracy: number, message?: string): void {
   expect(Math.abs(actual - expected), message ?? `${actual} vs ${expected}`).toBeLessThanOrEqual(accuracy);
@@ -29,13 +28,13 @@ function expectClose(actual: number, expected: number, accuracy: number, message
 /** A map's camera side on a fake render loop, the stand-in for the Swift test's host view. */
 function makeMap(camera: ImmersiveMapCameraController, cameraPosition: ImmersiveMapCameraPosition | null) {
   const render = new RenderLoopDriver({
-    configuration: defaultRenderLoopSettings,
+    configuration: daySettings.data.renderLoop,
     renderFrame: () => true,
     scheduler: { requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined },
     now: () => 0,
   });
   const runtimes = createImmersiveMapCameraRuntimes({
-    settings: ImmersiveMapSettings.default,
+    settings: daySettings,
     initialCameraPosition: cameraPosition,
     cameraController: camera,
     render,
@@ -71,7 +70,7 @@ function coursePath(course: number): ImmersiveMapGeoPath {
 function screenPoint(coordinate: GeoCoordinate, at: ImmersiveMapCameraPosition): Vec2 | null {
   const center = ImmersiveMapProjection.worldMercator((at.latitudeDegrees * Math.PI) / 180, (at.longitudeDegrees * Math.PI) / 180);
   const cameraState = ImmersiveMapCameraState.make(center, at.zoom, at.bearing, at.pitch);
-  const presentation = PresentationStateResolver.resolve(cameraState, ImmersiveMapSettings.default.presentation);
+  const presentation = PresentationStateResolver.resolve(cameraState, daySettings.presentation);
   const renderCamera = new RenderCamera();
   renderCamera.recalculateProjection(320 / 240);
   new RenderCameraPoseResolver().updateIfNeeded(renderCamera, cameraState, presentation.presentationState.transition);

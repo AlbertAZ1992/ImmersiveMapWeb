@@ -4,8 +4,8 @@
 // Ported from the Swift `GlobeLightTests.testTheSunIsFixedToTheEarth`.
 
 import { describe, expect, test } from "vitest";
-import { globeLightSettings } from "../configuration/scene-settings.ts";
 import { GlobeSunDirection } from "./globe-sun-direction.ts";
+import { globeLightSettings } from "../testing/day-settings.ts";
 
 describe("GlobeSunDirection", () => {
   const settings = globeLightSettings({ subsolarLatitudeDegrees: 23.4, subsolarLongitudeDegrees: 40 });

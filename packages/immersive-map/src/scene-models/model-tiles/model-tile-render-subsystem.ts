@@ -138,8 +138,8 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     private readonly pipelines: ModelPipelines,
     private readonly frame: StandingFrame,
     /** `undefined` for a map without a model archive: the subsystem then does nothing. */
-    private readonly store: ModelTileStore<ModelTileMesh> | undefined,
-    private readonly uploader: ModelTileUploader | undefined,
+    private store: ModelTileStore<ModelTileMesh> | undefined,
+    private uploader: ModelTileUploader | undefined,
     private readonly settings: () => ModelTileDrawSettings,
     private readonly input: () => ModelTileFrameInput,
     private readonly sceneModelState: SceneModelFrameState,
@@ -392,6 +392,19 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     for (let i = 0; i < 16; i++) f[record.index + i] = matrix[i]!;
     f[record.index + 16] = depthBias;
     return record.instance;
+  }
+
+  /**
+   * Another archive in place of this one, or none: the tiles of the last
+   * let go and the rise started again, the pipelines and the culling kept.
+   */
+  replaceArchive(store: ModelTileStore<ModelTileMesh> | undefined, uploader: ModelTileUploader | undefined): void {
+    this.uploader?.destroy();
+    this.store?.destroy();
+    this.store = store;
+    this.uploader = uploader;
+    this.drawItems = [];
+    this.rise.reset();
   }
 
   /** Lets go of every loaded tile and restarts the rise. */

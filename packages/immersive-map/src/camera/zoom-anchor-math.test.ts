@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { defaultPresentationSettings } from "../configuration/presentation-settings.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import { type Mat4, Matrix, mat4Multiply, mat4TransformVec4, mat4Transpose } from "../math/matrix.ts";
 import type { Vec2, Vec3 } from "../math/vec.ts";
@@ -12,6 +11,7 @@ import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
 import { RenderCamera } from "./render-camera.ts";
 import { RenderCameraPoseResolver } from "./render-camera-pose-resolver.ts";
 import { ZoomAnchorMath } from "./zoom-anchor-math.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 const viewport: Vec2 = [800, 600];
 
@@ -32,9 +32,9 @@ function compensatedCenter(stateBefore: ImmersiveMapCameraState, stateAfter: Imm
     zoomBefore: stateBefore.zoom,
     zoomAfter: stateAfter.zoom,
     bearing: stateBefore.bearing,
-    transitionBefore: PresentationStateResolver.resolve(stateBefore, defaultPresentationSettings).presentationState.transition,
-    transitionAfter: PresentationStateResolver.resolve(stateAfter, defaultPresentationSettings).presentationState.transition,
-    globeRadiusScale: defaultPresentationSettings.globeRadiusScale,
+    transitionBefore: PresentationStateResolver.resolve(stateBefore, daySettings.data.presentation).presentationState.transition,
+    transitionAfter: PresentationStateResolver.resolve(stateAfter, daySettings.data.presentation).presentationState.transition,
+    globeRadiusScale: daySettings.data.presentation.globeRadiusScale,
     anchorFactor,
   });
 }
@@ -59,7 +59,7 @@ function sphereWorldPosition(latitudeRadians: number, longitudeRadians: number, 
  * and the RenderCamera perspective camera.
  */
 function projectToScreen(latitude: number, longitude: number, cameraState: ImmersiveMapCameraState): Vec2 | null {
-  const presentation = PresentationStateResolver.resolve(cameraState, defaultPresentationSettings);
+  const presentation = PresentationStateResolver.resolve(cameraState, daySettings.data.presentation);
   const camera = new RenderCamera();
   camera.recalculateProjection(viewport[0] / viewport[1]);
   new RenderCameraPoseResolver().updateIfNeeded(camera, cameraState, presentation.presentationState.transition);

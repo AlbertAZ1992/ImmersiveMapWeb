@@ -120,7 +120,11 @@ async function start(archives: WorkerArchives): Promise<Started> {
   } else {
     tiles = new TileAddressClient(source, archives.requestHeaders);
   }
-  const overview = archives.overviewEnabled ? new OverviewTileSource(module, archives.overviewURL, sharedDirectories("overview")) : undefined;
+  const overviewSource = archives.overviewURL;
+  // An archive's bytes are read in the worker, an archive over HTTP through the directories the workers share.
+  const overview = archives.overviewEnabled
+    ? new OverviewTileSource(module, overviewSource, typeof overviewSource === "string" ? sharedDirectories("overview") : undefined)
+    : undefined;
   overview?.warm();
   return { downloader: new TileDownloader(tiles), overview, remote: typeof source === "string", tileId: module.tileId };
 }

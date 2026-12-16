@@ -6,9 +6,8 @@
 
 import { describe, expect, test } from "vitest";
 import type { AttributionPosition } from "../../configuration/attribution-settings.ts";
-import { attributionSettings, defaultAttributionSettings } from "../../configuration/attribution-settings.ts";
-import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
 import { AttributionBadgeLayoutMath, type BadgeEdgeInsets } from "./attribution-badge-layout-math.ts";
+import { attributionSettings, daySettings } from "../../testing/day-settings.ts";
 
 const bounds = { x: 0, y: 0, width: 800, height: 600 };
 const safeArea: BadgeEdgeInsets = { top: 20, left: 10, bottom: 34, right: 5 };
@@ -73,10 +72,10 @@ describe("AttributionBadgeLayoutMath", () => {
 
   /**
    * A map under the safe area, as a full-screen page lays it out on a phone:
-   * a bottom badge sits on the bottom edge by default, moved in from the
+   * a bottom badge sits on the bottom edge in the day's file, moved in from the
    * sides by the bottom inset, clear of the rounded corners.
    */
-  test("a bottom badge sits on the bottom edge by default", () => {
+  test("a bottom badge sits on the bottom edge in the day's file", () => {
     const phone = { top: 59, left: 0, bottom: 34, right: 0 };
     const insets = AttributionBadgeLayoutMath.badgeInsets(phone, "bottomTrailing", false);
     expect(insets).toEqual({ top: 59, left: 34, bottom: 0, right: 34 });
@@ -117,8 +116,8 @@ describe("AttributionBadgeLayoutMath", () => {
 
   /** The modifier sets the setting and leaves the rest of the badge alone. */
   test("the modifier sets the bottom safe area", () => {
-    expect(ImmersiveMapSettings.default.attribution.respectsBottomSafeArea).toBe(false);
-    const look = ImmersiveMapSettings.default.attributionSettings({ position: "bottomCenter" }).attributionSettings({ respectsBottomSafeArea: true }).attribution;
+    expect(daySettings.attribution.respectsBottomSafeArea).toBe(false);
+    const look = daySettings.attributionSettings({ position: "bottomCenter" }).attributionSettings({ respectsBottomSafeArea: true }).attribution;
     expect(look.respectsBottomSafeArea).toBe(true);
     expect(look.position).toBe("bottomCenter");
   });
@@ -151,7 +150,7 @@ describe("the attribution badge margin", () => {
 
   test("the default margin is zero", () => {
     expect(attributionSettings().margin).toBe(0);
-    expect(ImmersiveMapSettings.default.attribution.margin).toBe(0);
+    expect(daySettings.attribution.margin).toBe(0);
   });
 
   test("a zero margin pins the badge into the corner", () => {
@@ -179,10 +178,10 @@ describe("the attribution badge margin", () => {
   });
 
   test("the margin builder touches only the margin", () => {
-    const settings = ImmersiveMapSettings.default.attributionSettings({ margin: 12 });
+    const settings = daySettings.attributionSettings({ margin: 12 });
     expect(settings.attribution.margin).toBe(12);
-    expect(settings.attribution.position).toBe(defaultAttributionSettings.position);
-    expect(settings.attribution.size).toBe(defaultAttributionSettings.size);
+    expect(settings.attribution.position).toBe(daySettings.data.attribution.position);
+    expect(settings.attribution.size).toBe(daySettings.data.attribution.size);
   });
 });
 
@@ -229,5 +228,35 @@ describe("the attribution badge's CSS placement", () => {
     expect(placement.left).toBe("calc(50% + (env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 2)");
     expect(placement.right).toBe("auto");
     expect(placement.transform).toBe("translateX(-50%)");
+  });
+});
+
+describe("the attribution line's scroll", () => {
+  test("a line that fits, or no speed, stays still", () => {
+    expect(AttributionBadgeLayoutMath.marquee(200, 300, 30, 2)).toBeNull();
+    expect(AttributionBadgeLayoutMath.marquee(300.4, 300, 30, 2), "a fraction of a pixel over is the measure's noise").toBeNull();
+    expect(AttributionBadgeLayoutMath.marquee(500, 300, 0, 2)).toBeNull();
+    expect(AttributionBadgeLayoutMath.marquee(500, 0, 30, 2)).toBeNull();
+  });
+
+  test("an overflowing line scrolls its overflow at the speed, resting at both ends", () => {
+    const marquee = AttributionBadgeLayoutMath.marquee(450, 300, 30, 2)!;
+    expect(marquee.overflow).toBe(150);
+    expect(marquee.travelSeconds).toBe(5);
+    expect(AttributionBadgeLayoutMath.marqueeCycleSeconds(marquee), "a rest, the way out, a rest, the way back").toBe(14);
+    const frames = AttributionBadgeLayoutMath.marqueeKeyframes(marquee);
+    expect(frames.map((f) => f.share)).toEqual([0, 0, 1, 1, 0]);
+    const offsets = frames.map((f) => f.offset);
+    expect(offsets[0]).toBe(0);
+    expect(offsets[1]).toBeCloseTo(2 / 14, 12);
+    expect(offsets[2]).toBeCloseTo(7 / 14, 12);
+    expect(offsets[3]).toBeCloseTo(9 / 14, 12);
+    expect(offsets[4]).toBe(1);
+  });
+
+  test("a negative rest is none", () => {
+    const marquee = AttributionBadgeLayoutMath.marquee(330, 300, 30, -1)!;
+    expect(marquee.pauseSeconds).toBe(0);
+    expect(AttributionBadgeLayoutMath.marqueeKeyframes(marquee).map((f) => f.offset)).toEqual([0, 0, 0.5, 0.5, 1]);
   });
 });

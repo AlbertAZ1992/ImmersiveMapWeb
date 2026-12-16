@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 // Ported from the Swift `GlobeLightTests.testTheLightIsTheGlobesAlone` (the
-// defaults are pinned by immersive-map-settings-defaults.test.ts, the sun by
-// globe-sun-direction.test.ts).
+// sun is in globe-sun-direction.test.ts).
 
 import { describe, expect, test } from "vitest";
-import { globeLightSettings } from "../configuration/scene-settings.ts";
 import { GlobeLight } from "./globe-light.ts";
+import { globeLightSettings } from "../testing/day-settings.ts";
 
 describe("GlobeLight", () => {
   const settings = globeLightSettings({ strength: { 2: 0.8, 6: 0.2 } });
@@ -37,5 +36,14 @@ describe("GlobeLight", () => {
     const off = globeLightSettings({ ...settings, isEnabled: false });
     expect(GlobeLight.resolve(off, direction, "spherical", 0, 2).lightAndStrength[3]).toBe(0);
     expect(GlobeLight.disabled.lightAndStrength[3]).toBe(0);
+  });
+
+  test("the night and its edge follow the zoom", () => {
+    const byZoom = globeLightSettings({ ...settings, isEnabled: true, terminatorSoftness: { 1: 0.2, 3: 0.4 }, nightColor: { 1: [0, 0, 0], 3: [1, 0.5, 0] } });
+    const night = (zoom: number) => GlobeLight.resolve(byZoom, direction, "spherical", 0, zoom).nightColorAndSoftness;
+    expect([...night(1)]).toEqual([0, 0, 0, 0.2]);
+    expect(night(2)[0]).toBeCloseTo(0.5, 6);
+    expect(night(2)[3]).toBeCloseTo(0.3, 6);
+    expect([...night(5)]).toEqual([1, 0.5, 0, 0.4]);
   });
 });

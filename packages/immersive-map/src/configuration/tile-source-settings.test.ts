@@ -7,25 +7,22 @@
 import { describe, expect, test } from "vitest";
 import { TileArchiveDepths } from "../tile/loading/archive-depths.ts";
 import { tileSourceDepth, tileSourceRevision, workerTileSource } from "../tile/loading/tile-source.ts";
-import { applyTheme, defaultTheme, protomapsBasemapMapStyle } from "../style/theme.ts";
+import { applyTheme, protomapsBasemapMapStyle } from "../style/theme.ts";
 import { ImmersiveMapByteCount } from "./byte-count.ts";
-import { cameraSettings, globeBearingLimit } from "./camera-settings.ts";
+import { globeBearingLimit } from "./camera-settings.ts";
 import { ImmersiveMapAttribution } from "./attribution.ts";
-import { attributionSettings } from "./attribution-settings.ts";
-import { ImmersiveMapSettings } from "./immersive-map-settings.ts";
 import { pinSizes } from "./pin-settings.ts";
-import { presentationSettings } from "./presentation-settings.ts";
 import { planSettingsApplication } from "./settings-application-planner.ts";
-import { coverageSettings, defaultPreparedDiskCacheSizeInBytes, resolvedMaximumZoomLevel } from "./tile-settings.ts";
+import { resolvedMaximumZoomLevel } from "./tile-settings.ts";
 import { ImmersiveMapTilesService } from "./tiles-service.ts";
-import { debugSettings, postProcessingSettings, renderLoopSettings } from "./view-settings.ts";
+import { attributionSettings, cameraSettings, coverageSettings, daySettings, debugSettings, postProcessingSettings, presentationSettings, renderLoopSettings } from "../testing/day-settings.ts";
 
-const settings = ImmersiveMapSettings.default;
+const settings = daySettings;
 const page = "https://app.example.com/map/index.html";
 
 describe("the tile source and the style", () => {
   test("the archive and the map style configure the source and the style separately", () => {
-    const theme = applyTheme(defaultTheme, (draft) => {
+    const theme = applyTheme(daySettings.data.mapStyle.theme, (draft) => {
       draft.labels.town.haloEm = 0.125;
     });
     const value = settings.tileArchive("https://tiles.example.com/planet.pmtiles").mapStyle(protomapsBasemapMapStyle(theme));
@@ -34,7 +31,7 @@ describe("the tile source and the style", () => {
     expect(value.tiles.coverage.maximumZoomLevel).toBeNull();
   });
 
-  test("the default settings point at the hosted service", () => {
+  test("the day's settings point at the hosted service", () => {
     const network = settings.tiles.network;
     expect(network.tileURLTemplate).toBe(ImmersiveMapTilesService.tileURLTemplate);
     expect(network.tileURLMaximumZoom).toBe(ImmersiveMapTilesService.maximumTileZoomLevel);
@@ -67,43 +64,71 @@ describe("the tile source and the style", () => {
   });
 
   test("a map style change rebuilds the prepared data", () => {
-    const previous = settings.mapStyle(protomapsBasemapMapStyle(defaultTheme));
+    const previous = settings.mapStyle(protomapsBasemapMapStyle(daySettings.data.mapStyle.theme));
     const next = settings.mapStyle(
       protomapsBasemapMapStyle(
-        applyTheme(defaultTheme, (draft) => {
-          draft.layers.water = [0.12, 0.34, 0.56, 1.0];
+        applyTheme(daySettings.data.mapStyle.theme, (draft) => {
+          draft.labels.town.haloEm += 0.05;
         }),
       ),
     );
     const plan = planSettingsApplication(previous, next);
     expect(plan.changedDomains).toEqual(new Set(["style"]));
-    expect(plan.actions).toEqual(new Set(["invalidateCaches", "rebuildPreparedData", "rebuildGPUResources", "recreateRenderer"]));
-    expect(plan.requiresRendererRecreation).toBe(true);
+    expect(plan.actions).toEqual(new Set(["invalidateCaches", "rebuildPreparedData"]));
+    expect(plan.requiresRendererRecreation).toBe(false);
   });
 
-  /** The overview is laid into the tiles by the load pipeline and baked into the prepared tiles: switching it rebuilds both. */
-  test("an overview switch rebuilds the pipeline and the prepared data", () => {
+  /** The colours of the fills, the lines and the buildings are the frame's palette's: a recolour draws from the tiles there are. */
+  test("a recolour applies live, a change of an alpha prepares the tiles again", () => {
+    const previous = settings.mapStyle(protomapsBasemapMapStyle(daySettings.data.mapStyle.theme));
+    const recoloured = settings.mapStyle(
+      protomapsBasemapMapStyle(
+        applyTheme(daySettings.data.mapStyle.theme, (draft) => {
+          draft.layers.water = [0.12, 0.34, 0.56, 1.0];
+          draft.features.buildingFillColor = [0.5, 0.5, 0.5, 1.0];
+        }),
+      ),
+    );
+    expect(planSettingsApplication(previous, recoloured).actions).toEqual(new Set(["liveApply"]));
+    const translucent = settings.mapStyle(
+      protomapsBasemapMapStyle(
+        applyTheme(daySettings.data.mapStyle.theme, (draft) => {
+          draft.layers.water = [0.12, 0.34, 0.56, 0.5];
+        }),
+      ),
+    );
+    expect(planSettingsApplication(previous, translucent).actions).toContain("rebuildPreparedData");
+  });
+
+  /** The overview is laid into the tiles by the load pipeline and baked into the prepared tiles: switching it prepares them again behind the tiles on screen. */
+  test("an overview switch rebuilds the prepared data", () => {
     expect(settings.tiles.overview.isEnabled).toBe(true);
     const plan = planSettingsApplication(settings, settings.overviewTiles({ isEnabled: false }));
     expect(plan.changedDomains).toEqual(new Set(["tiles", "attribution"]));
-    expect(plan.actions).toEqual(new Set(["invalidateCaches", "rebuildPreparedData", "recreateRenderer", "liveApply"]));
-    expect(plan.requiresRendererRecreation).toBe(true);
+    expect(plan.actions).toEqual(new Set(["invalidateCaches", "rebuildPreparedData", "liveApply"]));
+    expect(plan.requiresRendererRecreation).toBe(false);
+    // Another archive prepares the tiles again, and an archive of an overview that is off is nothing.
+    const archive = settings.overviewTiles({ source: { kind: "url", url: "https://example.com/overview.pmtiles" } });
+    expect(planSettingsApplication(settings, archive).actions.has("rebuildPreparedData")).toBe(true);
+    const off = settings.overviewTiles({ isEnabled: false });
+    expect(planSettingsApplication(off, off.overviewTiles({ source: { kind: "url", url: "https://example.com/overview.pmtiles" } })).actions.has("rebuildPreparedData")).toBe(false);
   });
 });
 
 describe("the tile maximum zoom level", () => {
-  /** A map states nothing about the depth: no cap, and until the archive's header was read, the hosted archive's depth. */
-  test("by default the archive decides", () => {
+  /** The day's file states no cap: until an archive's header was read, the depth is the one its tiles by address go to. */
+  test("without a cap or an archive the depth is the tiles' by address", () => {
     const coverage = settings.tiles.coverage;
     expect(coverage.maximumZoomLevel).toBeNull();
     expect(coverage.archiveMaximumZoomLevel).toBeNull();
-    expect(resolvedMaximumZoomLevel(coverage)).toBe(ImmersiveMapTilesService.maximumTileZoomLevel);
+    expect(resolvedMaximumZoomLevel(settings.tiles)).toBe(settings.tiles.network.tileURLMaximumZoom);
+    expect(settings.tiles.network.tileURLMaximumZoom).toBe(ImmersiveMapTilesService.maximumTileZoomLevel);
   });
 
   /** The archive's depth, under the cap when there is one, and the cap alone while the depth is unknown. */
   test("the depth is the archive's under the cap", () => {
     const resolved = (cap: number | null, archive: number | null) =>
-      resolvedMaximumZoomLevel(coverageSettings({ maximumZoomLevel: cap, archiveMaximumZoomLevel: archive }));
+      resolvedMaximumZoomLevel({ ...settings.tiles, coverage: coverageSettings({ maximumZoomLevel: cap, archiveMaximumZoomLevel: archive }) });
     expect(resolved(null, 14)).toBe(14);
     expect(resolved(null, 16)).toBe(16);
     expect(resolved(13, 16)).toBe(13);
@@ -117,13 +142,13 @@ describe("the tile maximum zoom level", () => {
     expect(capped.tileMaximumZoomLevel(null).tiles.coverage.maximumZoomLevel).toBeNull();
   });
 
-  /** The settings a map is built from carry the depth kept for their archive, and a change of it rebuilds the renderer. */
+  /** The settings a map is built from carry the depth kept for their archive, and a change of it prepares the tiles again. */
   test("the settings carry the kept depth and a change rebuilds", () => {
     const value = settings.tileArchive("https://tiles.example.com/planet.pmtiles");
     expect(value.resolvingArchiveDepth(null).tiles.coverage.archiveMaximumZoomLevel).toBeNull();
     const resolved = value.resolvingArchiveDepth(14);
-    expect(resolvedMaximumZoomLevel(resolved.tiles.coverage)).toBe(14);
-    expect(planSettingsApplication(value, resolved).requiresRendererRecreation).toBe(true);
+    expect(resolvedMaximumZoomLevel(resolved.tiles)).toBe(14);
+    expect(planSettingsApplication(value, resolved).actions.has("rebuildPreparedData")).toBe(true);
     const margin = planSettingsApplication(resolved, resolved.tileCoverage({ rasterBandMarginShare: 0.5 }));
     expect(margin.actions).toEqual(new Set(["liveApply"]));
   });
@@ -131,13 +156,13 @@ describe("the tile maximum zoom level", () => {
 
 describe("the tile source settings", () => {
   test("the debug panel enables the debug overlay", () => {
-    expect(settings.debugPanel().debug.enableDebugPanel).toBe(true);
+    expect(settings.debugPanel(true).debug.enableDebugPanel).toBe(true);
     expect(settings.debugPanel(true, { zoomBadge: false }).debug.showsZoomBadge).toBe(false);
   });
 
   test("the map style modifier stores the built-in configuration", () => {
     const style = protomapsBasemapMapStyle(
-      applyTheme(defaultTheme, (draft) => {
+      applyTheme(daySettings.data.mapStyle.theme, (draft) => {
         draft.labels.town.haloEm = 0.125;
       }),
     );
@@ -172,7 +197,6 @@ describe("the tile source settings", () => {
     expect(value.tiles.cache.clearDiskCachesOnLaunch).toBe(true);
     expect(value.tiles.cache.preparedDiskTimeToLive).toBe(78);
     expect(value.tiles.cache.preparedDiskCacheSizeInBytes).toBe(89);
-    expect(settings.tiles.cache.preparedDiskCacheSizeInBytes).toBe(defaultPreparedDiskCacheSizeInBytes);
     expect(settings.tileSettings({ clearDiskCachesOnLaunch: true, preparedDiskCacheSizeInBytes: 64 }).tiles.cache).toMatchObject({
       clearDiskCachesOnLaunch: true,
       preparedDiskCacheSizeInBytes: 64,
@@ -181,8 +205,7 @@ describe("the tile source settings", () => {
   });
 
   /** The number itself is the contract: the prepared disk cache is the layer revisits come back from. */
-  test("the prepared disk cache default is two gibibytes", () => {
-    expect(defaultPreparedDiskCacheSizeInBytes).toBe(2_147_483_648);
+  test("the day's prepared disk cache is two gibibytes", () => {
     expect(settings.tiles.cache.preparedDiskCacheSizeInBytes).toBe(2_147_483_648);
   });
 
@@ -198,7 +221,6 @@ describe("the tile source settings", () => {
   /** A size is written in the unit that reads best, a gigabyte 1024 megabytes, and a negative one is zero. */
   test("a byte count reads in its unit", () => {
     expect(ImmersiveMapByteCount.gigabytes(2).bytes).toBe(2_147_483_648);
-    expect(ImmersiveMapByteCount.gigabytes(2).bytes).toBe(defaultPreparedDiskCacheSizeInBytes);
     expect(ImmersiveMapByteCount.megabytes(1.5).bytes).toBe(1_572_864);
     expect(ImmersiveMapByteCount.kilobytes(1).bytes).toBe(1024);
     expect(ImmersiveMapByteCount.bytes(-5).bytes).toBe(0);
@@ -225,7 +247,6 @@ describe("the tile source settings", () => {
     const camera = cameraSettings({
       maximumPitch: 1,
       maximumZoom: 17,
-      focusedMarkerZoom: 14,
       globeBearingLimit: globeBearingLimit(0.5, 4),
       gesturePanTranslationScale: 1,
       worldPanSensitivity: 2,

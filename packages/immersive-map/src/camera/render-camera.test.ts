@@ -3,12 +3,12 @@
 
 import { describe, expect, test } from "vitest";
 import { mat4TransformVec4 } from "../math/matrix.ts";
-import { defaultCameraPresentationSettings } from "../presentation/camera-presentation-settings.ts";
 import { CAMERA_UNIFORM_BYTE_LENGTH, writeCameraUniform, writeGpuCameraUniform } from "./camera-uniform.ts";
 import { FrameCameraStateResolver } from "./frame-camera-state-resolver.ts";
 import { ImmersiveMapCameraState } from "./immersive-map-camera-state.ts";
 import { RenderCamera } from "./render-camera.ts";
 import { RenderCameraPoseResolver } from "./render-camera-pose-resolver.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 function expectClose(actual: number, expected: number, accuracy: number): void {
   expect(Math.abs(actual - expected), `${actual} vs ${expected}`).toBeLessThanOrEqual(accuracy);
@@ -80,7 +80,7 @@ describe("RenderCamera", () => {
   });
 
   test("the frame state is one object, rewritten in place", () => {
-    const resolver = new FrameCameraStateResolver(defaultCameraPresentationSettings);
+    const resolver = new FrameCameraStateResolver(daySettings.data);
     resolver.setCameraState(ImmersiveMapCameraState.make([0.3, 0.4], 12, 0, 0.5));
     const first = resolver.makeFrameState(800, 600, 1);
     const matrix = first!.cameraMatrices.projectionView.slice();

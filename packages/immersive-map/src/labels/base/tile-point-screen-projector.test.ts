@@ -8,7 +8,6 @@
 // under it, wherever its tile came from).
 
 import { describe, expect, test } from "vitest";
-import { defaultLabelBaseSettings } from "../../configuration/label-settings.ts";
 import type { GlobeUniform } from "../../globe/globe-uniform.ts";
 import { mat4FromColumns, type Mat4 } from "../../math/matrix.ts";
 import { BuildingRiseCoverage } from "../../tile/placement/building-rise-coverage.ts";
@@ -20,6 +19,7 @@ import { BaseLabelCache, LabelFrameRecordLayout as L, type LabelSourceTile } fro
 import { buildBaseLabelSourceEntries } from "./base-label-source-entry.ts";
 import { projectFlatLabels, projectGlobeLabels, type LabelProjectionOutputs } from "./tile-point-screen-projector.ts";
 import { makeTileTextLabels } from "./tile-text-labels.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 interface Label {
   readonly uv: readonly [number, number];
@@ -81,7 +81,7 @@ describe("label perspective scale", () => {
   });
 
   test("the default shrinks to three quarters", () => {
-    expect(defaultLabelBaseSettings.perspectiveMinimumScale).toBe(0.75);
+    expect(daySettings.data.labels.base.perspectiveMinimumScale).toBe(0.75);
   });
 
   test("a label shrinks with its depth past the focus, down to the minimum, never grows", () => {

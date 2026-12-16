@@ -138,8 +138,12 @@ version = "0.1.0"
 dependencies = [
  "js-sys",
  "map-frame",
+ "map-style",
+ "map-style-file",
  "map-visibility",
+ "serde_json",
  "text-layout",
+ "tile-loading",
  "wasm-bindgen",
 ]
 
@@ -170,7 +174,7 @@ dependencies = [
 [[package]]
 name = "ground-relief"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "image-webp",
  "png",
@@ -215,7 +219,7 @@ dependencies = [
 [[package]]
 name = "layer-mesh"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "earcut",
  "serde",
@@ -265,12 +269,12 @@ dependencies = [
 [[package]]
 name = "map-assets"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 
 [[package]]
 name = "map-camera"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "map-geo",
 ]
@@ -278,7 +282,7 @@ dependencies = [
 [[package]]
 name = "map-frame"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "js-sys",
  "map-camera",
@@ -289,26 +293,28 @@ dependencies = [
 [[package]]
 name = "map-geo"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 
 [[package]]
 name = "map-shaders"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 
 [[package]]
 name = "map-style"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
+ "map-geo",
  "mvt",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "map-style-file"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "prost",
  "prost-reflect",
@@ -319,7 +325,7 @@ dependencies = [
 [[package]]
 name = "map-visibility"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "map-geo",
 ]
@@ -327,7 +333,7 @@ dependencies = [
 [[package]]
 name = "map-worker"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "map-style",
  "model-tile",
@@ -388,7 +394,7 @@ dependencies = [
 [[package]]
 name = "model-tile"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "astc-decode",
 ]
@@ -406,7 +412,7 @@ dependencies = [
 [[package]]
 name = "mvt"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 
 [[package]]
 name = "num-traits"
@@ -426,7 +432,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 [[package]]
 name = "pmtiles"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 
 [[package]]
 name = "png"
@@ -637,9 +643,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "system-glyphs"
+version = "0.1.0"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
+dependencies = [
+ "map-style",
+ "text-layout",
+ "unicode-bidi",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "text-layout"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "map-style",
  "serde",
@@ -669,12 +686,17 @@ dependencies = [
 [[package]]
 name = "tile-flattening"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
+
+[[package]]
+name = "tile-loading"
+version = "0.1.0"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 
 [[package]]
 name = "tile-parse"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "earcut",
  "map-style",
@@ -687,7 +709,7 @@ dependencies = [
 [[package]]
 name = "tile-prep"
 version = "0.1.0"
-source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=63a2f0bdcac2a63459b5ae866f302f827e4e154e#63a2f0bdcac2a63459b5ae866f302f827e4e154e"
+source = "git+https://github.com/AlbertAZ1992/ImmersiveMapCore?rev=0a48ea1904c7b971008798ba4e0975f29f6fd78f#0a48ea1904c7b971008798ba4e0975f29f6fd78f"
 dependencies = [
  "earcut",
  "mvt",
@@ -767,13 +789,11 @@ version = "0.1.0"
 dependencies = [
  "ground-relief",
  "js-sys",
- "map-style",
  "map-worker",
  "pmtiles",
+ "system-glyphs",
  "text-layout",
  "tile-prep",
- "unicode-bidi",
- "unicode-segmentation",
  "wasm-bindgen",
 ]
 

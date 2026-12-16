@@ -126,7 +126,8 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
     private readonly device: GPUDevice,
     private readonly pipelines: StandingPipelines,
     private readonly frame: StandingFrame,
-    private readonly extrusion: ExtrusionSettings,
+    /** The extrusion settings, read each frame so a change applies to the open map. */
+    private readonly extrusion: () => ExtrusionSettings,
     private readonly state: () => StandingFrameState,
     /** The models, `undefined` for a frame that has none to hide buildings for. */
     private readonly models?: BuildingModelHooks,
@@ -175,13 +176,13 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
 
   update(context: FrameContext): void {
     const { placements, renderSurfaceMode, timeSeconds } = this.state();
-    const isRaised = renderSurfaceMode === "flat" && context.planningZoom >= this.extrusion.buildingsMinimumZoom;
+    const isRaised = renderSurfaceMode === "flat" && context.planningZoom >= this.extrusion().buildingsMinimumZoom;
     // A tile's buildings wait for the model tile over it, if any, in hand.
     const models = this.models?.state;
     const waits = (p: (typeof placements)[number]): boolean => models !== undefined && models.isModelTilePending(p.resident.tile);
     const keys = isRaised ? placements.filter((p) => !waits(p)).map((p) => p.placeIn) : [];
     // A tile taking over the ground of standing buildings keeps their height.
-    this.rise.advance(keys, timeSeconds, this.extrusion.riseSeconds, squaresOverlap);
+    this.rise.advance(keys, timeSeconds, this.extrusion().riseSeconds, squaresOverlap);
     this.drawn = [];
     this.coverage.clear();
     this.signature = 0;

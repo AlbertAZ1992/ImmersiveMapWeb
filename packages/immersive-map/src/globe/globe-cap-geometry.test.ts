@@ -6,8 +6,9 @@
 
 import { describe, expect, test } from "vitest";
 import { WebMercatorMath } from "../math/web-mercator-math.ts";
-import { defaultTheme, themeBaseColors } from "../style/theme.ts";
+import { themeBaseColors } from "../style/theme.ts";
 import { GlobeCapGeometry, GlobeCapPalette } from "./globe-cap-geometry.ts";
+import { daySettings } from "../testing/day-settings.ts";
 
 describe("GlobeCapPalette", () => {
   test("the north pole follows the style, made opaque", () => {
@@ -21,10 +22,11 @@ describe("GlobeCapPalette", () => {
   });
 
   test("the built-in style's caps are its theme's water and ice", () => {
-    const palette = GlobeCapPalette.make(themeBaseColors(defaultTheme));
+    const base = themeBaseColors(daySettings.data.mapStyle.theme, 3);
+    const palette = GlobeCapPalette.make(base);
     const opaque = (c: readonly number[]) => [c[0], c[1], c[2], 1];
-    expect(palette.north).toEqual(opaque(defaultTheme.layers.water));
-    expect(palette.south).toEqual(opaque(defaultTheme.layers.ice));
+    expect(palette.north).toEqual(opaque(base.northCap));
+    expect(palette.south).toEqual(opaque(base.southCap));
   });
 });
 

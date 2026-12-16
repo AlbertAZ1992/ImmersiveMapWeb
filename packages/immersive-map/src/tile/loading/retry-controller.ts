@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * Manages tile-download retry windows so the map does not create a request
+ * The tile-download retry windows, so the map does not create a request
  * storm under persistent errors: a per-tile backoff and a global cooldown
  * (an emergency fuse on 401/403 and 429 that throttles the whole stream).
- * A port of the Swift `TileRetryController`. Times are seconds.
+ * The rules are ImmersiveMapCore's (`tile_loading::retry`), the ones the
+ * native renderer loads by, run in the frame's Wasm module: this is their
+ * binding, and nothing of a rule is decided here. Times are seconds.
  */
 
+import { assertFrameWasm } from "../../frame/frame-wasm.ts";
+import { TileRetry } from "../../wasm/frame_wasm/frame_wasm.js";
 import type { TileRetryFailureReason } from "./download-failure.ts";
-import { type Tile, tileKey } from "../tile.ts";
+import { type Tile, tileFromKey } from "../tile.ts";
 
 export interface RetryPolicy {
   baseBackoff: number;
@@ -39,39 +43,94 @@ export const defaultRetryPolicy: Readonly<RetryPolicy> = {
   maxExponent: 6,
 };
 
+/** The policy as the module takes it: its numbers in the order of `RetryPolicy`'s fields. */
+function policyNumbers(policy: Readonly<RetryPolicy>): Float64Array {
+  return Float64Array.of(
+    policy.baseBackoff,
+    policy.maxBackoff,
+    policy.parseFailureCooldown,
+    policy.notFoundCooldown,
+    policy.missingAuthorizationTokenCooldown,
+    policy.authCooldown,
+    policy.genericClientCooldown,
+    policy.rateLimitCooldown,
+    policy.globalAuthCooldown,
+    policy.globalRateLimitCooldown,
+    policy.maxExponent,
+  );
+}
+
+/** A failure as the module names it: the codes of crates/frame-wasm/src/retry.rs. */
+function failureCode(reason: TileRetryFailureReason): number {
+  switch (reason.kind) {
+    case "parseFailed":
+      return 0;
+    case "materializeFailed":
+      return 1;
+    case "stalled":
+      return 2;
+    case "download":
+      switch (reason.failure.kind) {
+        case "missingAuthorizationToken":
+          return 3;
+        case "unauthorized":
+          return 4;
+        case "forbidden":
+          return 5;
+        case "notFound":
+          return 6;
+        case "gone":
+          return 7;
+        case "rateLimited":
+          return 8;
+        case "server":
+          return 9;
+        case "client":
+          return 10;
+        case "nonHTTPResponse":
+        case "emptyBody":
+          return 11;
+        case "archiveUnavailable":
+          return 12;
+        case "network":
+          return 13;
+      }
+  }
+}
+
 export class TileRetryController {
-  private readonly stateByTile = new Map<string, { failureCount: number; nextRetryAt: number }>();
-  private globalBlockedUntil: number | undefined;
+  private readonly retry: TileRetry;
+  /**
+   * Whether no tile is held back, as the module last said. Nothing has
+   * failed nearly always, and then no question crosses into the module:
+   * the loader asks about every wanted tile every frame.
+   */
+  private idle = true;
 
   constructor(
-    private readonly policy: Readonly<RetryPolicy> = defaultRetryPolicy,
+    policy: Readonly<RetryPolicy> = defaultRetryPolicy,
     private readonly now: () => number = () => performance.now() / 1000,
-  ) {}
+  ) {
+    assertFrameWasm();
+    this.retry = new TileRetry(policyNumbers(policy));
+  }
 
   /** Whether the tile must not be requested right now: the global cooldown or its own backoff. */
   shouldBlock(tile: Tile): boolean {
-    const now = this.now();
-    this.clearExpiredGlobalBlock(now);
-    if (this.globalBlockedUntil !== undefined && now < this.globalBlockedUntil) return true;
-    const state = this.stateByTile.get(tileKey(tile));
-    return state !== undefined && now < state.nextRetryAt;
+    if (this.idle) return false;
+    return this.retry.shouldBlock(tile.z, tile.x, tile.y, this.now());
   }
 
   registerSuccess(tile: Tile): void {
-    this.stateByTile.delete(tileKey(tile));
-    this.clearExpiredGlobalBlock(this.now());
+    if (this.idle) return;
+    this.retry.registerSuccess(tile.z, tile.x, tile.y, this.now());
+    this.idle = this.retry.isIdle;
   }
 
   registerFailure(tile: Tile, reason: TileRetryFailureReason): void {
-    const now = this.now();
-    const key = tileKey(tile);
-    const failureCount = this.stateByTile.get(key)?.failureCount ?? 0;
-    this.stateByTile.set(key, { failureCount: failureCount + 1, nextRetryAt: now + this.retryDelay(reason, failureCount) });
-    const globalDelay = this.globalRetryDelay(reason);
-    if (globalDelay !== undefined) {
-      const next = now + globalDelay;
-      this.globalBlockedUntil = this.globalBlockedUntil === undefined ? next : Math.max(this.globalBlockedUntil, next);
-    }
+    const retryAfter = reason.kind === "download" && reason.failure.kind === "rateLimited" ? (reason.failure.retryAfter ?? NaN) : NaN;
+    this.retry.registerFailure(tile.z, tile.x, tile.y, failureCode(reason), retryAfter, this.now());
+    this.idle = false;
   }
 
   /**
@@ -80,79 +139,41 @@ export class TileRetryController {
    * ignored. An active global cooldown wins: no tile unblocks before it.
    */
   earliestNextRetryDate(): number | undefined {
-    const now = this.now();
-    this.clearExpiredGlobalBlock(now);
-    if (this.globalBlockedUntil !== undefined) return this.globalBlockedUntil;
-    let earliest: number | undefined;
-    for (const state of this.stateByTile.values()) {
-      if (state.nextRetryAt > now && (earliest === undefined || state.nextRetryAt < earliest)) earliest = state.nextRetryAt;
-    }
-    return earliest;
+    if (this.idle) return undefined;
+    const at = this.retry.earliestNextRetry(this.now());
+    return Number.isNaN(at) ? undefined : at;
   }
 
   /** Keeps retry state only for the current tile set. */
   retainOnly(keys: ReadonlySet<string>): void {
-    for (const key of this.stateByTile.keys()) if (!keys.has(key)) this.stateByTile.delete(key);
-    this.clearExpiredGlobalBlock(this.now());
+    if (this.idle) return;
+    const tiles = new Uint32Array(keys.size * 3);
+    let index = 0;
+    for (const key of keys) {
+      const tile = tileFromKey(key);
+      tiles[index++] = tile.z;
+      tiles[index++] = tile.x;
+      tiles[index++] = tile.y;
+    }
+    this.retry.retainOnly(tiles, this.now());
+    this.idle = this.retry.isIdle;
+  }
+
+  /**
+   * The network is back: forgets the windows of the tiles whose request
+   * never reached a server, so the next frame asks for them at once.
+   * What a server answered and the global cooldown stay. Whether any tile
+   * was let go.
+   */
+  retryNetworkFailuresNow(): boolean {
+    if (this.idle) return false;
+    const released = this.retry.retryNetworkFailuresNow();
+    this.idle = this.retry.isIdle;
+    return released;
   }
 
   reset(): void {
-    this.stateByTile.clear();
-    this.globalBlockedUntil = undefined;
-  }
-
-  private clearExpiredGlobalBlock(now: number): void {
-    if (this.globalBlockedUntil !== undefined && this.globalBlockedUntil <= now) this.globalBlockedUntil = undefined;
-  }
-
-  private retryDelay(reason: TileRetryFailureReason, failureCount: number): number {
-    const p = this.policy;
-    switch (reason.kind) {
-      case "parseFailed":
-        return p.parseFailureCooldown;
-      case "stalled":
-      case "materializeFailed":
-        return this.exponentialBackoff(failureCount);
-      case "download":
-        switch (reason.failure.kind) {
-          case "missingAuthorizationToken":
-            return p.missingAuthorizationTokenCooldown;
-          case "unauthorized":
-          case "forbidden":
-            return p.authCooldown;
-          case "notFound":
-          case "gone":
-            return p.notFoundCooldown;
-          case "rateLimited":
-            return Math.max(reason.failure.retryAfter ?? 0, p.rateLimitCooldown);
-          case "client":
-            return p.genericClientCooldown;
-          case "server":
-          case "network":
-          case "nonHTTPResponse":
-          case "emptyBody":
-          case "archiveUnavailable":
-            return this.exponentialBackoff(failureCount);
-        }
-    }
-  }
-
-  private globalRetryDelay(reason: TileRetryFailureReason): number | undefined {
-    if (reason.kind !== "download") return undefined;
-    switch (reason.failure.kind) {
-      case "missingAuthorizationToken":
-      case "unauthorized":
-      case "forbidden":
-        return this.policy.globalAuthCooldown;
-      case "rateLimited":
-        return Math.max(reason.failure.retryAfter ?? 0, this.policy.globalRateLimitCooldown);
-      default:
-        return undefined;
-    }
-  }
-
-  private exponentialBackoff(failureCount: number): number {
-    const exponent = Math.min(failureCount, this.policy.maxExponent);
-    return Math.min(this.policy.baseBackoff * 2 ** exponent, this.policy.maxBackoff);
+    this.retry.reset();
+    this.idle = true;
   }
 }

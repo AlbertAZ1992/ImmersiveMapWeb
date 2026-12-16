@@ -3,7 +3,7 @@
 
 import type { ImmersiveMapCameraState } from "../camera/immersive-map-camera-state.ts";
 import type { ViewMode } from "../camera/view-mode.ts";
-import { defaultPresentationSettings, type PresentationSettings } from "../configuration/presentation-settings.ts";
+import type { PresentationSettings } from "../configuration/presentation-settings.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import type { GlobeUniform } from "../globe/globe-uniform.ts";
 import type { ResolvedPresentationState, ScreenSpaceProjectionMode } from "./resolved-presentation-state.ts";
@@ -28,7 +28,7 @@ export const PresentationStateResolver = {
    */
   resolve(
     cameraState: ImmersiveMapCameraState,
-    settings: PresentationSettings = defaultPresentationSettings,
+    settings: PresentationSettings,
     forcedRenderSurfaceMode: ViewMode | null = null,
   ): ResolvedPresentationState {
     const renderZoomScale = 2.0 ** Math.floor(cameraState.zoom);

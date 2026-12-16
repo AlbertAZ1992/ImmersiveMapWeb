@@ -2,20 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { cameraSettings } from "../../configuration/camera-settings.ts";
-import { defaultPresentationSettings } from "../../configuration/presentation-settings.ts";
 import { ImmersiveMapProjection } from "../../geo/immersive-map-projection.ts";
 import type { Vec2 } from "../../math/vec.ts";
 import { CameraStateController } from "../camera-state-controller.ts";
 import { ImmersiveMapCameraState } from "../immersive-map-camera-state.ts";
 import { CameraTerrainFollow } from "./camera-terrain-follow.ts";
+import { cameraSettings, daySettings } from "../../testing/day-settings.ts";
 
 function expectClose(actual: number, expected: number, accuracy: number, message?: string): void {
   expect(Math.abs(actual - expected), message ?? `${actual} vs ${expected}`).toBeLessThanOrEqual(accuracy);
 }
 
 const centre: Vec2 = [0.3, 0.4];
-const globeRadiusScale = defaultPresentationSettings.globeRadiusScale;
+const globeRadiusScale = daySettings.data.presentation.globeRadiusScale;
 const range = { lowerBound: 0, upperBound: 22 };
 const centreLatitude = ImmersiveMapProjection.latitudeFromNormalizedWorldY(centre[1]);
 const metresPerWorld = ImmersiveMapProjection.earthCircumferenceMeters * Math.cos(centreLatitude);

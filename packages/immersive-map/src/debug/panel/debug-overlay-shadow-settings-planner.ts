@@ -4,7 +4,7 @@
 import { closedRange } from "../../math/closed-range.ts";
 import type { ClosedRange } from "../../math/closed-range.ts";
 import type { Vector3 } from "../../configuration/color.ts";
-import { defaultShadowSettings, shadowStrength } from "../../configuration/scene-settings.ts";
+import { shadowStrength } from "../../configuration/scene-settings.ts";
 import type { ShadowSettings } from "../../configuration/scene-settings.ts";
 import { zoomCurveValue } from "../../configuration/zoom-curve.ts";
 import type { ImmersiveMapZoomCurve } from "../../configuration/zoom-curve.ts";
@@ -12,9 +12,10 @@ import { ShadowFrameStateResolver } from "../../shadows/shadow-frame-state-resol
 import type { ImmersiveMapHillshade } from "../../style/theme.ts";
 import { GroundReliefHillshade } from "../../tile/relief/frame/ground-relief-hillshade.ts";
 import type { GroundReliefHillshadeAmounts, GroundReliefHillshadeFade } from "../../tile/relief/frame/ground-relief-hillshade.ts";
-import { DebugOverlayValueText, clampTo, formatFixed, swiftRounded } from "./debug-overlay-geometry.ts";
+import { clamp } from "../../math/scalar.ts";
+import { DebugOverlayValueText, formatFixed, swiftRounded } from "./debug-overlay-geometry.ts";
 import { DebugOverlaySunAngles } from "./debug-overlay-sun-angles.ts";
-import { DebugOverlayZoomCurveAxes } from "./debug-overlay-zoom-curve-editing.ts";
+import { curveWithValueAt, DebugOverlayZoomCurveAxes } from "./debug-overlay-zoom-curve-editing.ts";
 
 /** The shadow curves the panel edits on graphs, each a field of `ShadowSettings`. */
 export type DebugOverlayShadowCurveField = "strength" | "nearCoverageMeters" | "farCoverageMeters";
@@ -58,12 +59,10 @@ export const DebugOverlayShadowSettingsPlanner = {
    */
   coverageAxes: DebugOverlayZoomCurveAxes.of(zoomRange, tupleRange(ShadowFrameStateResolver.coverageMetersRange), {
     isLogarithmic: true,
-    interpolation: "geometric",
   }),
   /** Metres from the eye the hillshade fades over, the street to the whole of a range seen from the relief's first zoom. */
   hillshadeFadeAxes: DebugOverlayZoomCurveAxes.of(zoomRange, closedRange(10, 1_000_000), {
     isLogarithmic: true,
-    interpolation: "geometric",
   }),
   /** The resolver's own clamp on the caster-height limit. */
   casterHeightRange: tupleRange(ShadowFrameStateResolver.maxCasterHeightRange),
@@ -98,7 +97,7 @@ export const DebugOverlayShadowSettingsPlanner = {
 
   /** The strength at the camera's zoom, and that the shadows are off there when it is nothing. */
   strengthTitle(strength: ImmersiveMapZoomCurve, cameraZoom: number): string {
-    const value = shadowStrength({ ...defaultShadowSettings, strength }, cameraZoom);
+    const value = shadowStrength({ strength }, cameraZoom);
     return value > 0 ? `Strength ${formatFixed(value, 2)}` : "Strength 0 (off at this zoom)";
   },
 
@@ -121,18 +120,18 @@ export const DebugOverlayShadowSettingsPlanner = {
   },
 
   hillshadeFadeStartTitle(start: ImmersiveMapZoomCurve, cameraZoom: number): string {
-    return `Hillshade from ${DebugOverlayShadowSettingsPlanner.metersText(zoomCurveValue(start, cameraZoom, "geometric"))}`;
+    return `Hillshade from ${DebugOverlayShadowSettingsPlanner.metersText(zoomCurveValue(start, cameraZoom))}`;
   },
 
   hillshadeFadeEndTitle(end: ImmersiveMapZoomCurve, cameraZoom: number): string {
-    return `Hillshade to ${DebugOverlayShadowSettingsPlanner.metersText(zoomCurveValue(end, cameraZoom, "geometric"))}`;
+    return `Hillshade to ${DebugOverlayShadowSettingsPlanner.metersText(zoomCurveValue(end, cameraZoom))}`;
   },
 
   /** A coverage at the camera's zoom as the resolver clamps it, in metres. */
   coverageMeters(coverage: ImmersiveMapZoomCurve, cameraZoom: number): number {
     const [lower, upper] = ShadowFrameStateResolver.coverageMetersRange;
-    const meters = zoomCurveValue(coverage, cameraZoom, "geometric");
-    return Number.isFinite(meters) ? clampTo(meters, lower, upper) : lower;
+    const meters = zoomCurveValue(coverage, cameraZoom);
+    return Number.isFinite(meters) ? clamp(meters, lower, upper) : lower;
   },
 
   /** A length as the graphs print it (`DebugOverlayValueText.meters`), the coverage graphs' and the fade graphs' value text. */
@@ -199,8 +198,8 @@ export const DebugOverlayShadowSettingsPlanner = {
   },
 
   /** The softness slider, its value as dragged. */
-  withSoftness(shadows: ShadowSettings, softness: number): ShadowSettings {
-    return { ...shadows, softness };
+  withSoftness(shadows: ShadowSettings, softness: number, zoom: number): ShadowSettings {
+    return { ...shadows, softness: curveWithValueAt(shadows.softness, zoom, softness) };
   },
 
   /** The sun dragged on the dial, the side view or a slider: the light's new direction (`SceneLightSettings.direction`). */

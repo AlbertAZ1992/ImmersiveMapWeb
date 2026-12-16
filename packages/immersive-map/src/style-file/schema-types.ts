@@ -7,6 +7,14 @@
 /** A field's type on the wire: a map is one of strings by strings. */
 export type StyleFileFieldType = "double" | "bool" | "string" | "uint32" | "bytes" | "enum" | "message" | "map";
 
+/**
+ * How soon a changed setting shows on an open map, the standard's promise
+ * to an editor: `frame`, the next frame draws by it; `tiles`, the tiles on
+ * screen stay and are prepared again behind them; `renderer`, the map's GPU
+ * side is built again. An engine may apply a setting sooner, never later.
+ */
+export type StyleFileApplyClass = "frame" | "tiles" | "renderer";
+
 /** A field of a message in the schema. */
 export interface StyleFileSchemaField {
   /** The field's number, the value's for a nullable setting. */
@@ -25,6 +33,10 @@ export interface StyleFileSchemaField {
   readonly nullNumber?: number;
   /** In a union: the engine's `kind` of this variant. */
   readonly variant?: string;
+  /** How soon a change of the setting shows, where the field states it: it holds for everything under the field (`styleFileApplyClass`). */
+  readonly apply?: StyleFileApplyClass;
+  /** The string names a file carried in the style file (`StyleFileAsset.name`). */
+  readonly asset?: boolean;
 }
 
 /** A message of the schema. */

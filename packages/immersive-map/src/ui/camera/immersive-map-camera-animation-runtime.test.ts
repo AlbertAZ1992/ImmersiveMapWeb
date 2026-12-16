@@ -4,16 +4,16 @@
 import { describe, expect, test } from "vitest";
 import { CameraFlightOptions, ImmersiveMapCameraPosition } from "../../camera/immersive-map-camera-position.ts";
 import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
-import { defaultRenderLoopSettings } from "../../configuration/view-settings.ts";
 import { RenderLoopDriver } from "../render-loop-pacing.ts";
 import { ImmersiveMapCameraController } from "./immersive-map-camera-controller.ts";
 import { createImmersiveMapCameraRuntimes } from "./immersive-map-camera-runtimes.ts";
 import { ImmersiveMapCameraTourController, ImmersiveMapCameraTourShot } from "./immersive-map-camera-tour-controller.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
-function makeMap(cameraPosition: ImmersiveMapCameraPosition, settings: ImmersiveMapSettings = ImmersiveMapSettings.default) {
+function makeMap(cameraPosition: ImmersiveMapCameraPosition, settings: ImmersiveMapSettings = daySettings) {
   let time = 0;
   const render = new RenderLoopDriver({
-    configuration: defaultRenderLoopSettings,
+    configuration: daySettings.data.renderLoop,
     renderFrame: () => true,
     scheduler: { requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined },
     now: () => time,
@@ -99,8 +99,8 @@ describe("ImmersiveMapCameraAnimationRuntime", () => {
   });
 
   test("the elastic bounds pull the center back into the region", () => {
-    const settings = ImmersiveMapSettings.default.cameraSettings({
-      ...ImmersiveMapSettings.default.camera,
+    const settings = daySettings.cameraSettings({
+      ...daySettings.camera,
       bounds: {
         southWest: { latitude: 55.57, longitude: 37.36 },
         northEast: { latitude: 55.92, longitude: 37.86 },
@@ -129,7 +129,7 @@ describe("ImmersiveMapCameraAnimationRuntime", () => {
     const map = makeMap(ImmersiveMapCameraPosition.make(48.8566, 2.3522, 12));
     const snapshot = map.camera.currentCameraSnapshot()!;
     expect(snapshot.isSphericalSurfaceActive).toBe(false);
-    expect(snapshot.pitchLimits.maximum).toBeCloseTo(ImmersiveMapSettings.default.camera.maximumPitch, 9);
+    expect(snapshot.pitchLimits.maximum).toBeCloseTo(daySettings.camera.maximumPitch, 9);
     expect(snapshot.planningZoom).toBe(12);
   });
 });

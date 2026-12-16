@@ -10,7 +10,6 @@
 
 import { describe, expect, test } from "vitest";
 import type { ImmersiveMapCameraState } from "../../camera/immersive-map-camera-state.ts";
-import { defaultLabelSettings } from "../../configuration/label-settings.ts";
 import { mat4FromColumns } from "../../math/matrix.ts";
 import { BuildingRiseCoverage } from "../../tile/placement/building-rise-coverage.ts";
 import { makePlaceTile, type PlaceTile } from "../../tile/placement/place-tile.ts";
@@ -21,6 +20,7 @@ import { LabelFrameRecordLayout as L, type LabelSourceTile } from "../base/base-
 import { makeTileTextLabels } from "../base/tile-text-labels.ts";
 import { BaseLabelTraceRecorder } from "../../render/debug/base-label-trace-recorder.ts";
 import { BaseLabelPrepare, emptyLabelDebugBoxes, type LabelFrameInput } from "./base-label-prepare.ts";
+import { daySettings } from "../../testing/day-settings.ts";
 
 interface Label {
   readonly uv: readonly [number, number];
@@ -111,7 +111,7 @@ const tile: Tile = { x: 0, y: 0, z: 1 };
 
 describe("BaseLabelPrepare", () => {
   test("the better ranked of two overlapping labels shows, the other stays dark", () => {
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     const placements = [own(sourceTile(tile, [{ uv: [0.5, 0.5], key: 1, priority: 5 }, { uv: [0.505, 0.5], key: 2, priority: 0 }, { uv: [0.5, 0.1], key: 3, priority: 9 }]))];
     run(prepare, placements, [0, 1]);
     expect(Array.from(prepare.baseCollisionVisibility)).toEqual([0, 1, 1]);
@@ -123,12 +123,12 @@ describe("BaseLabelPrepare", () => {
   });
 
   test("a label fades in over the fade-in time, from the frame after it is first decided", () => {
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     const placements = [own(sourceTile(tile, [{ uv: [0.5, 0.5], key: 1 }]))];
     prepare.update(frame(placements, 0));
     expect(prepare.baseAlphas[0]).toBe(0);
     expect(prepare.hasActiveFadeAnimations).toBe(true);
-    prepare.update(frame(placements, defaultLabelSettings.base.fadeInSeconds / 2));
+    prepare.update(frame(placements, daySettings.data.labels.base.fadeInSeconds / 2));
     expect(prepare.baseAlphas[0]).toBeCloseTo(0.5, 5);
     run(prepare, placements, [1, 2]);
     expect(prepare.baseAlphas[0]).toBe(1);
@@ -136,7 +136,7 @@ describe("BaseLabelPrepare", () => {
   });
 
   test("the overview fade dims every label as the camera leaves the planet's first zoom", () => {
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     const placements = [own(sourceTile(tile, [{ uv: [0.5, 0.5], key: 1 }]))];
     run(prepare, placements, [0, 1], { planningZoom: 0.5 });
     expect(prepare.baseAlphas[0]).toBe(1);
@@ -144,7 +144,7 @@ describe("BaseLabelPrepare", () => {
   });
 
   test("a label below its zoom is not worked on and takes no space", () => {
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     const placements = [own(sourceTile(tile, [{ uv: [0.5, 0.5], key: 1, priority: 5 }, { uv: [0.5, 0.5], key: 2, priority: 0, minZoom: 16 }]))];
     run(prepare, placements, [0, 1]);
     expect(prepare.spans).toEqual([0, 1]);
@@ -161,7 +161,7 @@ describe("BaseLabelPrepare", () => {
     const exact = sourceTile({ x: 0, y: 0, z: 2 }, [{ uv: [0.5, 0.5], key: 20 }]);
     const standIn = sourceTile(tile, [{ uv: [0.9, 0.9], key: 20 }, { uv: [0.6, 0.9], key: 30 }]);
     const placements = [makePlaceTile(standIn, { tile: { x: 1, y: 1, z: 2 }, worldWrap: 0 }), own(exact)];
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, placements, [0, 1]);
     expect(Array.from(prepare.baseCache.keys)).toEqual([20n, 20n, 30n]);
     expect(Array.from(prepare.baseAlphas)).toEqual([1, 0, 1]);
@@ -169,7 +169,7 @@ describe("BaseLabelPrepare", () => {
 
   test("a tile that stays keeps its fades across a change of the tile set", () => {
     const stays = sourceTile({ x: 1, y: 0, z: 2 }, [{ uv: [0.5, 0.5], key: 1 }]);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, [own(stays)], [0, 1]);
     expect(Array.from(prepare.baseAlphas)).toEqual([1]);
 
@@ -184,7 +184,7 @@ describe("BaseLabelPrepare", () => {
   test("a lit label keeps its fade when its tile is swapped for another bringing it", () => {
     const parent = sourceTile(tile, [{ uv: [0.5, 0.5], key: 7 }]);
     const child = sourceTile({ x: 1, y: 1, z: 2 }, [{ uv: [0, 0], key: 7 }]);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, [own(parent)], [0, 1]);
     prepare.update(frame([own(child)], 1));
     expect(Array.from(prepare.baseAlphas)).toEqual([1]);
@@ -197,10 +197,10 @@ describe("BaseLabelPrepare", () => {
   test("the collision boxes convert to pixels with the display", () => {
     // Half sizes of 10 and 8 points with the spacing margin: 0.03 of the tile is 15 px apart, clear at 0.5 px a point and not at 1.
     const placements = [own(sourceTile(tile, [{ uv: [0.5, 0.5], key: 1, priority: 0 }, { uv: [0.53, 0.5], key: 2, priority: 1 }]))];
-    const sparse = new BaseLabelPrepare(defaultLabelSettings);
+    const sparse = new BaseLabelPrepare(daySettings.data.labels);
     run(sparse, placements, [0, 1], { pixelsPerPoint: 0.5 });
     expect(Array.from(sparse.baseCollisionVisibility)).toEqual([1, 1]);
-    const dense = new BaseLabelPrepare(defaultLabelSettings);
+    const dense = new BaseLabelPrepare(daySettings.data.labels);
     run(dense, placements, [0, 1], { pixelsPerPoint: 1 });
     expect(Array.from(dense.baseCollisionVisibility)).toEqual([1, 0]);
   });
@@ -209,13 +209,12 @@ describe("BaseLabelPrepare", () => {
   // many labels into a physically smaller screen. In points the cell keeps the
   // same perceived size.
   test("the collision grid cell is expressed in points", () => {
-    expect(defaultLabelSettings.base.gridCellSizePoints).toBe(16);
-    expect(defaultLabelSettings.road.gridCellSizePoints).toBe(16);
+    expect(daySettings.data.labels.base.gridCellSizePoints).toBe(16);
   });
 
   test("a placement that draws no labels offers none", () => {
     const resident = sourceTile(tile, [{ uv: [0.5, 0.5], key: 1 }]);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     prepare.update(frame([makePlaceTile(resident, { tile, worldWrap: 0 }, { rules: { drawsLines: true, drawsLabels: false, raster: undefined } })], 0));
     expect(prepare.baseCache.labelCount).toBe(0);
     expect(prepare.hasRenderableLabels).toBe(false);
@@ -223,7 +222,7 @@ describe("BaseLabelPrepare", () => {
 
   test("a road name shows along its road when nothing covers it", () => {
     const resident = sourceTile(tile, [{ uv: [0.5, 0.1], key: 1 }], straightRoad);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, [own(resident)], [0, 1]);
     expect(Array.from(prepare.roadCollisionVisibility)).toEqual([1]);
     expect(Array.from(prepare.roadAlphas)).toEqual([1]);
@@ -239,7 +238,7 @@ describe("BaseLabelPrepare", () => {
 
   test("a base label outranks a road name it overlaps", () => {
     const resident = sourceTile(tile, [{ uv: [0.5, 0.5], key: 1, priority: 50 }], straightRoad);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, [own(resident)], [0, 1]);
     expect(Array.from(prepare.baseAlphas)).toEqual([1]);
     expect(Array.from(prepare.roadCollisionVisibility)).toEqual([0]);
@@ -248,7 +247,7 @@ describe("BaseLabelPrepare", () => {
 
   test("a road tile too small on screen offers its names nothing", () => {
     const resident = sourceTile(tile, [], straightRoad);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     // Ten zooms coarser than the frame's tiles: its world is squeezed a millionfold.
     run(prepare, [own(resident)], [0, 1], { tileZoomLevel: 11 });
     expect(Array.from(prepare.roadCollisionVisibility)).toEqual([0]);
@@ -256,14 +255,14 @@ describe("BaseLabelPrepare", () => {
 
   test("the globe draws no road names", () => {
     const resident = sourceTile(tile, [], straightRoad);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, [own(resident)], [0, 1], { renderSurfaceMode: "spherical" });
     expect(prepare.roadDraws).toHaveLength(0);
     expect(prepare.roadGlyphCount).toBe(0);
   });
 
   test("a reset forgets every label", () => {
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, [own(sourceTile(tile, [{ uv: [0.5, 0.5], key: 1 }], straightRoad))], [0, 1]);
     expect(prepare.hasRenderableLabels).toBe(true);
     prepare.reset();
@@ -273,7 +272,7 @@ describe("BaseLabelPrepare", () => {
   });
 
   test("without the panel's switches a frame collects no boxes and writes no trace", () => {
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     run(prepare, [own(sourceTile(tile, [{ uv: [0.5, 0.1], key: 1 }], straightRoad))], [0, 1]);
     expect(prepare.lastDebugBoxes).toBe(emptyLabelDebugBoxes);
     expect(prepare.traceRecorder).toBeUndefined();
@@ -281,7 +280,7 @@ describe("BaseLabelPrepare", () => {
 
   test("the debug boxes are the labels' collision boxes on screen, y down, by their decision", () => {
     const resident = sourceTile(tile, [{ uv: [0.5, 0.1], key: 1 }, { uv: [0.502, 0.1], key: 2, priority: 9 }], straightRoad);
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     prepare.debugBoxes = { base: true, road: true };
     run(prepare, [own(resident)], [0, 1]);
     const { boxes, roadBoxes } = prepare.lastDebugBoxes;
@@ -306,17 +305,17 @@ describe("BaseLabelPrepare", () => {
 
   test("the road label tiles are the road tiles near enough for their names", () => {
     const resident = sourceTile(tile, [], straightRoad);
-    const near = new BaseLabelPrepare(defaultLabelSettings);
+    const near = new BaseLabelPrepare(daySettings.data.labels);
     run(near, [own(resident)], [0, 1]);
     expect(near.activeRoadLabelTiles).toEqual([{ tile, worldWrap: 0 }]);
-    const far = new BaseLabelPrepare(defaultLabelSettings);
+    const far = new BaseLabelPrepare(daySettings.data.labels);
     run(far, [own(resident)], [0, 1], { tileZoomLevel: 11 });
     expect(far.activeRoadLabelTiles).toEqual([]);
   });
 
   test("a recording base label trace gets one line a frame with the frame's decisions", async () => {
     const recorder = new BaseLabelTraceRecorder(undefined, { now: () => 1_000_000 });
-    const prepare = new BaseLabelPrepare(defaultLabelSettings);
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
     prepare.traceRecorder = recorder;
     const placements = [own(sourceTile(tile, [{ uv: [0.5, 0.5], key: 1, priority: 5 }, { uv: [0.505, 0.5], key: 2 }]))];
     run(prepare, placements, [0]);
