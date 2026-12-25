@@ -26,8 +26,8 @@
  * drawn tile names the map buildings its models stand in for
  * (`SceneModelFrameState.replacedBuildings`), and the buildings' subsystem
  * leaves those out of the same frame. A tile not yet loaded names nothing,
- * and the buildings under it wait for it, unless another level's tiles
- * draw there meanwhile (`SceneModelFrameState.pendingModelTiles`).
+ * and can defer newly arriving buildings during their rise only
+ * (`SceneModelFrameState.pendingModelTiles`).
  *
  * Updates after the scene models' subsystem, which starts the frame's
  * model state over, and before the buildings'. Each drawn tile casts into
@@ -202,8 +202,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
       this.shownTiles,
     );
     const state = this.sceneModelState;
-    // The buildings of these tiles wait for them: a model may stand in for
-    // some of them, and they are left out from their first frame.
+    // Standing buildings continue to draw until their replacements are ready.
     state.pendingModelTiles = plan.waiting;
     // Below their zoom the tiles draw nothing and stand in for no building:
     // the buildings, if they draw there, stay whole.

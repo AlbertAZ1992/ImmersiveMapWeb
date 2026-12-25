@@ -35,9 +35,8 @@
  * is left out of both the world pass and the shadow casters, and its tile
  * still draws in one call a run, from a working index buffer without it
  * (`HiddenBuildingIndexBuffers`, filled by a compute pass in `prepareGPU`).
- * A tile's buildings also wait for the model tile over them
- * (`SceneModelFrameState.isModelTilePending`), so the ones a model stands in
- * for are left out from their first frame.
+ * A new placement can wait for a model tile during its rise. Standing
+ * buildings remain visible until a drawn model actually replaces them.
  */
 
 import { ImmersiveMapProjection } from "../../geo/immersive-map-projection.ts";
@@ -87,10 +86,55 @@ export const riseShadowSteps = 6;
 
 const noneReplaced = ReplacedBuildings.none;
 
+type BuildingPlacement = { placeIn: VisibleTile; resident: Pick<FlatResidentTile, "tile"> };
+
+/** A slow model archive can delay a new block only within its own rise animation. */
+export class BuildingRise {
+  private readonly rise = new ExtrusionRise<VisibleTile>(visibleTileKey);
+  private waiting = new Set<string>();
+
+  get isAnimating(): boolean {
+    return this.rise.isAnimating;
+  }
+
+  advance(
+    placements: readonly BuildingPlacement[],
+    time: number,
+    seconds: number,
+    models?: Pick<SceneModelFrameState, "isModelTilePending">,
+  ): void {
+    // Start the clock even if every placement has a pending model tile.
+    const keys = placements.map((placement) => placement.placeIn);
+    this.rise.advance(keys, time, seconds, squaresOverlap);
+    if (!models || !this.rise.isAnimating) {
+      this.waiting.clear();
+      return;
+    }
+    const next = new Set<string>();
+    for (const { placeIn, resident } of placements) {
+      const progress = this.rise.progress(placeIn, time);
+      if (progress >= 1) continue;
+      const key = visibleTileKey(placeIn);
+      // A later request for a different model LOD must not hide visible buildings.
+      if (progress > 0 && !this.waiting.has(key)) continue;
+      if (models.isModelTilePending(resident.tile)) next.add(key);
+    }
+    this.waiting = next;
+  }
+
+  isVisible(placeIn: VisibleTile): boolean {
+    return this.waiting.size === 0 || !this.waiting.has(visibleTileKey(placeIn));
+  }
+
+  heightScale(placeIn: VisibleTile, time: number): number {
+    return this.rise.heightScale(placeIn, time);
+  }
+}
+
 export class BuildingExtrusionSubsystem implements RenderSubsystem {
   readonly name = "BuildingExtrusion";
   readonly layers: readonly RenderLayer[] = ["buildingExtrusion", "shadowCasters", "farShadowCasters"];
-  private readonly rise = new ExtrusionRise<VisibleTile>(visibleTileKey);
+  private readonly rise = new BuildingRise();
   /** The frame's drawn placements, how far each has risen (kept off zero while it draws) and its lifts on the relief. */
   private drawn: {
     placement: PlaceTile<FlatResidentTile & BuildingAnchorTile>;
@@ -177,12 +221,9 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
   update(context: FrameContext): void {
     const { placements, renderSurfaceMode, timeSeconds } = this.state();
     const isRaised = renderSurfaceMode === "flat" && context.planningZoom >= this.extrusion().buildingsMinimumZoom;
-    // A tile's buildings wait for the model tile over it, if any, in hand.
     const models = this.models?.state;
-    const waits = (p: (typeof placements)[number]): boolean => models !== undefined && models.isModelTilePending(p.resident.tile);
-    const keys = isRaised ? placements.filter((p) => !waits(p)).map((p) => p.placeIn) : [];
-    // A tile taking over the ground of standing buildings keeps their height.
-    this.rise.advance(keys, timeSeconds, this.extrusion().riseSeconds, squaresOverlap);
+    const seconds = this.extrusion().riseSeconds;
+    this.rise.advance(isRaised ? placements : [], timeSeconds, seconds, models);
     this.drawn = [];
     this.coverage.clear();
     this.signature = 0;
@@ -192,7 +233,10 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
       this.reliefLifts.update([], undefined);
       return;
     }
-    const withBuildings = (placements as readonly PlaceTile<FlatResidentTile & BuildingAnchorTile>[]).filter((p) => standingGeometry(p.resident.gpu).extruded !== undefined && !waits(p));
+    const candidates = placements as readonly PlaceTile<FlatResidentTile & BuildingAnchorTile>[];
+    const withBuildings = candidates.filter((p) =>
+      this.rise.isVisible(p.placeIn) && standingGeometry(p.resident.gpu).extruded !== undefined
+    );
     // The buildings the frame's models stand in for, left out of the tiles that hold them.
     this.hidden.update(models?.replacedBuildings ?? noneReplaced, models?.landmarkMasks);
     // Each placement's lifts over the relief, made once a terrain.

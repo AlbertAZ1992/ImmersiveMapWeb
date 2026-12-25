@@ -46,7 +46,7 @@ export interface ModelTileDetailZooms {
 export interface ModelTilePlan {
   /** The tiles the frame draws, each in its copy of the world: the wanted ones that are loaded, and the tiles of other levels drawn in place of the ones that are not. */
   readonly drawn: VisibleTile[];
-  /** The wanted tiles still on their way with nothing drawn in their place, by `tileKey`: the map's buildings under them wait (`SceneModelFrameState.pendingModelTiles`). */
+  /** Wanted tiles in flight with no fallback model, by `tileKey`. */
   readonly waiting: Set<string>;
 }
 

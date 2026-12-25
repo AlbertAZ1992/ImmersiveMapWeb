@@ -131,11 +131,8 @@ export class SceneModelFrameState {
   /**
    * The model tiles still on their way this frame with nothing drawn in
    * their place, by `tileKey`, each of the zoom of its level of detail
-   * (`modelTileDetailZoom`): the buildings under them wait, so the ones a
-   * model stands in for are left out from their first frame instead of
-   * standing until the model comes. A tile whose ground another level's
-   * tiles draw meanwhile is not here: those models have the buildings out
-   * already.
+   * (`modelTileDetailZoom`). New buildings may wait during their rise.
+   * Tiles with fallback models at another zoom are already covered.
    */
   pendingModelTiles: ReadonlySet<string> = new Set();
   /**
