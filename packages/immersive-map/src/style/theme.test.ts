@@ -8,7 +8,13 @@
 // crate's, so its tests stay there.
 
 import { describe, expect, test } from "vitest";
-import { applyTheme, labelOpacityFrame, themeBaseColors, themesPrepareAlike } from "./theme.ts";
+import {
+  applyTheme,
+  labelOpacityFrame,
+  themeBaseColors,
+  themesPrepareAlike,
+  themesPrepareAlikeButPalette,
+} from "./theme.ts";
 import type { Rgb, Rgba } from "../configuration/color.ts";
 import { colorCurveValue, zoomCurve, zoomCurveStops } from "../configuration/zoom-curve.ts";
 import type { RgbaCurve, RgbCurve, ZoomCurveStops } from "../configuration/zoom-curve.ts";
@@ -16,6 +22,40 @@ import { daySettings, nightSettings } from "../testing/day-settings.ts";
 
 /** The theme of the night the engine ships, a style file (`nightStyleFile`). */
 const nightTheme = nightSettings.data.mapStyle.theme;
+
+describe("geometry encoded by the palette", () => {
+  const day = daySettings.data.mapStyle.theme;
+  const plan = (alpha: number, buildingExtrusion = false, buildingEdgeRadius = 0) => ({
+    ...day,
+    features: {
+      ...day.features,
+      buildingExtrusion,
+      buildingEdgeRadius,
+      buildingFillColor: [1, 1, 1, alpha] as Rgba,
+    },
+  });
+  const rail = (alpha: number, drawsCasing = false) => ({
+    ...day,
+    roadMetrics: { ...day.roadMetrics, drawsCasing, worldLockZoom: 0 },
+    layers: {
+      ...day.layers,
+      roads: { ...day.layers.roads, rail: [1, 1, 1, alpha] as Rgba },
+    },
+  });
+
+  test("opaque flat plans add shared walls only at zero edge radius", () => {
+    expect(themesPrepareAlikeButPalette(plan(0.99), plan(1))).toBe(false);
+    expect(themesPrepareAlikeButPalette(plan(1 - 1e-9), plan(1))).toBe(true);
+    expect(themesPrepareAlikeButPalette(plan(0.99, true), plan(1, true))).toBe(true);
+    expect(themesPrepareAlikeButPalette(plan(0.99, false, 1), plan(1, false, 1))).toBe(true);
+  });
+
+  test("uncased rails rebuild when the emphasis changes at the Core f32 threshold", () => {
+    expect(themesPrepareAlikeButPalette(rail(0.89), rail(Math.fround(0.9)))).toBe(false);
+    expect(themesPrepareAlikeButPalette(rail(0.9), rail(0.95))).toBe(true);
+    expect(themesPrepareAlikeButPalette(rail(0.89, true), rail(0.9, true))).toBe(true);
+  });
+});
 
 /** A zoom past the stops of the country view. */
 const streets = 14;

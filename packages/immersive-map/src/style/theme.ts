@@ -996,10 +996,16 @@ function preparedColors(value: unknown): unknown {
 
 // Palette changes can reuse tiles unless a colour also selects geometry.
 function geometryModes(theme: ProtomapsBasemapTheme) {
-  const { layers, features } = theme;
+  const { layers, features, roadMetrics } = theme;
   const alpha = colorCurveValue(features.buildingFillColor, 0)[3];
   const print = features.buildingEdgeRadius === 0;
+  // Core selects these meshes before the frame palette is applied, in f32.
+  const rail = Math.fround(colorCurveValue(layers.roads.rail, 0)[3]);
   return {
+    planSeams: !features.buildingExtrusion && print && Math.fround(alpha) === 1,
+    railEmphasis: !roadMetrics.drawsCasing
+      && roadMetrics.worldLockZoom === 0
+      && rail >= Math.fround(0.9),
     hidden: alpha <= 0,
     footprint: alpha >= 0.5 / 255,
     blueprint: print && Math.abs(alpha - 0.72) < 0.001,
