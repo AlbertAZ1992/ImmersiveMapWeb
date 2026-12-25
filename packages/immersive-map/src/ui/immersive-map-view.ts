@@ -77,16 +77,15 @@ export interface FrameEvent {
   /** The globe-to-plane transition the frame was drawn at, 0 the globe and 1 the plane. */
   readonly transition: number;
   /**
-   * Whether anything the frame wants is still on its way: map tiles, terrain
-   * or layer meshes (the Swift `ImmersiveMapRenderedFrame.hasPendingWork`, a
-   * still capture's settle condition without its animations). Zero visible
-   * tiles before the first request also reads as nothing pending, so check
-   * `visibleTiles` too.
+   * True while tiles, terrain or meshes are loading, while a tile worker
+   * replacement is outstanding, or while geometry is rising or zooming.
+   * Check `visibleTiles` too before accepting the first frame.
    */
   readonly hasPendingWork: boolean;
 }
 
 export interface FrameEventInputs {
+  readonly sceneUpdating?: boolean;
   readonly frameNumber: number;
   readonly cpuStart: number;
   readonly cpuEnd: number;
@@ -116,6 +115,10 @@ export function makeFrameEvent(inputs: FrameEventInputs): FrameEvent {
     drawnAppLayers: inputs.drawnAppLayers ?? 0,
     drawnTileGridTiles: inputs.drawnTileGridTiles ?? 0,
     transition: inputs.transition,
-    hasPendingWork: inputs.placement.requestedTilesCount > 0 || (inputs.pendingTerrainTiles ?? 0) > 0 || (inputs.pendingLayerMeshes ?? 0) > 0 || (inputs.pendingSceneModelMeshes ?? 0) > 0,
+    hasPendingWork: inputs.sceneUpdating === true
+      || inputs.placement.requestedTilesCount > 0
+      || (inputs.pendingTerrainTiles ?? 0) > 0
+      || (inputs.pendingLayerMeshes ?? 0) > 0
+      || (inputs.pendingSceneModelMeshes ?? 0) > 0,
   };
 }

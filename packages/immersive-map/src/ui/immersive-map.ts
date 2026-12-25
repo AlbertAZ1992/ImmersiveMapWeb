@@ -114,6 +114,7 @@ import { type ImmersiveMapPinTapEvent, PinSelection } from "../pins/selection/pi
 import { ImmersiveMapAnnotations } from "../annotations/immersive-map-annotations.ts";
 import { AttributionBadge } from "./attribution/attribution-badge.ts";
 import { ImmersiveMapModelRuntime } from "./immersive-map-model-runtime.ts";
+import { TileWorkerSwap } from "./tile-worker-swap.ts";
 import type { ImmersiveMapSceneModelsController } from "../scene-models/immersive-map-scene-models-controller.ts";
 import type { ImmersiveMapSceneModelTapEvent } from "../scene-models/immersive-map-scene-model-tap-event.ts";
 import type { SceneModelFrameInput } from "../scene-models/scene-model-render-subsystem.ts";
@@ -296,8 +297,10 @@ export class ImmersiveMapRenderer {
   /** The archive depths kept across sessions (`TileArchiveDepths`), and the archive's key among them. */
   private readonly archiveDepths = new TileArchiveDepths();
   private readonly archiveRevision: string;
-  /** A rebuild of the tiles under a corrected archive depth, while one runs. */
-  private rebuilding: Promise<void> | undefined;
+  private readonly tileSwap = new TileWorkerSwap(
+    () => makeWorkerPipeline(this.settings, this.glyphs, this.workerCount),
+    (workers) => this.installTileWorkers(workers),
+  );
   private readonly visibility = new FrameVisibilityResolver();
   private readonly engine: FrameEngine;
   private readonly pipelines: FlatTilePipelines;
@@ -971,37 +974,38 @@ export class ImmersiveMapRenderer {
    * (`TileWorkingSetStore.insertStale`), each until its replacement lands.
    * The terrain stays: the style does not change it.
    */
-  rebuildTiles(settings: ImmersiveMapSettings): void {
+  rebuildTiles(settings: ImmersiveMapSettings): Promise<void> {
     this.currentSettings = settings;
-    const previous = this.rebuilding ?? Promise.resolve();
-    this.rebuilding = previous.then(async () => {
-      if (this.destroyed) return;
-      const workers = makeWorkerPipeline(this.settings, this.glyphs, this.workerCount);
-      try {
-        await workers.ready;
-      } catch (error) {
-        workers.destroy();
-        console.error(`ImmersiveMap could not restart its tile workers: ${String(error)}`);
-        return;
-      }
-      if (this.destroyed) {
-        workers.destroy();
-        return;
-      }
-      const kept = [...this.store.residentTiles().values()];
-      this.loader.cancelAll();
-      this.workers.destroy();
-      // The labels let go of the tiles too: every one is made again.
-      this.labelPrepare?.reset();
-      this.labelInput = undefined;
-      this.surfaceLabelFrame = undefined;
-      this.parseTimes.clear();
-      this.workers = workers;
-      this.startTiles(workers);
-      // The new store starts with the old tiles, stale: drawn where they were, asked for again.
-      for (const resident of kept) this.store.insertStale(resident);
-      this.loop.requestFrame("externalStateChanged");
+    const swap = this.tileSwap.request();
+    // Archive depth callbacks and property setters have no caller to await the error.
+    void swap.catch((error: unknown) => {
+      console.error(`ImmersiveMap could not restart its tile workers: ${String(error)}`);
     });
+    return swap;
+  }
+
+  get pendingTileRebuild(): Promise<void> | undefined {
+    return this.tileSwap.pending;
+  }
+
+  get tileRebuildFailed(): boolean {
+    return this.tileSwap.needsRetry;
+  }
+
+  private installTileWorkers(workers: WorkerTilePipeline): void {
+    const kept = [...this.store.residentTiles().values()];
+    this.loader.cancelAll();
+    this.workers.destroy();
+    // The labels let go of the tiles too: every one is made again.
+    this.labelPrepare?.reset();
+    this.labelInput = undefined;
+    this.surfaceLabelFrame = undefined;
+    this.parseTimes.clear();
+    this.workers = workers;
+    this.startTiles(workers);
+    // The old tiles are drawn where they were and asked for again.
+    for (const resident of kept) this.store.insertStale(resident);
+    this.loop.requestFrame("externalStateChanged");
   }
 
   /**
@@ -1321,6 +1325,7 @@ export class ImmersiveMapRenderer {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.tileSwap.destroy();
     this.cameraControlPanel?.destroy();
     this.attachedTourVideoRecorder?.detachRuntime(this);
     this.loop.stop();
@@ -1619,7 +1624,8 @@ export class ImmersiveMapRenderer {
       this.selectionHandler.updatePickData(pickData);
     }
     // The buildings and the trees rising out of the ground keep the frames coming.
-    this.loop.setRenderingActivity("extrusionRise", this.buildings.isRising || this.trees.isRising);
+    const extrusionRise = this.buildings.isRising || this.trees.isRising;
+    this.loop.setRenderingActivity("extrusionRise", extrusionRise);
     // The label fades run the loop at their own cadence until they settle.
     if (this.labelPrepare !== undefined) this.loop.setRenderingActivity("labelFade", this.labelPrepare.hasActiveFadeAnimations);
     // A pin that moves, breathes, fades, is pushed or waits for its picture keeps the frames coming.
@@ -1629,7 +1635,8 @@ export class ImmersiveMapRenderer {
     this.loop.setRenderingActivity("sceneModelAnimation", this.models.isAnimating);
     // The animated zoom settling on the camera's, and the relief rising out
     // of the plane or collapsing into it, keep the frames coming.
-    this.loop.setRenderingActivity("animatedZoom", this.animatedZoom.isSettling || (relief?.state.isTransitioning ?? false));
+    const zoomInMotion = this.animatedZoom.isSettling || (relief?.state.isTransitioning ?? false);
+    this.loop.setRenderingActivity("animatedZoom", zoomInMotion);
     this.publishTerrainSurroundings(relief?.terrainSurroundings ?? null);
     // The page's overlays follow what this frame drew: the badge's credits
     // at the camera's zoom, the annotations at the frame's projection.
@@ -1645,8 +1652,8 @@ export class ImmersiveMapRenderer {
         pendingSceneModelMeshes: this.models.pendingCount,
         labelFadeActive: this.labelPrepare?.hasActiveFadeAnimations ?? false,
         pinAnimationActive: this.pinsRenderer?.hasActiveAnimations ?? false,
-        extrusionRiseActive: this.buildings.isRising || this.trees.isRising,
-        animatedZoomActive: this.animatedZoom.isSettling || (relief?.state.isTransitioning ?? false),
+        extrusionRiseActive: extrusionRise,
+        animatedZoomActive: zoomInMotion,
         projection: new GeoScreenProjectionFrameConstants(width, height, { matrix: new Float64Array(projectionView), eye: [...cameraFrame.cameraEye] }, presentation),
       };
     }
@@ -1682,6 +1689,8 @@ export class ImmersiveMapRenderer {
 
     if (this.frameListeners.size > 0) {
       const event = makeFrameEvent({
+        sceneUpdating: this.tileSwap.pending !== undefined || this.tileSwap.needsRetry
+          || extrusionRise || zoomInMotion,
         frameNumber: this.frameNumber,
         cpuStart,
         cpuEnd: performance.now(),

@@ -282,7 +282,8 @@ export class ImmersiveMap {
    * takes them in place on its next frame, builds its tiles again (the
    * style, the parse, the cache, the overview), or builds its renderer
    * again (the labels, the pins, the archive, MSAA), the camera kept where
-   * it is. Resolves once the settings are drawn by.
+   * it is. Waits for any replacement tile workers to take over. Check
+   * `FrameEvent.hasPendingWork` for tiles and geometry still arriving.
    */
   setSettings(settings: ImmersiveMapSettingsSource | ((current: ImmersiveMapSettings) => ImmersiveMapSettings)): Promise<void> {
     const next = typeof settings === "function" ? settings(this.currentSettings) : ImmersiveMapSettings.of(settings);
@@ -295,27 +296,29 @@ export class ImmersiveMap {
     const withOverrides = this.debug.applyingOverrides(requested);
     const settings = withOverrides.resolvingArchiveDepth(tileSourceDepth(withOverrides.tiles.network, location.href, this.archiveDepths));
     const previous = this.currentSettings;
-    if (previous.equals(settings)) return this.recreation ?? Promise.resolve();
+    if (previous.equals(settings) && !this.renderer?.tileRebuildFailed) {
+      return this.recreation ?? this.renderer?.pendingTileRebuild ?? Promise.resolve();
+    }
     this.currentSettings = settings;
     this.debug.apply(settings);
     // While a renderer is being built, it takes the latest settings once it is.
     if (this.recreation !== null) return this.recreation;
-    const renderer = this.renderer;
-    if (renderer === null) return Promise.resolve();
-    const rebuild = resolveSettingsRebuild(renderer.settings, settings, planSettingsApplication(renderer.settings, settings, stylesPrepareAlike));
-    switch (rebuild) {
-      case "none":
-        return Promise.resolve();
-      case "live":
-        renderer.applyLiveSettings(settings);
-        return Promise.resolve();
-      case "tiles":
-        renderer.applyLiveSettings(settings);
-        renderer.rebuildTiles(settings);
-        return Promise.resolve();
-      case "renderer":
-        return this.recreateRenderer();
+    if (this.renderer === null) return Promise.resolve();
+    return this.applyToRenderer(this.renderer, settings);
+  }
+
+  private applyToRenderer(
+    renderer: ImmersiveMapRenderer,
+    settings: ImmersiveMapSettings,
+  ): Promise<void> {
+    const plan = planSettingsApplication(renderer.settings, settings, stylesPrepareAlike);
+    const rebuild = resolveSettingsRebuild(renderer.settings, settings, plan);
+    if (rebuild === "renderer") return this.recreateRenderer();
+    if (rebuild !== "none") renderer.applyLiveSettings(settings);
+    if (rebuild === "tiles" || renderer.tileRebuildFailed) {
+      return renderer.rebuildTiles(settings);
     }
+    return renderer.pendingTileRebuild ?? Promise.resolve();
   }
 
   /**

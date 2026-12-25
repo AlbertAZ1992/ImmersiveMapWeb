@@ -86,6 +86,21 @@ describe("makeFrameEvent", () => {
     expect([frame(0, 0, 0), frame(1, 0, 0), frame(0, 1, 0), frame(0, 0, 1), frame(0, 0, 0, 1)]).toEqual([false, true, true, true, true]);
   });
 
+  test("a fully drawn old scene stays pending without inventing tile requests", () => {
+    const frame = makeFrameEvent({
+      frameNumber: 2,
+      cpuStart: 0,
+      cpuEnd: 1,
+      gpuMilliseconds: undefined,
+      draws: 5,
+      placement: { visibleTilesCount: 4, renderedTilesCount: 4, requestedTilesCount: 0 },
+      transition: 1,
+      sceneUpdating: true,
+    });
+    expect(frame.hasPendingWork).toBe(true);
+    expect(frame.loadingTiles).toBe(0);
+  });
+
   test("a clock that steps back gives no negative time", () => {
     const event = makeFrameEvent({
       frameNumber: 1,
