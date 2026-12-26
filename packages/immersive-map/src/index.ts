@@ -40,6 +40,7 @@ export type { PinImageLoaderFunction } from "./pins/immersive-map-pins-controlle
 export { PinImageLoader, PinImageLoaderError } from "./pins/pin-image-loader.ts";
 export { PinImageFactory } from "./pins/pin-image-factory.ts";
 export type { ImmersiveMapPinTapEvent } from "./pins/selection/pin-selection.ts";
+export type { ImmersiveMapLabelHit } from "./selection/screen-label-hit.ts";
 export { ImmersiveMapSelectionController, ImmersiveMapSelectionKind } from "./selection/immersive-map-selection.ts";
 export type {
   ImmersiveMapScreenPoint,

@@ -112,7 +112,7 @@ export function labelAtlasGlyphs(atlases: readonly LabelAtlasGlyphs[]): number[]
 export function preparedTileCacheNamespace(settings: ImmersiveMapSettings, archiveURL: string, config: TileParserConfig, overviewRevision = ""): string {
   const source = new StableFNV1aHasher().combineString(archiveURL);
   for (const field of Object.keys(settings.tiles.network.tileRequestHeaders).sort()) source.combineString(`header:${field}`);
-  const parse = new StableFNV1aHasher().combineString(JSON.stringify(config));
+  const parse = new StableFNV1aHasher().combineString("label-pick-1").combineString(JSON.stringify(config));
   // The overview's archive, when it is not the engine's own (`resolvedOverviewSource`).
   const overview = !settings.tiles.overview.isEnabled ? "0" : overviewRevision === "" ? "1" : `1a${new StableFNV1aHasher().combineString(overviewRevision).finalize().toString(16)}`;
   return `u${source.finalize().toString(16)}-p${parse.finalize().toString(16)}-o${overview}`;

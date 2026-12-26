@@ -265,6 +265,11 @@ export class BaseLabelPrepare {
     return this.activeSpans.spans;
   }
 
+  /** Exclude copies, expired zoom ranges and labels fading out after a collision. */
+  isBaseLabelVisible(index: number): boolean {
+    return this.baseTargetVisible[index] === 1 && this.baseCache.labelCopyOf[index] === -1;
+  }
+
   /** The base labels the frame's collision solve kept, index-aligned with the set. */
   get baseCollisionVisibility(): Uint8Array {
     return this.baseCollisionVisible;

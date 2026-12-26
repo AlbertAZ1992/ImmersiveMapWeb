@@ -39,7 +39,8 @@ import type { ImmersiveMapSceneModelTapEvent } from "../scene-models/immersive-m
 import { LocalTiles } from "../tile/loading/local-tiles.ts";
 import { HiddenModelTileModels } from "../scene-models/model-tiles/model-tile-hiding.ts";
 import { ModelTileDarkness } from "../scene-models/model-tiles/lighting/model-tile-darkness.ts";
-import type { ImmersiveMapSelectionController } from "../selection/immersive-map-selection.ts";
+import type { ImmersiveMapLabelHit } from "../selection/screen-label-hit.ts";
+import type { ImmersiveMapScreenPoint, ImmersiveMapSelectionController } from "../selection/immersive-map-selection.ts";
 import type { ImmersiveMapTileGridController } from "../tile-grid/immersive-map-tile-grid-controller.ts";
 import { TileArchiveDepths } from "../tile/loading/archive-depths.ts";
 import { tileSourceDepth } from "../tile/loading/tile-source.ts";
@@ -620,6 +621,11 @@ export class ImmersiveMap {
   }
 
   // MARK: Camera and events
+
+  /** Find a displayed POI or place label. Point and optional tolerance use CSS pixels. */
+  labelAt(point: ImmersiveMapScreenPoint, radius = 0): ImmersiveMapLabelHit | null {
+    return this.renderer?.labelAt(point, radius) ?? null;
+  }
 
   /** Where the camera is now. */
   get view(): MapView {

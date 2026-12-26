@@ -21,7 +21,10 @@ import { BaseLabelTraceRecorder } from "../../render/debug/base-label-trace-reco
 import { BaseLabelPrepare, emptyLabelDebugBoxes, type LabelFrameInput } from "./base-label-prepare.ts";
 import { daySettings } from "../../testing/day-settings.ts";
 
+import { pickScreenLabel } from "../../selection/screen-label-hit.ts";
+
 interface Label {
+  readonly pick?: TextLabelPlacementInput["pick"];
   readonly uv: readonly [number, number];
   readonly key: number;
   readonly priority?: number;
@@ -52,6 +55,7 @@ const straightRoad: RoadLabelsMeta = {
 /** A tile of `labels`, in the parser's order (by the zoom they show from), each a 10 by 6 point box. */
 function sourceTile(tile: Tile, labels: readonly Label[], road: RoadLabelsMeta = emptyRoad): LabelSourceTile {
   const placementInputs: TextLabelPlacementInput[] = labels.map((label) => ({
+    ...(label.pick && { pick: label.pick }),
     uv: label.uv,
     buildingFeatureId: "0",
     key: String(label.key),
@@ -338,5 +342,55 @@ describe("BaseLabelPrepare", () => {
       maxHotBucketCount: 2,
     });
     expect(String(lines[0]!["labels"]).split(";")[1]).toBe("1|2|v=1|d=0|cv=visible|t=1|hz=1|a=1.00|x=252.50|y=750.00|sv=1|p=0|hw=5.00|hh=3.00");
+  });
+});
+
+describe("picking the current screen layout", () => {
+  const opacity = { names: 1, pois: 1 };
+  const viewport = {
+    width: 500, height: 500, drawWidth: 1000, drawHeight: 1000, pixelsPerPoint: 2, opacity,
+  };
+  const pick = {
+    name: "本屋", category: "books", poi: true, featureId: "18446744073709551615", opacity: 1,
+  };
+  const point = { x: 125, y: 125 };
+
+  test("uses the winning feature and tile anchor with 64-bit IDs, including at 2x", () => {
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
+    const placements = [own(sourceTile(tile, [
+      { uv: [0.5, 0.5], key: 1, pick: { ...pick, name: "hidden" }, priority: 9 },
+      { uv: [0.5, 0.5], key: 2, pick, priority: 1 },
+    ]))];
+    run(prepare, placements, [0, 1], { pixelsPerPoint: 2 });
+    const match = pickScreenLabel(prepare, viewport, point, 0);
+    expect(match).toMatchObject({ name: pick.name, featureId: pick.featureId, nearby: false });
+    expect(match?.coordinate.longitude).toBeCloseTo(-90);
+    expect(match?.coordinate.latitude).toBeCloseTo(66.51326);
+    expect(pickScreenLabel(prepare, viewport, { x: 125, y: 139 }, 12)?.nearby).toBe(true);
+    expect(pickScreenLabel(prepare, viewport, { x: 125, y: 141 }, 12)).toBeNull();
+    expect(pickScreenLabel(prepare, { ...viewport, opacity: { names: 1, pois: 0 } }, point, 12)).toBeNull();
+    expect(pickScreenLabel(prepare, viewport, { x: NaN, y: 125 }, 12)).toBeNull();
+    prepare.reset();
+    expect(pickScreenLabel(prepare, viewport, point, 12)).toBeNull();
+  });
+
+  test("prefers exact text over nearby POIs and ignores unavailable labels", () => {
+    const prepare = new BaseLabelPrepare(daySettings.data.labels);
+    const area = { ...pick, name: "District", poi: false };
+    const placements = [own(sourceTile(tile, [
+      { uv: [0.5, 0.5], key: 1, pick: area },
+      { uv: [0.64, 0.5], key: 2, pick },
+      { uv: [0.8, 0.5], key: 3 },
+      { uv: [0.1, 0.5], key: 4, pick, minZoom: 20 },
+    ]))];
+    run(prepare, placements, [0, 1], { pixelsPerPoint: 2 });
+    expect(pickScreenLabel(prepare, viewport, point, 32)?.name).toBe("District");
+    expect(pickScreenLabel(prepare, viewport, { x: 160, y: 125 }, 0)?.name).toBe("本屋");
+    expect(pickScreenLabel(prepare, viewport, { x: 25, y: 125 }, 12)).toBeNull();
+    expect(pickScreenLabel(prepare, viewport, { x: 200, y: 125 }, 12)).toBeNull();
+    prepare.baseCache.frameRecords[L.perspectiveScale] = 0.5;
+    expect(pickScreenLabel(prepare, viewport, { x: 129, y: 125 }, 0)).toBeNull();
+    run(prepare, [], [2]);
+    expect(pickScreenLabel(prepare, viewport, point, 12)).toBeNull();
   });
 });

@@ -98,6 +98,7 @@ import { type ImmersiveMapTerrainSurroundings, terrainSurroundingsEqual } from "
 import { GroundReliefURLTerrainSource, type GroundReliefTerrainResponse } from "../tile/relief/store/ground-relief-terrain-source.ts";
 import { GroundReliefOcclusionGpu } from "../tile/relief/store/ground-relief-occlusion-gpu.ts";
 import { ImmersiveMapSelectionHandler } from "../selection/immersive-map-selection-handler.ts";
+import { pickScreenLabel, type ImmersiveMapLabelHit } from "../selection/screen-label-hit.ts";
 import type { ImmersiveMapScreenPoint, ImmersiveMapSelectionController } from "../selection/immersive-map-selection.ts";
 import type { SelectableMapFeature, SelectionPickData } from "../selection/selectable-map-feature.ts";
 import { ImmersiveMapLayersController } from "../layers/immersive-map-layers-controller.ts";
@@ -1322,6 +1323,21 @@ export class ImmersiveMapRenderer {
     if (this.destroyed) return "incomplete";
     const outcomes = await Promise.all([this.models.localTilesDidChange(changed.models), this.buildingTiles.localTilesDidChange(changed.buildings)]);
     return outcomes.find((outcome) => outcome === "released") ?? outcomes.find((outcome) => outcome === "incomplete") ?? "current";
+  }
+
+  /** Query only the retained layout. A missing or disabled label frame has no hits. */
+  labelAt(point: ImmersiveMapScreenPoint, radius: number): ImmersiveMapLabelHit | null {
+    const frame = this.labelInput;
+    if (this.destroyed || !frame || !this.labelDraw || !this.labelPrepare) return null;
+    if (!this.settings.data.labels.isEnabled) return null;
+    return pickScreenLabel(this.labelPrepare, {
+      width: this.canvas.clientWidth,
+      height: this.canvas.clientHeight,
+      drawWidth: frame.drawWidth,
+      drawHeight: frame.drawHeight,
+      pixelsPerPoint: frame.pixelsPerPoint,
+      opacity: this.labelDraw.labelOpacity,
+    }, point, radius);
   }
 
   private handleMapTap(point: ImmersiveMapScreenPoint): void {

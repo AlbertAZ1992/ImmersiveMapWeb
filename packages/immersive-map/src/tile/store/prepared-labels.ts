@@ -50,6 +50,14 @@ export interface PreparedLabelTextStyle extends Omit<LabelAppearance, "fillColor
 
 /** What the frame places and collides a screen label by (the Swift `TextLabelPlacementInput`). */
 export interface TextLabelPlacementInput {
+  /** Omitted for shields and tiles prepared before label picking. */
+  readonly pick?: {
+    readonly name: string;
+    readonly poi: boolean;
+    readonly category: string | null;
+    readonly featureId: string | null;
+    readonly opacity: number;
+  };
   /** The anchor as a share of the tile, (0, 0) at its north-west corner. */
   readonly uv: readonly [number, number];
   /** The building the label names, its feature id (a u64 as a decimal string): the label stands on its roof. "0" for a label on the ground. */
