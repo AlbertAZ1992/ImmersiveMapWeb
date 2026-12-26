@@ -32,6 +32,12 @@ export interface ImmersiveMapStillCaptureOptions {
   readonly hiddenModelIDs?: ReadonlySet<string> | undefined;
   /** The output's size, scale and timing: a configuration, or the fields to change from the default. */
   readonly configuration?: ImmersiveMapStillConfiguration | ImmersiveMapStillOptions | undefined;
+  /**
+   * Reject with `resourcesUnavailable` if tiles or meshes are still pending when
+   * settling ends or the final frame is drawn. Defaults to best-effort capture.
+   * Fades and animations alone never prevent an image.
+   */
+  readonly requireResources?: boolean | undefined;
   /** Aborts the capture, which then rejects with `cancelled`. */
   readonly signal?: AbortSignal | undefined;
 }
@@ -156,6 +162,8 @@ async function captureSettledStill<Output>(
       pixelsPerPoint: configuration.pixelsPerPoint,
     });
   } catch (error) {
+    pins?.dispose();
+    checkCancelled(signal);
     throw new ImmersiveMapStillCaptureError("resourcesUnavailable", (error as Error).message, { cause: error });
   }
   try {
@@ -164,12 +172,16 @@ async function captureSettledStill<Output>(
     if (configuration.width > limit || configuration.height > limit) {
       throw new ImmersiveMapStillCaptureError("invalidConfiguration", `${configuration.width}×${configuration.height} exceeds this GPU's ${limit}px texture limit`);
     }
-    await settle(session, configuration, signal);
+    const settled = await settle(session, configuration, signal);
+    checkCancelled(signal);
+    if (options.requireResources) requireReady(settled);
     // The frame read back, drawn at a time that does not depend on how long
     // settling took, and once more so what the last pass staged is in it.
     session.sceneTime = ImmersiveMapStillRecorder.finalSceneTime;
     renderOrThrow(session);
-    renderOrThrow(session);
+    const frame = renderOrThrow(session);
+    checkCancelled(signal);
+    if (options.requireResources) requireReady(frame);
     // Read in the task of the frame's submit, while the canvas holds it.
     try {
       return await read(session.map.canvas);
@@ -183,6 +195,22 @@ async function captureSettledStill<Output>(
   }
 }
 
+type FrameReport = NonNullable<ReturnType<OffscreenExportSession["render"]>>;
+
+function pendingResources(report: FrameReport): boolean {
+  return report.requestedTiles > 0 || report.pendingTerrainTiles > 0 ||
+    report.pendingLayerMeshes > 0 || report.pendingSceneModelMeshes > 0 ||
+    report.pendingBuildingTiles > 0;
+}
+
+function requireReady(report: FrameReport): void {
+  if (pendingResources(report)) {
+    throw new ImmersiveMapStillCaptureError(
+      "resourcesUnavailable", "Map tiles or meshes are still loading. Retry the capture.",
+    );
+  }
+}
+
 /**
  * Renders until the scene stopped changing. Scene time advances every pass,
  * which a still needs and the video's per-frame path does not: there the
@@ -192,7 +220,11 @@ async function captureSettledStill<Output>(
  * pin's animation, a rise, the animated zoom or the relief's own rise), the
  * condition the video's pre-roll uses too.
  */
-async function settle(session: OffscreenExportSession, configuration: ImmersiveMapStillConfiguration, signal: AbortSignal | undefined): Promise<void> {
+async function settle(
+  session: OffscreenExportSession,
+  configuration: ImmersiveMapStillConfiguration,
+  signal: AbortSignal | undefined,
+): Promise<FrameReport> {
   const deadline = performance.now() + configuration.settleTimeout * 1000;
   for (let passes = 1; ; passes++) {
     checkCancelled(signal);
@@ -200,11 +232,12 @@ async function settle(session: OffscreenExportSession, configuration: ImmersiveM
     const report = renderOrThrow(session);
     // The meshes load in a worker and raise no activity: without them here a
     // still would come back without the models it was asked to draw.
-    const hasPendingWork = report.requestedTiles > 0 || report.pendingTerrainTiles > 0 || report.pendingLayerMeshes > 0 || report.pendingSceneModelMeshes > 0 || report.pendingBuildingTiles > 0;
+    const hasPendingWork = pendingResources(report);
     const isSettled = !hasPendingWork && !report.labelFadeActive && !report.pinAnimationActive && !report.extrusionRiseActive && !report.animatedZoomActive;
-    if (isSettled) return;
-    if (passes >= ImmersiveMapStillRecorder.minimumSettlePasses && performance.now() >= deadline) return;
-    if (passes >= ImmersiveMapStillRecorder.maximumSettlePasses) return;
+    if (isSettled || passes >= ImmersiveMapStillRecorder.maximumSettlePasses) return report;
+    if (passes >= ImmersiveMapStillRecorder.minimumSettlePasses && performance.now() >= deadline) {
+      return report;
+    }
     // Whatever arrives (a tile, a mesh, a picture) asks for a frame: the
     // loop waits for that, not for a timer, and gives the workers a turn.
     if (hasPendingWork && !session.consumeInvalidation()) await session.waitForInvalidation(50, signal);
@@ -212,7 +245,7 @@ async function settle(session: OffscreenExportSession, configuration: ImmersiveM
   }
 }
 
-function renderOrThrow(session: OffscreenExportSession): NonNullable<ReturnType<OffscreenExportSession["render"]>> {
+function renderOrThrow(session: OffscreenExportSession): FrameReport {
   const report = session.render();
   if (report === undefined) throw new ImmersiveMapStillCaptureError("renderFrameFailure");
   return report;
