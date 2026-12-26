@@ -38,12 +38,22 @@ describe("RingRuleSets", () => {
     expect(RingRuleSets.normalized(RingRuleSets.default), "the default is already normal").toEqual(RingRuleSets.default);
   });
 
+  test("keeps roads past the first urban ring without expanding the tile footprint", () => {
+    const { rules } = RingRuleSets.rulesForZoom(RingRuleSets.default, 14);
+    expect(rules.map((r) => r.drawsLines)).toEqual([true, true, false, false]);
+    expect(rules.map((r) => r.drawsLabels)).toEqual([true, false, false, false]);
+    expect(rules.map((r) => r.distance)).toEqual([1, 2, 3, 9]);
+    expect(rules[1]).toMatchObject({ zoomDrop: 1, rasterSize: 128, terrainZoomDrop: 2 });
+  });
+
   test("the default splits at the end of the unroll and among the buildings", () => {
     const sets = RingRuleSets.default;
-    expect(sets.sets.map((set) => set.firstZoom)).toEqual([0, 7, 15, 17]);
+    expect(sets.sets.map((set) => set.firstZoom)).toEqual([0, 7, 12, 15, 17]);
     expect(RingRuleSets.rulesForZoom(sets, 6)).toEqual(FlatRingRules.globeDefault);
     expect(RingRuleSets.rulesForZoom(sets, 7)).toEqual(FlatRingRules.default);
-    expect(RingRuleSets.rulesForZoom(sets, 14)).toEqual(FlatRingRules.default);
+    expect(RingRuleSets.rulesForZoom(sets, 11)).toEqual(FlatRingRules.default);
+    expect(RingRuleSets.rulesForZoom(sets, 12)).toEqual(FlatRingRules.districtDefault);
+    expect(RingRuleSets.rulesForZoom(sets, 14)).toEqual(FlatRingRules.districtDefault);
     expect(RingRuleSets.rulesForZoom(sets, 16)).toEqual(FlatRingRules.nearStreetDefault);
     expect(RingRuleSets.rulesForZoom(sets, 17)).toEqual(FlatRingRules.closeStreetDefault);
     expect(RingRuleSets.rulesForZoom(sets, 22)).toEqual(FlatRingRules.closeStreetDefault);

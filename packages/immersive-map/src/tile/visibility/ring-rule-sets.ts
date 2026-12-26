@@ -32,7 +32,7 @@ const defaultNearStreetFirstZoom = 15;
 const defaultCloseStreetFirstZoom = 17;
 
 /**
- * Four sets. The globe's zooms step down fast and drop their lines early,
+ * Five sets. The globe's zooms step down fast and drop their lines early,
  * since toward the limb a tile is seen edge on. The zooms past the unroll
  * take the plane's rules (`FlatRingRules.default`). Among the buildings
  * (`FlatRingRules.nearStreetDefault`) and closer still
@@ -45,6 +45,7 @@ const defaultSets: RingRuleSets = Object.freeze({
   sets: Object.freeze([
     Object.freeze({ firstZoom: 0, rules: FlatRingRules.globeDefault }),
     Object.freeze({ firstZoom: defaultStreetFirstZoom, rules: FlatRingRules.default }),
+    Object.freeze({ firstZoom: 12, rules: FlatRingRules.districtDefault }),
     Object.freeze({ firstZoom: defaultNearStreetFirstZoom, rules: FlatRingRules.nearStreetDefault }),
     Object.freeze({ firstZoom: defaultCloseStreetFirstZoom, rules: FlatRingRules.closeStreetDefault }),
   ]),

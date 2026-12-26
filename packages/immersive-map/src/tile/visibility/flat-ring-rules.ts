@@ -150,6 +150,10 @@ export const FlatRingRules = {
   rasterSizes,
 
   default: defaultRules,
+  // Keep roads on the first textured band in city views. Reuse its terrain, tiles and raster.
+  districtDefault: frozenRules(
+    defaultRules.rules.map((rule, i) => i === 1 ? { ...rule, drawsLines: true } : rule),
+  ),
   globeDefault: globeDefaultRules,
   nearStreetDefault: nearStreetDefaultRules,
   closeStreetDefault: closeStreetDefaultRules,

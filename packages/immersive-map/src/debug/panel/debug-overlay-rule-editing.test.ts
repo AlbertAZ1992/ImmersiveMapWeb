@@ -63,16 +63,18 @@ describe("the ring rules", () => {
   const sets = RingRuleSets.default;
 
   test("a set is named by its zooms and moves between its neighbours", () => {
-    expect(sets.sets.map((_, index) => Rings.setTitle(sets, index))).toEqual(["z0\u{2013}6", "z7\u{2013}14", "z15\u{2013}16", "z17+"]);
+    expect(sets.sets.map((_, index) => Rings.setTitle(sets, index))).toEqual([
+      "z0\u{2013}6", "z7\u{2013}11", "z12\u{2013}14", "z15\u{2013}16", "z17+",
+    ]);
     expect(Rings.setFirstZoomLimits(sets, 0)).toBeUndefined();
-    expect(Rings.setFirstZoomLimits(sets, 2)).toEqual({ lowerBound: 8, upperBound: 16 });
+    expect(Rings.setFirstZoomLimits(sets, 2)).toEqual({ lowerBound: 8, upperBound: 14 });
     expect(Rings.movingSetFirstZoom(sets, 2, 3)?.sets[2]?.firstZoom).toBe(8);
     expect(Rings.setFirstZoomTitle(15)).toBe("Rule set: starts at zoom 15");
   });
 
   test("a set's split copies its rules into its upper zooms, a removal gives them to the set before", () => {
     const split = Rings.splittingSet(sets, 1);
-    expect(split?.rules.sets.map((set) => set.firstZoom)).toEqual([0, 7, 11, 15, 17]);
+    expect(split?.rules.sets.map((set) => set.firstZoom)).toEqual([0, 7, 9, 12, 15, 17]);
     expect(split?.rules.sets[2]?.rules).toBe(sets.sets[1]!.rules);
     expect(split?.selectedIndex).toBe(2);
     const removed = Rings.removingSet(sets, 0);
