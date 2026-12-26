@@ -172,7 +172,7 @@ async function captureSettledStill<Output>(
     if (configuration.width > limit || configuration.height > limit) {
       throw new ImmersiveMapStillCaptureError("invalidConfiguration", `${configuration.width}×${configuration.height} exceeds this GPU's ${limit}px texture limit`);
     }
-    const settled = await settle(session, configuration, signal);
+    const settled = await settle(session, configuration, signal, options.requireResources);
     checkCancelled(signal);
     if (options.requireResources) requireReady(settled);
     // The frame read back, drawn at a time that does not depend on how long
@@ -224,6 +224,7 @@ async function settle(
   session: OffscreenExportSession,
   configuration: ImmersiveMapStillConfiguration,
   signal: AbortSignal | undefined,
+  requireResources = false,
 ): Promise<FrameReport> {
   const deadline = performance.now() + configuration.settleTimeout * 1000;
   for (let passes = 1; ; passes++) {
@@ -241,7 +242,7 @@ async function settle(
     // Whatever arrives (a tile, a mesh, a picture) asks for a frame: the
     // loop waits for that, not for a timer, and gives the workers a turn.
     if (hasPendingWork && !session.consumeInvalidation()) await session.waitForInvalidation(50, signal);
-    else await yieldToEventLoop();
+    else await yieldToEventLoop(requireResources, signal);
   }
 }
 

@@ -121,6 +121,23 @@ export class OffscreenExportSession {
 }
 
 /** A turn of the event loop: the workers' messages and the GPU's callbacks get theirs. */
-export function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+export function yieldToEventLoop(strictStill = false, signal?: AbortSignal): Promise<void> {
+  // A hidden page can spend its settle budget just waiting for zero-delay timers.
+  // Post one task for an already requested frame. Resource waits stay event-driven.
+  if (!strictStill || !globalThis.document?.hidden || typeof MessageChannel === "undefined") {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const done = (): void => {
+      signal?.removeEventListener("abort", done);
+      port1.close();
+      port2.close();
+      resolve();
+    };
+    signal?.addEventListener("abort", done, { once: true });
+    port1.onmessage = done;
+    port2.postMessage(null);
+  });
 }
