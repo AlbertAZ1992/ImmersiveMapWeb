@@ -40,6 +40,7 @@ export interface CameraFrameState {
   /** The drawable's size in device pixels. */
   readonly drawWidth: number;
   readonly drawHeight: number;
+  readonly verticalFovRadians?: number;
   /** `(drawWidth, drawHeight)`. */
   readonly viewport: Vec2;
   readonly cameraMatrices: FrameCameraMatrices;
@@ -57,6 +58,7 @@ export type FrameCameraSkipReason = "zeroDrawableSize" | "missingScreenMatrix" |
 interface MutableCameraFrameState {
   drawWidth: number;
   drawHeight: number;
+  verticalFovRadians: number;
   viewport: Vec2;
   cameraMatrices: { projectionView: Mat4; view: Mat4; screen: Mat4 };
   cameraEye: Vec3;
@@ -87,6 +89,7 @@ export class FrameCameraStateResolver {
   private readonly presentationSettings: PresentationSettings;
   private lastDrawWidth = 0;
   private lastDrawHeight = 0;
+  private lastHeightFraction = 1;
   private jumpCount = 0;
   private skipReason: FrameCameraSkipReason | null = null;
   private frameState: MutableCameraFrameState | null = null;
@@ -124,14 +127,18 @@ export class FrameCameraStateResolver {
    *
    * The returned object is the same every frame and is rewritten in place.
    */
-  makeFrameState(drawWidth: number, drawHeight: number, transition?: number): CameraFrameState | null {
+  makeFrameState(
+    drawWidth: number, drawHeight: number, transition?: number, heightFraction = 1,
+  ): CameraFrameState | null {
     if (!(drawWidth > 0) || !(drawHeight > 0)) {
       this.skipReason = "zeroDrawableSize";
       return null;
     }
 
-    if (drawWidth !== this.lastDrawWidth || drawHeight !== this.lastDrawHeight) {
-      this.camera.recalculateProjection(drawWidth / drawHeight);
+    const resized = drawWidth !== this.lastDrawWidth || drawHeight !== this.lastDrawHeight;
+    if (resized || heightFraction !== this.lastHeightFraction) {
+      this.camera.recalculateProjection(drawWidth / drawHeight, heightFraction);
+      this.lastHeightFraction = heightFraction;
       this.lastDrawWidth = drawWidth;
       this.lastDrawHeight = drawHeight;
     }
@@ -160,6 +167,7 @@ export class FrameCameraStateResolver {
       frame = {
         drawWidth,
         drawHeight,
+        verticalFovRadians: this.camera.verticalFovRadians,
         viewport: [drawWidth, drawHeight],
         cameraMatrices: { projectionView, view, screen },
         cameraEye: this.camera.eye,
@@ -175,6 +183,7 @@ export class FrameCameraStateResolver {
       frame.drawHeight = drawHeight;
       frame.viewport = [drawWidth, drawHeight];
     }
+    frame.verticalFovRadians = this.camera.verticalFovRadians;
     frame.cameraEye = this.camera.eye;
     frame.cameraFrustum = this.camera.frustum;
     frame.mapCameraState = cameraState;

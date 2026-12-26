@@ -33,6 +33,15 @@ describe("ImmersiveMapStillRecorder", () => {
     await expect(recorder.capture({ settings: daySettings, configuration: { pixelsPerPoint: 9 } })).rejects.toThrow(/pixelsPerPoint/);
   });
 
+  test("a crop must be a positive fraction of the original height", async () => {
+    const recorder = new ImmersiveMapStillRecorder();
+    for (const projectionHeightFraction of [0, -1, NaN, 1.01, Infinity]) {
+      await expect(recorder.capture({
+        settings: daySettings, configuration: { projectionHeightFraction },
+      })).rejects.toThrow(/projectionHeightFraction/);
+    }
+  });
+
   test("an aborted signal cancels the capture before it starts", async () => {
     const recorder = new ImmersiveMapStillRecorder();
     expect(await captureError(recorder, { settings: daySettings, signal: AbortSignal.abort() })).toBe("cancelled");

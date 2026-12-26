@@ -30,7 +30,7 @@ function zRow(near: number, far: number): { zScale: number; wzScale: number } {
  */
 export class RenderCamera {
   /**
-   * The fixed vertical field of view of the render camera, read by the
+   * The uncropped vertical field of view of the render camera, read by the
    * horizon frame resolver as well.
    */
   static readonly verticalFovRadians = Math.PI / 4;
@@ -118,12 +118,22 @@ export class RenderCamera {
     return this.hasMatrix ? this.frustumValue : null;
   }
 
-  recalculateProjection(aspect: number): void {
+  verticalFovRadians = RenderCamera.verticalFovRadians;
+
+  recalculateProjection(aspect: number, heightFraction = 1): void {
+    // An optical crop changes the frustum while the orbital arm and zoom stay fixed.
+    const full = RenderCamera.verticalFovRadians;
+    this.verticalFovRadians = heightFraction === 1
+      ? full
+      : 2 * Math.atan(heightFraction * Math.tan(full / 2));
     // The far plane is far past the visible ground (farPlane): the far clip
     // line would otherwise be a visible "horizon" whose position depends on
     // the zoom, since the render world's scale doubles with the zoom while
     // the clip stays at the same distance.
-    Matrix.perspectiveMatrix(this.projectionMatrix, RenderCamera.verticalFovRadians, aspect, RenderCamera.nearPlane, RenderCamera.farPlane);
+    Matrix.perspectiveMatrix(
+      this.projectionMatrix, this.verticalFovRadians, aspect, RenderCamera.nearPlane,
+      RenderCamera.farPlane,
+    );
     this.hasProjection = true;
     this.recalculateMatrix();
   }

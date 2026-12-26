@@ -198,6 +198,7 @@ export interface ImmersiveMapOptions {
  * (`ImmersiveMap.createOffscreen`).
  */
 export interface OffscreenMapRendering {
+  readonly projectionHeightFraction?: number | undefined;
   /** The frame's size in pixels. */
   readonly width: number;
   readonly height: number;
@@ -1535,7 +1536,9 @@ export class ImmersiveMapRenderer {
     // presentation resolves first.
     const presentation = cameraRuntime.presentationStateResolver.resolve(renderCamera.currentCameraState());
     const transition = presentation.presentationState.transition;
-    const cameraFrame = renderCamera.makeFrameState(width, height, transition);
+    const cameraFrame = renderCamera.makeFrameState(
+      width, height, transition, this.offscreen?.projectionHeightFraction,
+    );
     if (cameraFrame === null) return false;
     this.frameNumber += 1;
     const settings = this.settings;

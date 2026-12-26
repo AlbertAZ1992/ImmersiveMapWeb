@@ -150,6 +150,7 @@ async function captureSettledStill<Output>(
       layers: options.layers ?? undefined,
       sceneModels: sceneModelsControllerOf(options.sceneModels ?? []),
       hiddenModelIDs: options.hiddenModelIDs,
+      projectionHeightFraction: configuration.projectionHeightFraction,
       width: configuration.width,
       height: configuration.height,
       pixelsPerPoint: configuration.pixelsPerPoint,

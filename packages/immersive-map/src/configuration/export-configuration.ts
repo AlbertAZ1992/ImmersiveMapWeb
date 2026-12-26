@@ -181,6 +181,8 @@ export function validateVideoExportConfiguration(configuration: ImmersiveMapVide
 
 /** How one still of the map is rendered. */
 export interface ImmersiveMapStillConfiguration {
+  /** Centered fraction of the original vertical frame to render at full output resolution. */
+  readonly projectionHeightFraction?: number | undefined;
   /** Output width in pixels. Within 1...16384. */
   readonly width: number;
   /** Output height in pixels. Within 1...16384. */
@@ -221,6 +223,8 @@ export interface ImmersiveMapStillConfiguration {
 
 /** The fields of a still, each at its default unless given. */
 export interface ImmersiveMapStillOptions {
+  /** Centered fraction of the original vertical frame to render at full output resolution. */
+  readonly projectionHeightFraction?: number | undefined;
   readonly width?: number | undefined;
   readonly height?: number | undefined;
   /** A still of the format's size, `ImmersiveMapFrameFormat.threadsPost` for 1080 × 1350, in place of `width` and `height`. */
@@ -235,6 +239,9 @@ export function immersiveMapStillConfiguration(options: ImmersiveMapStillOptions
   return Object.freeze({
     width: options.format === undefined ? (options.width ?? 1920) : options.format.pixelWidth,
     height: options.format === undefined ? (options.height ?? 1080) : options.format.pixelHeight,
+    ...(options.projectionHeightFraction === undefined
+      ? {}
+      : { projectionHeightFraction: options.projectionHeightFraction }),
     pixelsPerPoint: options.pixelsPerPoint ?? 2,
     settleTimeout: options.settleTimeout ?? 10,
     sceneDate: options.sceneDate ?? null,
@@ -258,6 +265,12 @@ export function validateStillConfiguration(configuration: ImmersiveMapStillConfi
   }
   if (!(configuration.pixelsPerPoint > 0 && configuration.pixelsPerPoint <= 8)) {
     throw new ImmersiveMapInvalidConfigurationError("pixelsPerPoint must be greater than 0 and at most 8");
+  }
+  const fraction = configuration.projectionHeightFraction;
+  if (fraction !== undefined && !(fraction > 0 && fraction <= 1)) {
+    throw new ImmersiveMapInvalidConfigurationError(
+      "projectionHeightFraction must be greater than 0 and at most 1",
+    );
   }
   if (!(configuration.settleTimeout >= 0)) {
     throw new ImmersiveMapInvalidConfigurationError("settleTimeout must not be negative");

@@ -88,6 +88,32 @@ describe("RenderCamera", () => {
     expect(() => writeCameraUniform(staging, 32, camera.cameraMatrix!, camera.eye)).toThrow(RangeError);
   });
 
+  test("a centered print crop keeps the same view of ground and roofs at every pitch", () => {
+    const resolver = new FrameCameraStateResolver(daySettings.data);
+    const fraction = 680 / 1000;
+    for (const pitch of [0, 0.74, 1.01]) {
+      resolver.setCameraState(ImmersiveMapCameraState.make([0.3, 0.4], 14, 0.51, pitch));
+      const source = resolver.makeFrameState(800, 1000, 1)!;
+      const original = source.cameraMatrices.projectionView.slice();
+      const eye = [...source.cameraEye];
+      const cropped = resolver.makeFrameState(8000, 8000, 1, fraction)!;
+      expect(cropped.cameraEye).toEqual(eye);
+      expect(cropped.mapCameraState.zoom).toEqual(14);
+      for (const z of [0, 0.08, 0.18]) {
+        const world = [0.11, -0.16, z, 1] as const;
+        const full = mat4TransformVec4(original, world);
+        const clip = mat4TransformVec4(cropped.cameraMatrices.projectionView, world);
+        expectClose(clip[0], full[0] * 800 / 680, 1e-12);
+        expectClose(clip[1], full[1] * 1000 / 680, 1e-12);
+        expectClose(clip[2], full[2], 1e-12);
+        expectClose(clip[3], full[3], 1e-12);
+      }
+      const restored = resolver.makeFrameState(8000, 8000, 1)!;
+      expect(restored.verticalFovRadians).toBe(RenderCamera.verticalFovRadians);
+      expectClose(restored.cameraMatrices.projectionView[5]!, original[5]!, 1e-12);
+    }
+  });
+
   test("the frame state is one object, rewritten in place", () => {
     const resolver = new FrameCameraStateResolver(daySettings.data);
     resolver.setCameraState(ImmersiveMapCameraState.make([0.3, 0.4], 12, 0, 0.5));

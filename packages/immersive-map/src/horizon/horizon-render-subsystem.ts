@@ -144,7 +144,7 @@ export class HorizonRenderSubsystem implements RenderSubsystem {
       renderSurfaceMode: presentation.renderSurfaceMode,
       cameraEye: cameraFrame.cameraEye,
       projectionView: cameraFrame.cameraMatrices.projectionView,
-      verticalFovRadians: RenderCamera.verticalFovRadians,
+      verticalFovRadians: cameraFrame.verticalFovRadians ?? RenderCamera.verticalFovRadians,
       drawableHeightPx: drawHeight,
     });
   }

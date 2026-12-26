@@ -20,6 +20,7 @@ export interface OffscreenExportSessionOptions {
   readonly sceneModels?: ImmersiveMapSceneModelsController | undefined;
   /** The ids of the models of the model tiles left out, none when left out. */
   readonly hiddenModelIDs?: ReadonlySet<string> | undefined;
+  readonly projectionHeightFraction?: number | undefined;
   readonly width: number;
   readonly height: number;
   readonly pixelsPerPoint: number;
@@ -43,6 +44,7 @@ export class OffscreenExportSession {
   static async open(options: OffscreenExportSessionOptions): Promise<OffscreenExportSession> {
     let session: OffscreenExportSession | undefined;
     const rendering = {
+      projectionHeightFraction: options.projectionHeightFraction,
       width: options.width,
       height: options.height,
       pixelsPerPoint: options.pixelsPerPoint,
