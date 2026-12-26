@@ -28,6 +28,8 @@ export interface ImmersiveMapStillCaptureOptions {
   readonly layers?: ImmersiveMapLayersController | null | undefined;
   /** The scene models to draw. The capture waits for their meshes. */
   readonly sceneModels?: readonly ImmersiveMapSceneModel[] | undefined;
+  /** The ids of the models of the model tiles to leave out (`ImmersiveMap.setHiddenModelIDs`), none when left out. */
+  readonly hiddenModelIDs?: ReadonlySet<string> | undefined;
   /** The output's size, scale and timing: a configuration, or the fields to change from the default. */
   readonly configuration?: ImmersiveMapStillConfiguration | ImmersiveMapStillOptions | undefined;
   /** Aborts the capture, which then rejects with `cancelled`. */
@@ -147,6 +149,7 @@ async function captureSettledStill<Output>(
       pins,
       layers: options.layers ?? undefined,
       sceneModels: sceneModelsControllerOf(options.sceneModels ?? []),
+      hiddenModelIDs: options.hiddenModelIDs,
       width: configuration.width,
       height: configuration.height,
       pixelsPerPoint: configuration.pixelsPerPoint,
@@ -196,7 +199,7 @@ async function settle(session: OffscreenExportSession, configuration: ImmersiveM
     const report = renderOrThrow(session);
     // The meshes load in a worker and raise no activity: without them here a
     // still would come back without the models it was asked to draw.
-    const hasPendingWork = report.requestedTiles > 0 || report.pendingTerrainTiles > 0 || report.pendingLayerMeshes > 0 || report.pendingSceneModelMeshes > 0;
+    const hasPendingWork = report.requestedTiles > 0 || report.pendingTerrainTiles > 0 || report.pendingLayerMeshes > 0 || report.pendingSceneModelMeshes > 0 || report.pendingBuildingTiles > 0;
     const isSettled = !hasPendingWork && !report.labelFadeActive && !report.pinAnimationActive && !report.extrusionRiseActive && !report.animatedZoomActive;
     if (isSettled) return;
     if (passes >= ImmersiveMapStillRecorder.minimumSettlePasses && performance.now() >= deadline) return;

@@ -14,13 +14,12 @@
 
 import { type RoadPassRole, type RoadStructureKind, roadPassRoleDrawOrder, roadStructureDrawOrder } from "../drawers/depth-rank.ts";
 import { labelVertexLayout, type TileLabelsMeta } from "./prepared-labels.ts";
-import { facadeTable, writeFacades, type FacadeTable } from "./building-facades.ts";
 
 export type GeometryLayerId = { kind: "ground" } | { kind: "road"; structure: RoadStructureKind; role: RoadPassRole } | { kind: "bridgeOverlay" };
 
 export type ArenaSlot =
   | { kind: "geometryVertices" | "geometryIndices" | "geometryStyles" | "geometryStyleZoomFades" | "geometryLineStyles"; layer: GeometryLayerId }
-  | { kind: "extrudedVertices" | "extrudedIndices" | "extrudedStyles" | "treeInstances" | "roadLabelGlyphVertices" | "surfaceLabelVertices" }
+  | { kind: "treeInstances" | "roadLabelGlyphVertices" | "surfaceLabelVertices" }
   | { kind: "glyphRunVertices" | "poiIconRunVertices" | "routeShieldRunVertices"; run: number };
 
 export interface ArenaTextRunCounts {
@@ -43,7 +42,7 @@ export function arenaSlots(text: ArenaTextRunCounts): ArenaSlot[] {
   for (const layer of geometryLayerIds()) {
     for (const kind of ["geometryVertices", "geometryIndices", "geometryStyles", "geometryStyleZoomFades", "geometryLineStyles"] as const) slots.push({ kind, layer });
   }
-  slots.push({ kind: "extrudedVertices" }, { kind: "extrudedIndices" }, { kind: "extrudedStyles" }, { kind: "treeInstances" });
+  slots.push({ kind: "treeInstances" });
   for (let run = 0; run < text.glyphRunCount; run++) slots.push({ kind: "glyphRunVertices", run });
   for (let run = 0; run < text.poiIconRunCount; run++) slots.push({ kind: "poiIconRunVertices", run });
   for (let run = 0; run < text.routeShieldRunCount; run++) slots.push({ kind: "routeShieldRunVertices", run });
@@ -54,7 +53,6 @@ export function arenaSlots(text: ArenaTextRunCounts): ArenaSlot[] {
 /** Element strides of the non-index slots. */
 export const ArenaStride = {
   tileVertex: 16,
-  extrudedVertex: 12,
   /** `TilePolygonStyle`: the colour's place in the frame's palette, then its flags. */
   polygonStyle: 8,
   zoomFade: 8,
@@ -97,12 +95,6 @@ export interface TileArenaMeta {
   spans: ArenaSpan[];
   textRunCounts: ArenaTextRunCounts;
   groundStyleRuns: GroundStyleRun[];
-  /** Where the edge lines start in each road layer's indices, in the arena's layer order. */
-  roadEdgeLineIndexStarts: number[];
-  /** Each building's place in the extruded indices: feature id (as a decimal string, a u64), start, count. */
-  buildingRanges: [string, number, number][];
-  buildingAnchors: [number, number][];
-  buildingQuarterIndexStarts: number[];
   treeQuarterStarts: number[];
   /** The labels' records and run styles; their vertices are the label slots. */
   labels: TileLabelsMeta;
@@ -152,8 +144,6 @@ export interface GpuGeometryLayer {
   runs: GroundStyleRun[];
   isFlattened: boolean;
   roadStyles: RoadStyleInfo[];
-  /** The road buckets only: the index element the edge lines start at. */
-  edgeLineIndexStart: number | undefined;
 }
 
 /** One label slot of the arena: where its vertices start in the tile's buffer and how many there are. */
@@ -176,7 +166,6 @@ export interface GpuTileLabels {
 }
 
 export interface GpuTile {
-  readonly facades?: FacadeTable | undefined;
   readonly buffer: GPUBuffer;
   readonly byteLength: number;
   readonly ground: GpuGeometryLayer;
@@ -184,6 +173,8 @@ export interface GpuTile {
   readonly roads: ReadonlyMap<string, GpuGeometryLayer>;
   readonly bridgeOverlay: GpuGeometryLayer;
   readonly labels: GpuTileLabels;
+  /** The trees' bytes of the arena, kept on the CPU for the frames that leave out the ones in buildings (`TreeBuildingClearance`). */
+  readonly treeBytes: Uint8Array;
   readonly meta: TileArenaMeta;
 }
 
@@ -220,8 +211,9 @@ function readRoadStyles(arena: ArrayBuffer, styles: ArenaSpan, fades: ArenaSpan,
 
 /**
  * The label slots' views, checked against what the metadata says of them:
- * whole vertices in every slot, one run per run style, every surface
- * record inside the surface glyphs. The metadata of a cached tile is
+ * whole vertices in every slot, one run per run style, the road names'
+ * runs together the whole of the road glyphs, every surface record inside
+ * the surface glyphs. The metadata of a cached tile is
  * untrusted input like its span table (the Swift `MetalTileFactory`).
  */
 export function readLabelSpans(meta: TileArenaMeta): GpuTileLabels {
@@ -248,6 +240,12 @@ export function readLabelSpans(meta: TileArenaMeta): GpuTileLabels {
     throw new Error("label run styles do not match the arena's runs");
   }
   if (roadGlyphs === undefined || surfaceGlyphs === undefined) throw new Error("arena has no label slots");
+  let roadRunVertices = 0;
+  for (const run of meta.labels.road.styleRuns) {
+    if (!Number.isInteger(run.vertexCount) || run.vertexCount < 0) throw new Error("road label run is not whole vertices");
+    roadRunVertices += run.vertexCount;
+  }
+  if (roadRunVertices !== roadGlyphs.vertexCount) throw new Error("road label runs do not match the road glyphs");
   const surfaceCount = surfaceGlyphs.vertexCount;
   for (const record of meta.labels.surface) {
     if (record.vertexStart < 0 || record.vertexCount < 0 || record.vertexStart > surfaceCount - record.vertexCount) throw new Error("surface label outside its glyphs");
@@ -268,11 +266,7 @@ export function createGpuTile(device: GPUDevice, stylesLayout: GPUBindGroupLayou
     if (span.byteOffset % ARENA_SPAN_ALIGNMENT !== 0 || span.byteOffset + span.byteCount > arena.byteLength) throw new Error("arena span out of bounds");
   }
   const labels = readLabelSpans(meta);
-  const layout = facadeTable(meta, slots, arena.byteLength);
-  const facades = layout?.table;
-  const size = facades
-    ? facades.offset + facades.byteCount
-    : Math.max(16, Math.ceil(arena.byteLength / 4) * 4);
+  const size = Math.max(16, Math.ceil(arena.byteLength / 4) * 4);
   const buffer = device.createBuffer({
     label: "tile arena",
     size,
@@ -280,14 +274,11 @@ export function createGpuTile(device: GPUDevice, stylesLayout: GPUBindGroupLayou
     usage: GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     mappedAtCreation: true,
   });
-  const mapped = buffer.getMappedRange();
-  new Uint8Array(mapped, 0, arena.byteLength).set(new Uint8Array(arena));
-  if (layout) writeFacades(mapped, arena, meta, layout);
+  new Uint8Array(buffer.getMappedRange(), 0, arena.byteLength).set(new Uint8Array(arena));
   buffer.unmap();
 
   const layerIds = geometryLayerIds();
   const layers: GpuGeometryLayer[] = [];
-  let roadIndex = 0;
   for (let l = 0; l < layerIds.length; l++) {
     const [vertices, indices, styles, fades, lines] = meta.spans.slice(l * 5, l * 5 + 5) as [ArenaSpan, ArenaSpan, ArenaSpan, ArenaSpan, ArenaSpan];
     const id = layerIds[l]!;
@@ -313,16 +304,13 @@ export function createGpuTile(device: GPUDevice, stylesLayout: GPUBindGroupLayou
       runs: id.kind === "ground" ? meta.groundStyleRuns : [],
       isFlattened: id.kind === "ground" && meta.groundStyleRuns.some((r) => (r.flags & GroundStyleRunFlag.flattened) !== 0),
       roadStyles: isRoad ? readRoadStyles(arena, styles, fades, lines) : [],
-      edgeLineIndexStart: isRoad ? meta.roadEdgeLineIndexStarts[roadIndex] : undefined,
     });
-    if (isRoad) roadIndex++;
   }
+  const treeSpan = meta.spans[slots.findIndex((slot) => slot.kind === "treeInstances")]!;
+  const treeBytes = new Uint8Array(arena.slice(treeSpan.byteOffset, treeSpan.byteOffset + treeSpan.byteCount));
   const roads = new Map<string, GpuGeometryLayer>();
   layerIds.forEach((id, i) => {
     if (id.kind === "road") roads.set(roadLayerKey(id.structure, id.role), layers[i]!);
   });
-  return {
-    buffer, byteLength: size, ground: layers[0]!, roads,
-    bridgeOverlay: layers[layers.length - 1]!, labels, meta, facades,
-  };
+  return { buffer, byteLength: size, ground: layers[0]!, roads, bridgeOverlay: layers[layers.length - 1]!, labels, treeBytes, meta };
 }

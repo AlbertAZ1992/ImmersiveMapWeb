@@ -79,6 +79,29 @@ describe("WorkerTilePipeline", () => {
     await expect(read).resolves.toBe("materialized");
   });
 
+  test.each(["disk", "prepare"])("a cancelled %s tile cannot land in the replacement store", async (stage) => {
+    const workers = pipeline("ready");
+    await workers.ready;
+    let open!: () => void;
+    workers.landing = new Promise<void>((resolve) => (open = resolve));
+    const materialize = vi.fn(() => "materialized" as const);
+    workers.materialize = materialize;
+    const controller = new AbortController();
+    const pending = stage === "disk"
+      ? workers.readDisk(tile, controller.signal)
+      : workers.prepare(tile, { handle: { worker: 0, handle: 1 }, etag: undefined }, controller.signal);
+    const worker = FakeWorker.made.find((made) => made.posted.some((message) => message.type === stage))!;
+    const asked = worker.posted.find((message) => message.type === "disk" || message.type === "prepare")!;
+    worker.dispatchEvent(new MessageEvent("message", { data: {
+      type: stage, id: asked.id, prepared: { arena: new ArrayBuffer(0), meta: {} }, timings: { parse: 1 },
+    } }));
+    await Promise.resolve();
+    controller.abort();
+    open();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(materialize).not.toHaveBeenCalled();
+  });
+
   test("a worker whose script does not load rejects ready, saying why, in place of never settling", async () => {
     await expect(pipeline("notLoaded").ready).rejects.toThrow(/tile worker's script did not load.*build\.lib.*base/);
   });
@@ -96,5 +119,19 @@ describe("WorkerTilePipeline", () => {
     worker.dispatchEvent(Object.assign(new Event("error", { cancelable: true }), { message: "out of memory" }));
     await expect(onTheWay).rejects.toThrow("out of memory");
     await expect(workers.download(tile, signal)).rejects.toThrow("out of memory");
+  });
+
+  test("the building source goes to every worker, and a tile's loads to one of them", async () => {
+    const workers = pipeline("ready");
+    await workers.ready;
+    const source = { source: { tileURLTemplate: "https://tiles.example.com/{z}/{x}/{y}.mvt" }, base: "https://example.com/", requestHeaders: {}, identity: "b1", diskCacheSizeInBytes: 0 };
+    workers.setBuildingSource(source);
+    expect(FakeWorker.made.map((made) => made.posted.at(-1))).toEqual([{ type: "buildingSource", source }, { type: "buildingSource", source }]);
+    const loads = [workers.loadBuilding(tile), workers.loadBuilding(tile)];
+    const asked = FakeWorker.made.map((made) => made.posted.filter((message) => message.type === "building"));
+    expect(asked.map((messages) => messages.length).sort()).toEqual([0, 2]);
+    const worker = FakeWorker.made[asked[0]!.length === 2 ? 0 : 1]!;
+    for (const message of asked.flat()) worker.dispatchEvent(new MessageEvent("message", { data: { type: "building", id: (message as { id: number }).id, answer: { kind: "missing" } } }));
+    await expect(Promise.all(loads)).resolves.toEqual([{ kind: "missing" }, { kind: "missing" }]);
   });
 });

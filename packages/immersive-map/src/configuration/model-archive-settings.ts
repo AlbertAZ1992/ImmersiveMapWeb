@@ -19,36 +19,49 @@ export function clampedModelDepthBias(curve: ZoomCurveInput): ImmersiveMapZoomCu
 }
 
 /**
- * Where the 3D models of the map's buildings come from: one archive of
- * model tiles, read tile by tile as the camera moves.
+ * Where the 3D models of the map's buildings come from: tiles of models,
+ * read by address or from one archive, tile by tile as the camera moves.
+ * With neither address named the map draws no models.
  *
- * The archive is a PMTiles v3 file whose tiles hold models and not map data:
- * each tile carries every model whose origin lies in it, merged into one
- * mesh ready for the GPU, so a tile of models is one draw. It is requested
- * on its own, apart from the map's tiles: the models of the tiles in view
- * are loaded, each stands in for the map's own building once it is loaded,
- * and the models of the tiles left behind are released when the memory
- * budget is passed.
+ * A tile holds models and not map data: it carries every model whose origin
+ * lies in it, merged into one mesh ready for the GPU, so a tile of models is
+ * one draw. The tiles are requested on their own, apart from the map's
+ * tiles: the models of the tiles in view are loaded, each stands in for the
+ * building that names it (`BuildingTilesSettings`) once it is loaded, and
+ * the models of the tiles left behind are released when the memory budget is
+ * passed.
  *
- * The archive holds its models at up to three levels of detail, each in the
- * tiles of one zoom: the lightest in the zoom 14 tiles, the middle ones in
- * zoom 15, the models in full in zoom 16, deeper than the map's own tiles
- * go. The map shows one level at a time, by the camera zoom: the lightest from `minimumZoom`, the middle one
- * from `mediumDetailZoom`, the full one from `highDetailZoom`. Crossing a
- * zoom, the level on screen stays until the tiles of the next one are
- * loaded over the same ground, and is swapped for them in one frame. An
- * archive baked without a level shows the nearest one it has in its place,
- * so an archive of zoom 16 tiles alone shows them at every zoom.
+ * There are model tiles at zooms 13 to 16, lighter in the coarser ones. The
+ * models follow the map's rings, as the buildings do: ground the map shows
+ * in tiles of a zoom shows the models of the model tiles of that zoom, or of
+ * a coarser one far from the camera (`distanceZoomDrop`), so they get lighter toward the horizon and end where the rings pass zoom 13.
+ * A camera closer than zoom 16 sees the zoom 16 tiles. No zoom shows
+ * another's tiles: where a zoom has no tile there are no models at that
+ * zoom. While a tile is on its way, the models that stood on its ground
+ * stay.
  */
 export interface ModelArchiveSettings {
   /**
-   * The archive, over HTTP(S) range requests. A query string is sent as
-   * written, so a key can live there. The hosted archive in the day's file
-   * (`ImmersiveMapTilesService.modelArchiveURL`), as in every engine. Null
-   * draws no models.
+   * The tiles by address: a URL over HTTP(S) with `{z}`, `{x}` and `{y}` in
+   * it, in the XYZ scheme, asked for at zooms 13 to 16. Null, for none. Read
+   * unless `archiveURL` names an archive. HTTP 204 is a tile with no models.
+   * A tile may change under its address, and its ETag changes with it. A
+   * query string is sent as written, so a key can live there. The hosted
+   * tiles in the day's file (`ImmersiveMapTilesService.modelTileURLTemplate`).
+   */
+  readonly tileURLTemplate: string | null;
+  /**
+   * The tiles as one PMTiles v3 archive, over HTTP(S) range requests, in
+   * place of tiles by address. A query string is sent as written, so a key
+   * can live there. Null, for none, as in the day's file.
    */
   readonly archiveURL: string | null;
-  /** HTTP header fields added to every archive request, for credentials that travel as headers. */
+  /**
+   * HTTP header fields added to every request, for a tile by address or for
+   * the archive, for credentials that travel as headers. Other headers apply
+   * live: the tiles are asked for again by them, the ones drawn staying until
+   * their new contents are in (`ImmersiveMap.refreshModelTiles`).
+   */
   readonly requestHeaders: Readonly<Record<string, string>>;
   /**
    * The GPU memory the loaded model tiles may hold. The tiles in view stay
@@ -65,48 +78,43 @@ export interface ModelArchiveSettings {
    * kilometres away as if it were a hundred metres closer. Its place on the
    * screen does not change, only what it covers and is covered by.
    *
-   * It puts a model over the map's own building it stands in for where the
-   * map could not leave that building out, as in the map tiles whose
-   * buildings are merged into groups: the building reaches a little out of
-   * the model, by less than the bias takes the model forward. A building
-   * standing well in front of the model is nearer than that and still covers
-   * it. The cost of a larger share is a model showing over a neighbour that
-   * stands right before it, a tree in front of a wall among them. Zero draws
-   * a model where it stands. The day's file has 0.05 at zoom 14, the models'
-   * zoom, falling to 0.01 by zoom 15.5, where the tiles carry every building
-   * apart and the map leaves the ones the models stand in for out. Every stop is kept within
+   * The building a model stands in for is not drawn while the model is
+   * (`BuildingTilesSettings`), so the day's file has zero: a model is drawn
+   * where it stands. A share above zero puts a model over a building that
+   * names no model and reaches a little into it. A building standing well in
+   * front of the model still covers it. The cost of a larger share is a model
+   * showing over a neighbour that stands right before it, a tree in front of
+   * a wall among them. Every stop is kept within
    * 0...`maximumModelDepthBias`. Applies live.
    */
   readonly depthBias: ImmersiveMapZoomCurve;
   /**
-   * The camera zoom the models draw from, at the lightest level of detail.
-   * Below it they are not drawn and stand in for no building, and reaching
-   * it they rise out of the ground (`ExtrusionSettings.riseSeconds`). A
-   * level shows where the map draws tiles of the level's zoom or deeper,
-   * and the lightest is in the zoom 14 tiles, so a zoom below that draws
-   * none whatever this says. 14 in the day's file. Applies live.
+   * The camera zoom the models draw from. Below it they are not drawn and
+   * stand in for no building, and reaching it they rise out of the ground
+   * (`ExtrusionSettings.riseSeconds`). There are no model tiles under zoom
+   * 13. 13 in the day's file, the buildings' zoom. Applies live.
    */
   readonly minimumZoom: number;
   /**
-   * The camera zoom the middle level of detail shows from. Raise it to keep
-   * the lightest models longer on a device short of memory, lower it to
-   * bring the detail in earlier. A value at or under `minimumZoom` never
-   * shows the lightest level. 15 in the day's file. Applies live.
+   * How many zooms coarser the models' tiles are for each doubling of their
+   * distance from the camera's eye, counted from the camera's zoom at the
+   * point it looks at. 1, as in the day's file, keeps the detail the same
+   * size on the screen. More drops it sooner, where far models shimmer or
+   * cost too much, less keeps it farther, and 0 leaves the zooms of the map's
+   * rings. No tile is finer than the rings', and the coarsest is zoom 13.
+   * Kept within 0...8. Applies live.
    */
-  readonly mediumDetailZoom: number;
-  /**
-   * The camera zoom the models show in full from. A value at or under
-   * `mediumDetailZoom` never shows the middle level. 16 in the day's file.
-   * Applies live.
-   */
-  readonly highDetailZoom: number;
-  /**
-   * How far back under a level's zoom the camera goes before the level
-   * before it returns, in zoom levels. A camera resting on a level's zoom
-   * would otherwise swap the two levels with every small move. Zero swaps
-   * at the zoom itself, both ways. 0.15 in the day's file. Applies live.
-   */
-  readonly detailSwitchMargin: number;
+  readonly distanceZoomDrop: number;
+}
+
+/** Whether the settings name a source of models, by address or an archive. */
+export function hasModelTiles(settings: ModelArchiveSettings): boolean {
+  return settings.archiveURL !== null || settings.tileURLTemplate !== null;
+}
+
+/** The zooms a doubling of the distance takes, within the settings' range. */
+export function clampedDistanceZoomDrop(value: number): number {
+  return Math.min(Math.max(value, 0), 8);
 }
 
 /** `base` with the fields given set in place, the depth bias kept within its range. */
@@ -114,7 +122,7 @@ export function withModelArchiveOptions(
   base: ModelArchiveSettings,
   options: Options<ModelArchiveSettings, "depthBias">,
 ): ModelArchiveSettings {
-  return deepFreeze(mergeOptions(base, options, { depthBias: clampedModelDepthBias }));
+  return deepFreeze(mergeOptions(base, options.distanceZoomDrop === undefined ? options : { ...options, distanceZoomDrop: clampedDistanceZoomDrop(options.distanceZoomDrop) }, { depthBias: clampedModelDepthBias }));
 }
 
 /** The bias at a camera zoom, within its range. */

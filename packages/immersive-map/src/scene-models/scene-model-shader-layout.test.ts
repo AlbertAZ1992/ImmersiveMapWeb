@@ -11,7 +11,8 @@ import { describe, expect, test } from "vitest";
 import { DRAW_RECORD_BYTES } from "../render/core/draw-parameters.ts";
 import { TileSourceStencilPriority } from "../tile/drawers/depth-rank.ts";
 import { SceneModelVertexLayout as AssetVertexLayout } from "./asset/scene-model-asset-data.ts";
-import { MODEL_TILE_VERTEX_STRIDE, SCENE_MODEL_DRAW_BYTES, SceneModelVertexLayout } from "./pipelines/model-pipelines.ts";
+import { ModelTileLightingUniform } from "./model-tiles/lighting/model-tile-lighting-uniform.ts";
+import { COMPACT_MODEL_TILE_VERTEX_STRIDE, MODEL_TILE_VERTEX_STRIDE, SCENE_MODEL_DRAW_BYTES, SceneModelVertexLayout } from "./pipelines/model-pipelines.ts";
 import modelTileSource from "./shaders/model-tile.wgsl?raw";
 import sceneModelSource from "./shaders/scene-model.wgsl?raw";
 
@@ -33,6 +34,12 @@ describe("the models' GPU contracts", () => {
     expect(64 + 4 * 4).toBe(DRAW_RECORD_BYTES);
   });
 
+  test("the model tiles' lighting is the walls' vector and one a code", () => {
+    expect(structFields(modelTileSource, "ModelTileLighting")).toEqual(["wall: vec4f", "lights: array<vec4f, 24>"]);
+    expect(16 * 25).toBe(ModelTileLightingUniform.byteLength);
+    expect(modelTileSource).toContain("@group(3) @binding(0) var<uniform> modelTileLighting: ModelTileLighting;");
+  });
+
   test("a scene model draw is a matrix, the ground plane, the base colour and padding", () => {
     expect(structFields(sceneModelSource, "SceneModelDraw")).toEqual(["model: mat4x4f", "groundSurface: vec4f", "groundUp: vec4f", "baseColor: vec4f", "padding: vec4f"]);
     expect(64 + 4 * 16).toBe(SCENE_MODEL_DRAW_BYTES);
@@ -47,12 +54,13 @@ describe("the models' GPU contracts", () => {
 
   test("a model tile vertex is the format's 16 bytes", () => {
     expect(MODEL_TILE_VERTEX_STRIDE).toBe(16);
+    expect(COMPACT_MODEL_TILE_VERTEX_STRIDE, "version 7").toBe(20);
   });
 
   test("the ground hole bit sits outside every other stencil use", () => {
     const bit = TileSourceStencilPriority.groundHoleBit;
     expect(bit & TileSourceStencilPriority.priorityMask).toBe(0);
-    expect(bit & TileSourceStencilPriority.surfaceMaskBit).toBe(0);
+    expect(bit & TileSourceStencilPriority.coveredMask).toBe(0);
     expect(bit.toString(2).replace(/0/g, "").length).toBe(1);
     // The stencil is eight bits.
     expect(bit).toBeLessThanOrEqual(0xff);

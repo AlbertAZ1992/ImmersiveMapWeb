@@ -13,9 +13,8 @@
  * - `lines`: the ground's ribbons, the sphere-era roads and the bridge
  *   overlay, blended, tested only, with the line fields.
  * - `roadOpaque` / `roadBlended`: the road ribbons, the rank written under a
- *   strict test, unblended or blended.
- * - `roadEdgeLines`: the roads' one-pixel edge lines, line primitives,
- *   blended at a share of the alpha, tested only.
+ *   strict test, unblended or blended. A blended road on the plane writes
+ *   the plane's depth at its pixel, told from the pixel alone.
  *
  * Every non-owning pass reads the surface mask bit too, so nothing lying on
  * the ground paints over a building or a model.
@@ -26,9 +25,7 @@
  * shadow map at the raised point. Over a relief the ground writes its real
  * depth, and what lies on it (the lines, the roads, the bridges) draws with
  * a slope-scaled depth bias toward the eye, which keeps it over the ground
- * where its triangles sample the terrain apart from the ground's. A line
- * primitive takes no depth bias in WebGPU: the roads' edge lines are pulled
- * toward the eye in the vertex stage instead (`kTileReliefLineDepthPull`).
+ * where its triangles sample the terrain apart from the ground's.
  * Every class shares one layout, the relief's group included, so a draw on
  * the plane binds the relief's empty group (`GroundReliefGpu.bindEmpty`).
  */
@@ -44,7 +41,7 @@ import { groundReliefBindGroupLayout } from "../relief/frame/ground-relief-gpu.t
 import { stageEntry } from "../../render/core/stage-constants.ts";
 import { TILE_PALETTE_COLOR_BYTES } from "../palette/tile-palette-layout.ts";
 
-export type FlatTileClass = "opaqueFills" | "fills" | "lines" | "roadOpaque" | "roadBlended" | "roadEdgeLines";
+export type FlatTileClass = "opaqueFills" | "fills" | "lines" | "roadOpaque" | "roadBlended";
 
 /** The tile vertex (the Swift `TileVertexIn`), 16 bytes. */
 export const TILE_VERTEX_STRIDE = 16;
@@ -78,8 +75,8 @@ export function flatTileDepthStencil(format: GPUTextureFormat, tileClass: FlatTi
   const opaque = tileClass === "opaqueFills";
   // Over a relief what lies on the ground keeps over it by a bias that
   // scales with the slope (the Swift `setDepthBias(-1, slopeScale: -1)`).
-  const biased = relief && !opaque && tileClass !== "roadEdgeLines";
-  const readMask = opaque ? TileSourceStencilPriority.priorityMask : TileSourceStencilPriority.priorityMask | TileSourceStencilPriority.surfaceMaskBit;
+  const biased = relief && !opaque;
+  const readMask = opaque ? TileSourceStencilPriority.priorityMask : TileSourceStencilPriority.priorityMask | TileSourceStencilPriority.coveredMask;
   const writesRank = tileClass === "opaqueFills" || tileClass === "roadOpaque" || tileClass === "roadBlended";
   return {
     format,
@@ -92,9 +89,6 @@ export function flatTileDepthStencil(format: GPUTextureFormat, tileClass: FlatTi
     ...(biased ? { depthBias: -1, depthBiasSlopeScale: -1 } : {}),
   };
 }
-
-/** How far the relief's line primitives are pulled toward the eye in place of a depth bias, a share of the clip w (`kTileReliefLineDepthPull`). */
-export const TILE_RELIEF_LINE_DEPTH_PULL = 2e-6;
 
 export interface TilePipelineContext {
   device: GPUDevice;
@@ -151,12 +145,16 @@ export class FlatTilePipelines {
     this.pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.drawLayout, this.stylesLayout, this.reliefLayout] });
   }
 
-  /** A class's pipeline, its relief variant with `relief`. */
-  pipeline(tileClass: FlatTileClass, relief = false): GPURenderPipeline {
-    const key = `${tileClass}${relief ? " relief" : ""}`;
+  /**
+   * A class's pipeline, its relief variant with `relief`. `hidesRoads` is
+   * the roads' variant that draws no road in the cells its draw names
+   * (`hiddenRoadCells`), built when a frame first draws road tiles.
+   */
+  pipeline(tileClass: FlatTileClass, relief = false, hidesRoads = false): GPURenderPipeline {
+    const key = `${tileClass}${relief ? " relief" : ""}${hidesRoads ? " hidden" : ""}`;
     let pipeline = this.pipelines.get(key);
     if (!pipeline) {
-      pipeline = this.context.device.createRenderPipeline(this.descriptor(tileClass, relief));
+      pipeline = this.context.device.createRenderPipeline(this.descriptor(tileClass, relief, hidesRoads));
       this.pipelines.set(key, pipeline);
     }
     return pipeline;
@@ -164,43 +162,48 @@ export class FlatTilePipelines {
 
   /** Builds every class up front, so no frame stalls on a compile. `relief` builds the relief variants too. */
   async prewarm(relief = false): Promise<void> {
-    const classes: FlatTileClass[] = ["opaqueFills", "fills", "lines", "roadOpaque", "roadBlended", "roadEdgeLines"];
+    const classes: FlatTileClass[] = ["opaqueFills", "fills", "lines", "roadOpaque", "roadBlended"];
     const variants = relief ? [false, true] : [false];
     await Promise.all(
       classes.flatMap((c) =>
         variants.map(async (r) => {
           const key = `${c}${r ? " relief" : ""}`;
-          if (!this.pipelines.has(key)) this.pipelines.set(key, await this.context.device.createRenderPipelineAsync(this.descriptor(c, r)));
+          if (!this.pipelines.has(key)) this.pipelines.set(key, await this.context.device.createRenderPipelineAsync(this.descriptor(c, r, false)));
         }),
       ),
     );
   }
 
-  private descriptor(tileClass: FlatTileClass, relief: boolean): GPURenderPipelineDescriptor {
+  private descriptor(tileClass: FlatTileClass, relief: boolean, hidesRoads: boolean): GPURenderPipelineDescriptor {
     const { device, colorFormat, depthStencilFormat, sampleCount } = this.context;
     const code = [shading, groundFog, shadowLibrary, groundShadowReceiver, relief_, tile].join("\n");
     this.module ??= device.createShaderModule({ label: "tile", code });
     const module = this.module;
-    const road = tileClass === "roadOpaque" || tileClass === "roadBlended" || tileClass === "roadEdgeLines";
+    const road = tileClass === "roadOpaque" || tileClass === "roadBlended";
     const constants: Record<string, number> = {
       kTileLineFields: tileClass === "opaqueFills" || tileClass === "fills" ? 0 : 1,
       kTileRoadRibbons: road ? 1 : 0,
-      kTileRoadBlended: tileClass === "roadBlended" || tileClass === "roadEdgeLines" ? 1 : 0,
+      kTileRoadBlended: tileClass === "roadBlended" ? 1 : 0,
+      kTileRoadsHidden: road && hidesRoads ? 1 : 0,
       kTileGroundRelief: relief ? 1 : 0,
-      kTileReliefLineDepthPull: relief && tileClass === "roadEdgeLines" ? TILE_RELIEF_LINE_DEPTH_PULL : 0,
     };
     const blended = tileClass !== "opaqueFills" && tileClass !== "roadOpaque";
+    // A blended road on the plane writes the plane's depth at its pixel
+    // (tile.wgsl, `tileRoadBlendedFragment`), so two fragments of one rank
+    // carry one depth and a pixel takes one of them. On the relief the
+    // ground is no plane, and the road keeps its triangle's depth.
+    const roadOnPlane = tileClass === "roadBlended" && !relief;
     return {
-      label: `tile ${tileClass}${relief ? " relief" : ""}`,
+      label: `tile ${tileClass}${relief ? " relief" : ""}${hidesRoads ? " hidden" : ""}`,
       layout: this.pipelineLayout,
       vertex: { module, ...stageEntry(code, "tileVertex", constants), buffers: [tileVertexLayout] },
       fragment: {
         module,
-        ...stageEntry(code, road ? "tileRoadFragment" : "tileFragment", constants),
+        ...stageEntry(code, roadOnPlane ? "tileRoadBlendedFragment" : road ? "tileRoadFragment" : "tileFragment", constants),
         targets: [{ format: colorFormat, ...(blended ? { blend: tileBlend } : {}) }],
       },
-      primitive: tileClass === "roadEdgeLines" ? { topology: "line-list" } : { topology: "triangle-list", frontFace: "ccw", cullMode: "back" },
-      depthStencil: flatTileDepthStencil(depthStencilFormat, tileClass === "roadEdgeLines" ? "roadEdgeLines" : tileClass, relief),
+      primitive: { topology: "triangle-list", frontFace: "ccw", cullMode: "back" },
+      depthStencil: flatTileDepthStencil(depthStencilFormat, tileClass, relief),
       multisample: { count: sampleCount },
     };
   }

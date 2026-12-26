@@ -1,0 +1,133 @@
+// Copyright (c) 2025-2026 Artem Bobkin.
+// SPDX-License-Identifier: MIT
+
+/**
+ * Where road tiles come from, the main thread's side of the road tile
+ * worker (`road-tile-worker.ts`): a tile is requested apart from the map's
+ * own tiles and from the models', by a worker of its own with its own
+ * client and its own disk cache. What comes back is the tile decoded and
+ * checked, ready for the GPU, `unchanged` for a tile held that is still the
+ * source's, `missing` for a tile the source does not hold, or `zoomMissing`
+ * for a tile of a zoom the source holds none of. A failure is a
+ * `VersionedTileLoadFailure`.
+ */
+
+import type { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
+import { hasRoadTiles } from "../configuration/road-archive-settings.ts";
+import { type HeldVersionedTile, versionedTileSourceIdentity } from "../tile/loading/versioned/versioned-tile-source.ts";
+import { VersionedTileLoadFailure } from "../tile/loading/versioned/versioned-tile-store.ts";
+import type { Tile } from "../tile/tile.ts";
+import { workerFailure } from "../worker/worker-failure.ts";
+import type { DecodedRoadTile, FromRoadTileWorker, RoadTileWorkerConfig, ToRoadTileWorker } from "./road-tile-worker-protocol.ts";
+
+type Answer = { readonly kind: "tile"; readonly tile: DecodedRoadTile; readonly isConfirmed: boolean } | { readonly kind: "unchanged" } | { readonly kind: "missing" } | { readonly kind: "zoomMissing" };
+
+/**
+ * What the worker reads the settings' road tiles by, the archive before the
+ * addresses, `undefined` for a map without a source of them or with the
+ * roads turned off: no worker is started and nothing is asked for. A
+ * relative URL is resolved against `page`.
+ */
+export function roadTileWorkerConfig(settings: ImmersiveMapSettings, page: string): RoadTileWorkerConfig | undefined {
+  const roads = settings.data.roadArchive;
+  if (!hasRoadTiles(roads)) return undefined;
+  const { archiveURL, tileURLTemplate, requestHeaders, diskCacheSizeInBytes } = roads;
+  const named = archiveURL ?? tileURLTemplate;
+  if (named === null) return undefined;
+  const { cache } = settings.tiles;
+  const url = new URL(named, page).href;
+  return {
+    // An address is resolved once its tile is written in: a resolved template has its braces encoded.
+    source: archiveURL !== null ? { archiveURL: url } : { addresses: { template: named, base: page, maximumZoom: Infinity } },
+    requestHeaders: { ...requestHeaders },
+    identity: versionedTileSourceIdentity(url, requestHeaders),
+    diskCacheSizeInBytes: cache.preparedTileCacheEnabled ? diskCacheSizeInBytes : 0,
+    clearsDiskCache: cache.clearDiskCachesOnLaunch,
+  };
+}
+
+/** Names what the road tiles come from and how they are kept, the headers aside: another value of it is another source, whose store starts over. */
+export function roadTileSourceKey(config: RoadTileWorkerConfig | undefined): string {
+  if (config === undefined) return "";
+  const { requestHeaders: _headers, identity: _identity, ...source } = config;
+  return JSON.stringify(source);
+}
+
+export class RoadTileSource {
+  private readonly worker: Worker;
+  private readonly pending = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>();
+  private nextId = 1;
+  private failure: Error | undefined;
+  private destroyed = false;
+
+  constructor(config: RoadTileWorkerConfig) {
+    this.worker = new Worker(new URL("./road-tile-worker.ts", import.meta.url), { type: "module", name: "road-tiles" });
+    this.worker.addEventListener("message", (event: MessageEvent<FromRoadTileWorker>) => this.receive(event.data));
+    this.worker.addEventListener("error", (event) => this.fail(workerFailure("road tile worker", event)));
+    this.post({ type: "init", config });
+  }
+
+  /** The loads from here on ask the source again, by the headers of `config`, which is of the same source (`roadTileSourceKey`). */
+  refresh(config: RoadTileWorkerConfig): void {
+    this.post({ type: "refresh", config });
+  }
+
+  /** The tile decoded, `unchanged` for one `held`, `missing`, or `zoomMissing` for a zoom the source holds no tiles of. Rejects with a `VersionedTileLoadFailure`. */
+  load(tile: Tile, held?: HeldVersionedTile): Promise<Answer> {
+    if (this.failure !== undefined) return Promise.reject(new VersionedTileLoadFailure("unavailable", this.failure.message));
+    const id = this.nextId++;
+    return new Promise<Answer>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.post({ type: "load", id, tile, held });
+    });
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.worker.terminate();
+    this.fail(new Error("the road tile source was destroyed"));
+  }
+
+  private post(message: ToRoadTileWorker): void {
+    this.worker.postMessage(message);
+  }
+
+  private receive(message: FromRoadTileWorker): void {
+    switch (message.type) {
+      case "ready":
+        return;
+      case "init-error":
+        this.fail(new Error(`the road tile worker could not start: ${message.message}`));
+        return;
+      case "tile":
+        this.settle(message.id)?.resolve({ kind: "tile", tile: message.tile, isConfirmed: message.isConfirmed });
+        return;
+      case "unchanged":
+        this.settle(message.id)?.resolve({ kind: "unchanged" });
+        return;
+      case "missing":
+        this.settle(message.id)?.resolve({ kind: "missing" });
+        return;
+      case "zoom-missing":
+        this.settle(message.id)?.resolve({ kind: "zoomMissing" });
+        return;
+      case "failed":
+        this.settle(message.id)?.reject(new VersionedTileLoadFailure(message.kind, message.reason, message.retryAfter));
+        return;
+    }
+  }
+
+  private settle(id: number): { resolve: (answer: Answer) => void; reject: (error: Error) => void } | undefined {
+    const entry = this.pending.get(id);
+    this.pending.delete(id);
+    return entry;
+  }
+
+  /** Every load on its way fails, and every later one at once. */
+  private fail(error: Error): void {
+    this.failure = error;
+    for (const entry of this.pending.values()) entry.reject(new VersionedTileLoadFailure("unavailable", error.message));
+    this.pending.clear();
+  }
+}

@@ -5,6 +5,7 @@
 
 export * from "./attribution-settings.ts";
 export * from "./attribution.ts";
+export * from "./building-tiles-settings.ts";
 export * from "./byte-count.ts";
 export * from "./camera-settings.ts";
 export * from "./color.ts";
@@ -14,6 +15,9 @@ export * from "./frame-format.ts";
 export * from "./immersive-map-settings.ts";
 export * from "./label-settings.ts";
 export * from "./model-archive-settings.ts";
+export * from "./road-archive-settings.ts";
+export * from "./road-archive-settings.ts";
+export * from "./model-lighting-settings.ts";
 export * from "./pin-settings.ts";
 export * from "./pin-shape.ts";
 export * from "./presentation-settings.ts";

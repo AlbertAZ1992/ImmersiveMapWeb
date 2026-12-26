@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { Vector3 } from "./color.ts";
+import type { ModelLightingSettings } from "./model-lighting-settings.ts";
 import { zoomCurve, zoomCurveValue } from "./zoom-curve.ts";
 import type { ImmersiveMapZoomCurve, RgbaCurve, RgbCurve, ZoomCurveInput } from "./zoom-curve.ts";
 
@@ -56,9 +57,9 @@ export interface ShadowSettings {
   readonly isEnabled: boolean;
   /**
    * How dark the shadows are, 0 to 1, by the camera zoom: nothing up to zoom
-   * 14, the buildings' zoom (`ExtrusionSettings.buildingsMinimumZoom`), and
-   * 0.22 from zoom 15 on in the day's file, rising smoothly between the two stops
-   * so the shadows never appear at one frame. Where the curve is zero no
+   * 12.5 and 0.22 from zoom 13 on, the buildings' first
+   * (`ExtrusionSettings.buildingsMinimumZoom`), in the day's file, rising
+   * smoothly between the two stops so the shadows never appear at one frame. Where the curve is zero no
    * shadow pass runs. From an overview the shadows of the mountains and the
    * buildings read as stains on the map, and the hillshade carries the
    * relief on its own. Put the first stop lower for a map that wants the
@@ -269,41 +270,54 @@ export interface FogSettings {
   readonly horizonColor: RgbCurve;
 }
 
-/** When the extruded buildings and the models of a model archive stand up out of the flat map. */
+/** When the extruded buildings and the models of the model tiles stand up out of the flat map. */
 export interface ExtrusionSettings {
   /**
    * The camera zoom the extruded buildings draw from. Below it the map is
-   * flat, and reaching it they rise out of the ground. 14 in the day's file.
+   * flat, and reaching it they rise out of the ground. The buildings' tiles
+   * begin at zoom 13, so a zoom below that raises none sooner. 13 in the
+   * day's file.
    */
   readonly buildingsMinimumZoom: number;
   /**
    * How long a layer takes to rise out of the ground when the camera reaches
-   * its zoom, in seconds, 0.6 in the day's file. Zero stands it up at once. Leaving
+   * its zoom, in seconds, zero in the day's file: it stands up at once. Leaving
    * the zoom, the layer is gone at once. The extruded buildings grow from
-   * the ground to their height, the models of a model archive come up out of
+   * the ground to their height, the models of the model tiles come up out of
    * it whole, from `ModelArchiveSettings.minimumZoom`.
    */
   readonly riseSeconds: number;
+  /**
+   * How many zooms coarser the buildings' tiles are for each doubling of
+   * their distance from the camera's eye, counted from the camera's zoom at
+   * the point it looks at. 1, as in the day's file, keeps the detail the same
+   * size on the screen. More drops it sooner, where far buildings shimmer or
+   * cost too much, less keeps it farther, and 0 leaves the zooms of the map's
+   * rings. No tile is finer than the rings', and none is coarser than the
+   * zoom the buildings begin to stand at (`buildingsMinimumZoom`). Applies
+   * live.
+   */
+  readonly buildingsDistanceZoomDrop: number;
 }
 
 /**
  * The trees that stand on the woods and the parks of the flat map. Which
  * fills grow them, how far apart and how tall is the style's (`TreeStyles`
- * of the theme): this is when and how many. The trees draw from the tiles
- * the buildings draw from and rise out of the ground with them
- * (`ExtrusionSettings.riseSeconds`). Trees follow the displacement of
- * the ground beneath their trunks. Each lays a soft disc of
- * shadow on the ground under its crown, away from the sun, with the
- * darkening of `ShadowSettings` and none while the shadows are off. On in the
- * day's file.
+ * of the theme): this is when and how many. The trees come with the map's
+ * own tiles, stand on no ground a drawn building covers, and rise out of the
+ * ground as the buildings do (`ExtrusionSettings.riseSeconds`). They follow
+ * displacement of the ground at their trunks. Each
+ * lays its own shape on the ground away from the sun, with the darkening of
+ * `ShadowSettings` and none while the shadows are off. On in the day's
+ * file.
  */
 export interface TreeSettings {
   readonly isEnabled: boolean;
   /**
    * The camera zoom the trees draw from. Below it there are none. Read per
-   * frame: the tiles carry their trees from the buildings' zoom whatever this
-   * says. 14 in the day's file, the buildings' zoom, so the trees stand up with
-   * them.
+   * frame: the tiles carry their trees from the buildings' zoom on, never
+   * under zoom 14, whatever this says (`TreeCoveragePlanner`). 14 in the day's
+   * file.
    */
   readonly minimumZoom: number;
   /**
@@ -320,6 +334,12 @@ export interface TreeSettings {
    * model's first level), the far level below it. 16.5 in the day's file.
    */
   readonly nearDetailZoom: number;
+  /**
+   * The share of the view's height a tree has to stand to be drawn as its
+   * model: a tree that stands lower is a quad with the picture of its kind.
+   * 0 draws every tree as its model. 0 to 1.
+   */
+  readonly spriteScreenHeight: number;
   /**
    * The most trees a tile keeps, the first by priority, so a dense wood
    * never costs more than this many per tile. Part of the prepared tiles'
@@ -539,4 +559,6 @@ export interface SceneSettings {
   readonly facades?: "plain" | "day" | "dusk" | "night";
   /** The trees of the woods and the parks (`TreeSettings`). */
   readonly trees: TreeSettings;
+  /** How the models of the model tiles look in the evening and at night (`ModelLightingSettings`). */
+  readonly modelLighting: ModelLightingSettings;
 }

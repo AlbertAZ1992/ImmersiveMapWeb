@@ -1,4 +1,6 @@
-import type { ArenaSlot, ArenaSpan, TileArenaMeta } from "./tile-gpu.ts";
+import type { ArenaSpan } from "./tile-gpu.ts";
+import type { BuildingTileMeta } from "../../buildings/building-tile-format.ts";
+import { tileBuildingRanges } from "../tile-building-range.ts";
 
 const stride = 12;
 
@@ -9,11 +11,8 @@ export interface FacadeTable {
   readonly first: number;
 }
 
-export function facadeTable(meta: TileArenaMeta, slots: ArenaSlot[], bytes: number) {
-  const span = (kind: string) => meta.spans[slots.findIndex((slot) => slot.kind === kind)];
-  const vertices = span("extrudedVertices");
-  const indices = span("extrudedIndices");
-  const styles = span("extrudedStyles");
+export function facadeTable(meta: BuildingTileMeta, bytes: number) {
+  const [vertices, indices, styles] = meta.spans;
   const count = meta.buildingAnchors.length;
   if (!count || !vertices || !indices || !styles || !indices.indexWidth) return;
   if (vertices.byteCount !== vertices.elementCount * stride || count > vertices.elementCount) return;
@@ -50,7 +49,7 @@ function indexView(arena: ArrayBuffer, span: ArenaSpan) {
 export function writeFacades(
   output: ArrayBuffer,
   arena: ArrayBuffer,
-  meta: TileArenaMeta,
+  meta: BuildingTileMeta,
   layout: NonNullable<ReturnType<typeof facadeTable>>,
 ) {
   const { table, vertices, indices, styles } = layout;
@@ -70,16 +69,19 @@ export function writeFacades(
     if (field < records.length) records[field] = Math.max(records[field]!, signed[i + 2]! * 0.25);
   }
   const elements = indexView(arena, indices);
-  const ranges = meta.buildingRanges;
+  const ranges = meta.buildingRanges ?? [];
+  const lookup = tileBuildingRanges(ranges);
   for (let i = 0; i < ranges.length; i++) {
     const [id, start, count] = ranges[i]!;
     if (!count || start >= elements.length) continue;
     const ordinal = words[elements[start]! * (stride / 2) + 5];
     if (ordinal === undefined || ordinal >= records.length / 4) continue;
+    lookup.ordinals[i] = ordinal;
     // A single multipart feature may contain an entire neighbourhood.
     const grouped = ranges[i - 1]?.[0] === id || ranges[i + 1]?.[0] === id;
     const [x, y] = meta.buildingAnchors[ordinal]!;
     const key = grouped && !edges[ordinal] ? id + "/" + Math.round(x) + "/" + Math.round(y) : id;
     records[ordinal * 4 + 3] = stableSeed(key);
   }
+  return lookup;
 }

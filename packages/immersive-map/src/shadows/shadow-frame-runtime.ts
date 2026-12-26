@@ -36,7 +36,7 @@ export type ShadowCasterPlacement = ShadowCasterKeyPlacement;
 
 /** What the gate and the reuse read of the casters a frame draws. */
 export interface ShadowCasterFrame {
-  /** The building placements drawn this frame (`BuildingExtrusionSubsystem.drawnPlacements`). */
+  /** The building placements standing this frame (`BuildingExtrusionSubsystem.casters`). */
   readonly buildingPlacements: readonly ShadowCasterPlacement[];
   /**
    * What else moves the buildings' shadows (`BuildingExtrusionSubsystem.shadowRiseSignature`,
@@ -45,11 +45,11 @@ export interface ShadowCasterFrame {
    */
   readonly buildingRiseSignature: number;
   /**
-   * The model tiles that cast this frame (`SceneModelFrameState.staticShadowCasters`):
-   * they never move, so they join the buildings in the caster set, one key
-   * a tile and world copy.
+   * Names the shadows the models of the model tiles cast themselves this
+   * frame (`ModelTileRenderSubsystem.shadowCasterSignature`), 0 or missing
+   * for none: a change redraws the map.
    */
-  readonly modelCasters?: readonly ShadowCasterPlacement[] | undefined;
+  readonly modelTileCasterSignature?: number | undefined;
   /** The app's scene models cast this frame: they may move, so the map renders again every frame while one casts. */
   readonly hasMovingModelCasters?: boolean | undefined;
   /** The CPU camera matrix the mask unprojects its pixels by. */
@@ -73,6 +73,8 @@ export class ShadowFrameRuntime {
   private readonly maskStaging = new Float32Array(GroundShadowMaskUniformLayout.byteLength / 4);
   /** Which window may put a caster change off this frame: they alternate. */
   private parity = false;
+  /** Whether the last frame put a window's casters off to the next one, which has to come. */
+  private deferred = false;
   /** Whether the uniform holds the disabled one already. */
   private holdsDisabled = false;
 
@@ -107,13 +109,19 @@ export class ShadowFrameRuntime {
     return this.gated;
   }
 
+  /** Whether the last frame left a window's render to the next one: an idle map has to draw it. */
+  get isRenderDeferred(): boolean {
+    return this.deferred;
+  }
+
   /** The frame's shadow passes, after the subsystems' update. */
   plan(frame: ShadowCasterFrame): ShadowPassPlan {
-    const hasBuildingCasters = frame.buildingPlacements.length > 0;
-    const modelCasters = frame.modelCasters ?? [];
+    this.deferred = false;
+    const modelTileCasters = frame.modelTileCasterSignature ?? 0;
+    // The models' own shadows stand as the buildings' do: neither moves.
+    const hasBuildingCasters = frame.buildingPlacements.length > 0 || modelTileCasters !== 0;
     const hasMovingModelCasters = frame.hasMovingModelCasters === true;
-    const hasModelCasters = modelCasters.length > 0 || hasMovingModelCasters;
-    this.gated = ShadowPassGateResolver.resolve(this.resolved, { hasBuildingCasters, hasModelCasters, hasTerrainCasters: frame.terrain !== undefined });
+    this.gated = ShadowPassGateResolver.resolve(this.resolved, { hasBuildingCasters, hasModelCasters: hasMovingModelCasters, hasTerrainCasters: frame.terrain !== undefined });
     const state = this.gated;
     if (!state) {
       this.writeDisabled();
@@ -125,7 +133,7 @@ export class ShadowFrameRuntime {
     this.holdsDisabled = false;
 
     const textureIdentity = this.resources.ensureShadowMap(state.mapResolution);
-    const casterKeys = ShadowMapReuseController.casterKeys(modelCasters.length === 0 ? frame.buildingPlacements : [...frame.buildingPlacements, ...modelCasters]);
+    const casterKeys = ShadowMapReuseController.casterKeys(frame.buildingPlacements);
     const casterPasses: { layer: ShadowPassPlan["casterPasses"][number]["layer"]; view: GPUTextureView; keepsDepth: boolean }[] = [];
     const passPlans = new Map<ShadowCascadeSlot, ShadowCasterPassPlan>();
     // A window whose casters alone changed (a tile landing, the rise) may
@@ -137,12 +145,13 @@ export class ShadowFrameRuntime {
       const renders = this.reuse.planShadowRender({
         casterKeys,
         hasModelCasters: hasMovingModelCasters,
-        heightScales: [frame.buildingRiseSignature, 0],
+        heightScales: [frame.buildingRiseSignature, modelTileCasters],
         textureIdentity,
         slot,
         terrain: frame.terrain,
         mayDeferCasterChange: slot === mayDefer,
       });
+      this.deferred ||= this.reuse.isRenderDeferred(slot);
       if (!renders) continue;
       const passPlan = this.withRegion(slot, state, this.reuse.passPlan(slot));
       if (passPlan !== undefined) passPlans.set(slot, passPlan);

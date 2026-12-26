@@ -84,12 +84,14 @@ export interface ShadowCasterPlace {
  *
  * A window also goes stale when the terrain under it changes: a terrain
  * tile arriving or welded, the rise, the datum the ground is drawn from
- * (`GroundReliefShadowSignature`). The static model casters (the model
- * tiles) are keys of the caster set like the buildings' placements, and a
- * building tile with buildings left out for the models casts under a key of
- * its own (its working index buffer), so both join the set's changes. The
- * Swift window keeps them as fields of their own (`staticModelCasters`,
- * `hiddenBuildings`) and draws the whole map again on any change.
+ * (`GroundReliefShadowSignature`). The models of the model tiles cast by the
+ * buildings they stand in for, and the ones that stand in for none by shadow
+ * meshes of their own, which no key names: a change of those draws the whole
+ * slice again (the second of `heightScales`). A building tile with buildings
+ * left out for the models the app has hidden casts under a key of its own
+ * (its working index buffer), so it joins the set's changes. The Swift window
+ * keeps the hidden models as a field of its own and draws the whole map again
+ * on any change.
  */
 export class ShadowMapReuseController {
   /**
@@ -212,6 +214,7 @@ export class ShadowMapReuseController {
       fitGeneration: this.fitGenerations.get(window.slot) ?? 0,
       textureIdentity: window.textureIdentity,
       casterKeys: new Set(window.casterKeys),
+      hasModelCasters: window.hasModelCasters,
       heightScales: [window.heightScales[0], window.heightScales[1]],
       terrain: window.terrain,
       hole: window.slot === "far" ? this.farCasterHole() : undefined,
@@ -221,6 +224,7 @@ export class ShadowMapReuseController {
     const holeBroken = previous?.hole !== undefined && !this.holeServes(previous.hole);
     // Moving models re-render every frame. Otherwise any difference from
     // the rendered window does: a fresh fit, a recreated texture, the rise,
+    // moving models that were in it and are gone (their shadows go with them),
     // and any change of the caster set, an arrival (not in the map) as a
     // departure (its shadows may lie on ground whose buildings are gone).
     const needsRender = window.hasModelCasters || previous === undefined || holeBroken || !sameWindow(previous, next);
@@ -228,7 +232,7 @@ export class ShadowMapReuseController {
       this.casterRenderDeferred.delete(window.slot);
       return false;
     }
-    const onlyCasters = !window.hasModelCasters && !holeBroken && previous !== undefined && previous.fitGeneration === next.fitGeneration && previous.textureIdentity === next.textureIdentity;
+    const onlyCasters = !window.hasModelCasters && !holeBroken && previous !== undefined && !previous.hasModelCasters && previous.fitGeneration === next.fitGeneration && previous.textureIdentity === next.textureIdentity;
     if (window.mayDeferCasterChange === true && onlyCasters && !this.casterRenderDeferred.has(window.slot)) {
       this.casterRenderDeferred.add(window.slot);
       return false;
@@ -251,6 +255,11 @@ export class ShadowMapReuseController {
   redrawWhole(slot: ShadowCascadeSlot): void {
     const plan = this.passPlans.get(slot);
     if (plan !== undefined) this.passPlans.set(slot, { added: undefined, removed: [], hole: plan.hole });
+  }
+
+  /** Whether a window's render was put off to the next frame (`mayDeferCasterChange`). */
+  isRenderDeferred(slot: ShadowCascadeSlot): boolean {
+    return this.casterRenderDeferred.has(slot);
   }
 
   /** How a window's pass runs this frame: `undefined` unless `planShadowRender` planned it to render. */
@@ -374,6 +383,8 @@ interface RenderedWindow {
   readonly fitGeneration: number;
   readonly textureIdentity: number;
   readonly casterKeys: ReadonlySet<string>;
+  /** Moving models cast into the slice, which no key names. */
+  readonly hasModelCasters: boolean;
   readonly heightScales: readonly [number, number];
   readonly terrain: GroundReliefShadowSignature | undefined;
   /** The far window's caster hole the slice was drawn without, pan-anchored. */
@@ -382,7 +393,7 @@ interface RenderedWindow {
 
 /** Whether a window would draw the same slice: the hole moves with the camera every frame and is checked on its own (`holeServes`). */
 function sameWindow(a: RenderedWindow, b: RenderedWindow): boolean {
-  if (a.fitGeneration !== b.fitGeneration || a.textureIdentity !== b.textureIdentity) return false;
+  if (a.hasModelCasters !== b.hasModelCasters || a.fitGeneration !== b.fitGeneration || a.textureIdentity !== b.textureIdentity) return false;
   if (a.heightScales[0] !== b.heightScales[0] || a.heightScales[1] !== b.heightScales[1]) return false;
   if (!sameTerrain(a.terrain, b.terrain)) return false;
   if (a.casterKeys.size !== b.casterKeys.size) return false;

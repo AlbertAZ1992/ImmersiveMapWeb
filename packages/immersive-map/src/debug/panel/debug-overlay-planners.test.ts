@@ -132,14 +132,17 @@ describe("the smaller planners", () => {
     expect(contains(planner.smoothingHalfLifeRange, surroundings.smoothingHalfLife)).toBe(true);
   });
 
-  test("the labels' opacity and the models' depth bias", () => {
+  test("the labels' opacity, the models' depth bias and their darkness", () => {
     expect(DebugOverlayLabelOpacitySettingsPlanner.namesTitle(zoomCurve({ 2: 1, 6: 0.5 }), 4)).toBe("Names opacity 0.75");
     expect(DebugOverlayLabelOpacitySettingsPlanner.poisTitle(zoomCurve(1), 12)).toBe("POI opacity 1.00");
     const planner = DebugOverlayModelArchiveSettingsPlanner;
     expect(planner.depthBiasAxes.valueRange.upperBound).toBe(maximumModelDepthBias);
-    expect(planner.depthBiasTitle(daySettings.data.modelArchive.depthBias, 14)).toBe("Depth bias 0.050");
-    expect(planner.depthBias({ ...daySettings.data.modelArchive, archiveURL: null })).toBeUndefined();
+    expect(planner.depthBiasTitle(zoomCurve(0.05), 14)).toBe("Depth bias 0.050");
+    expect(planner.depthBias(daySettings.data.modelArchive)).toEqual(daySettings.data.modelArchive.depthBias);
+    expect(planner.depthBias(daySettings.modelArchive("/models.pmtiles").data.modelArchive)).toEqual(daySettings.data.modelArchive.depthBias);
+    expect(planner.depthBias(daySettings.modelArchive(null).data.modelArchive)).toBeUndefined();
     expect(planner.edited(zoomCurve(1))).toEqual(zoomCurve(maximumModelDepthBias));
+    expect(planner.darknessTitle(0.4)).toBe("Darkness 0.40");
   });
 
   test("the panel's number formats", () => {

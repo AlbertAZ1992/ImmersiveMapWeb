@@ -36,6 +36,9 @@ import { ImmersiveMapPinsController } from "../pins/immersive-map-pins-controlle
 import type { ImmersiveMapPinTapEvent } from "../pins/selection/pin-selection.ts";
 import { ImmersiveMapSceneModelsController } from "../scene-models/immersive-map-scene-models-controller.ts";
 import type { ImmersiveMapSceneModelTapEvent } from "../scene-models/immersive-map-scene-model-tap-event.ts";
+import { LocalTiles } from "../tile/loading/local-tiles.ts";
+import { HiddenModelTileModels } from "../scene-models/model-tiles/model-tile-hiding.ts";
+import { ModelTileDarkness } from "../scene-models/model-tiles/lighting/model-tile-darkness.ts";
 import type { ImmersiveMapSelectionController } from "../selection/immersive-map-selection.ts";
 import type { ImmersiveMapTileGridController } from "../tile-grid/immersive-map-tile-grid-controller.ts";
 import { TileArchiveDepths } from "../tile/loading/archive-depths.ts";
@@ -48,6 +51,8 @@ import { stylesPrepareAlike } from "../tile/palette/tile-palette.ts";
 import { resolveSettingsRebuild } from "./immersive-map-settings-rebuild.ts";
 import { LoadingIndicator } from "./loading-indicator.ts";
 import { showStyleFileFailure } from "./style-file-failure.ts";
+import { WebGPUUnavailableError } from "../render/core/gpu-context.ts";
+import { showWebGPUFailure } from "./webgpu-failure.ts";
 import { DeviceRecovery, type ImmersiveMapDeviceLostEvent } from "./device-recovery.ts";
 import type { FrameEvent, MapView } from "./immersive-map-view.ts";
 
@@ -62,6 +67,21 @@ export interface ImmersiveMapOptions extends ImmersiveMapRendererAppOptions {
   readonly debugPanel?: ImmersiveMapDebugPanel;
   /** The panel's zoom badge, as `ImmersiveMapSettings.debugPanel(_, { zoomBadge })` says, the settings' when left out. */
   readonly debugZoomBadge?: boolean;
+}
+
+/**
+ * How a refresh of the model tiles ended (`ImmersiveMap.refreshModelTiles`):
+ * `current` when every model tile in view is as the server has it, and
+ * `incomplete` when some could not be read and stay as they were.
+ */
+export type ImmersiveMapModelTilesRefreshOutcome = "current" | "incomplete";
+
+/** A tile the app gives the map itself (`ImmersiveMap.setLocalTiles`): its address, and its bytes decompressed, empty for a tile with nothing in it. */
+export interface ImmersiveMapLocalTile {
+  readonly z: number;
+  readonly x: number;
+  readonly y: number;
+  readonly bytes: Uint8Array<ArrayBuffer>;
 }
 
 /** A listener the map keeps and hands every renderer it builds. */
@@ -102,6 +122,11 @@ export class ImmersiveMap {
   private readonly sceneModelsController: ImmersiveMapSceneModelsController;
   private selectionController: ImmersiveMapSelectionController | null;
   private tileGridController: ImmersiveMapTileGridController | null;
+  /** The darkness the app set for the models, over the settings' and across every renderer. */
+  private readonly modelDarkness = new ModelTileDarkness(() => this.requestFrame());
+  /** The models of the model tiles the app hid, across every renderer. */
+  private readonly hiddenModels = new HiddenModelTileModels(() => this.requestFrame());
+  private readonly localTiles = { models: new LocalTiles(), buildings: new LocalTiles() };
   private attachedTourVideoRecorder: ImmersiveMapTourVideoRecorder | null = null;
   /** The settings the map runs by, the debug panel's drags on top and the archive's depth resolved (the Swift `cameraRuntime.currentSettings`). */
   private currentSettings: ImmersiveMapSettings;
@@ -131,11 +156,13 @@ export class ImmersiveMap {
    * which it does before any tile has loaded. The sky and the globe's shape
    * are on the screen then, the camera, the pins and the layers take
    * commands, and the tiles and the names arrive as they load (`ready`).
-   * Rejects when the map cannot draw at all: no WebGPU, a file of the
-   * package that did not load, or a style file that cannot be read (a
-   * `StyleFileError`). A map has no settings but its style file's, so with
-   * a file that cannot be read the container shows the error in the map's
-   * place.
+   * Rejects when the map cannot draw at all: no WebGPU (a
+   * `WebGPUUnavailableError`), a file of the package that did not load, or
+   * a style file that cannot be read (a `StyleFileError`). A map has no
+   * settings but its style file's, so with a file that cannot be read the
+   * container shows the error in the map's place. Without WebGPU the
+   * container tells the person that their browser cannot show the map
+   * (`ImmersiveMapOptions.webGPUFailureMessage`).
    */
   static async create(options: ImmersiveMapOptions): Promise<ImmersiveMap> {
     let settings: ImmersiveMapSettings;
@@ -153,6 +180,7 @@ export class ImmersiveMap {
       await map.buildRenderer(settings, options.camera === undefined ? null : undefined, false);
     } catch (error) {
       map.destroy();
+      if (error instanceof WebGPUUnavailableError && options.webGPUFailureMessage !== false) showWebGPUFailure(options.container, error);
       throw error;
     }
     return map;
@@ -213,6 +241,9 @@ export class ImmersiveMap {
       tourVideoRecorder: null,
       canvas: this.canvas,
       annotationsController: this.annotations,
+      darkness: this.modelDarkness,
+      hiddenModels: this.hiddenModels,
+      localTiles: this.localTiles,
       isRecreation,
       onArchiveDepthChange: (next) => this.applySettings(next),
       debugHooks: this.debug.frameHooks,
@@ -410,6 +441,171 @@ export class ImmersiveMap {
     return () => this.deviceRestoredListeners.delete(listener);
   }
 
+  // MARK: Darkness
+
+  /**
+   * How dark it is on the map, the number the models draw by: the app's
+   * (`setDarkness`), or the style's (`ModelLightingSettings.darkness`)
+   * while the app has set none.
+   */
+  get darkness(): number {
+    return this.modelDarkness.appDarkness ?? this.currentSettings.scene.modelLighting.darkness;
+  }
+
+  /** Whether the darkness is the app's (`setDarkness`) and not the style's. */
+  get isDarknessSetByApp(): boolean {
+    return this.modelDarkness.appDarkness !== undefined;
+  }
+
+  /**
+   * Sets how dark it is, one number from 0 for the day to 1 for the night,
+   * the evening about 0.4:
+   *
+   * ```ts
+   * map.setDarkness(0.4);      // the evening
+   * map.useStyleDarkness();    // back to the style file's
+   * ```
+   *
+   * The 3D models of the model tiles follow it: their walls darken evenly,
+   * and their windows and signs light up and go out at the thresholds of the
+   * style's table (`ModelLightingSettings`). The extruded buildings, the
+   * ground and the roads take the style's colours and do not, so an app that
+   * brings the night changes its style file as well.
+   *
+   * The app's darkness holds over the style's, through a change of the
+   * settings too, until `useStyleDarkness()`. It can be set on every frame:
+   * it is a uniform of the next frame, which the map draws by itself, and
+   * nothing is loaded or prepared again. A value outside `0...1` is held to
+   * it, and one that is not a finite number is refused, the darkness staying
+   * as it was. A still (`captureStill`) and a tour's video are drawn at the
+   * darkness the map has when they start.
+   */
+  setDarkness(darkness: number): void {
+    this.modelDarkness.setDarkness(darkness);
+  }
+
+  /** Gives the darkness back to the style file (`setDarkness`). */
+  useStyleDarkness(): void {
+    this.modelDarkness.useStyleDarkness();
+  }
+
+  // MARK: Model tiles
+
+  /** The ids of the models hidden (`setHiddenModelIDs`). */
+  get hiddenModelIDs(): ReadonlySet<string> {
+    return this.hiddenModels.modelIDs;
+  }
+
+  /**
+   * Leaves the models of `ids` out of the model tiles, their shadows too, and
+   * draws every other: the set takes the place of the last one, and an empty
+   * one brings every model back. The ids are the ones the model tiles carry
+   * (`way/123`), and they hold for every tile of every zoom, loaded or yet to
+   * load. It applies to the next frame and loads nothing.
+   *
+   * The building a hidden model stands in for stays left out while the
+   * model's tile draws, so the app can stand a model of its own there
+   * (`sceneModels`), and change to it at once:
+   *
+   * ```ts
+   * // The stand-in's file is loaded: it shows and the model goes in one frame.
+   * map.sceneModels.add(standIn);
+   * map.setHiddenModelIDs(["way/123"]);
+   * // The server has the new model in its tiles: one frame again.
+   * if ((await map.refreshModelTiles()) === "current") {
+   *   map.setHiddenModelIDs([]);
+   *   map.sceneModels.remove(standIn.id);
+   * }
+   * ```
+   *
+   * A scene model shows once its file is loaded, some frames after it is
+   * added. Added at a scale of zero it loads and draws nothing, and once a
+   * frame reports no mesh on its way (`FrameEvent.pendingSceneModelMeshes`)
+   * it can be added again at its own scale as above.
+   *
+   * The hidden models stay hidden through a change of the settings and a
+   * refresh of the tiles. A still (`captureStill`) leaves them out as well. A
+   * tour's video, which draws no scene models, draws them.
+   */
+  setHiddenModelIDs(ids: Iterable<string>): void {
+    this.hiddenModels.setModelIDs(ids);
+  }
+
+  /**
+   * Reads the model tiles again, for a server whose tiles may have changed.
+   * The tiles in view draw as they are until their new contents are on the
+   * GPU, and give way to them between two frames, with no rise out of the
+   * ground. Each is asked for by its ETag, so one that has not changed is an
+   * HTTP 304 and is not loaded again. One the server has no more goes. The
+   * tiles out of view are let go of and come back as the server has them.
+   *
+   * `requestHeaders` take the place of the settings' headers
+   * (`ModelArchiveSettings.requestHeaders`) from here on. Setting other
+   * headers in the settings refreshes the tiles as well, without a word of
+   * when it is done.
+   *
+   * Resolves once every model tile in view has its answer and the new ones
+   * have been drawn: `current`, or `incomplete` when a tile could not be read
+   * or the map was destroyed. A tile that could not be read stays and is
+   * asked for again after a pause, or at once by another call. A call during
+   * another refresh asks for the tiles once more, and both resolve together.
+   * A page in the background draws no frames, and the promise waits for them.
+   *
+   * What the app changes in the same task after the promise is one frame of
+   * the map. A model hidden by its id (`setHiddenModelIDs`) is hidden in the
+   * new tiles too, so showing it there and taking a stand-in away is that one
+   * change, whichever frames the tiles came in on.
+   */
+  async refreshModelTiles(options: { readonly requestHeaders?: Readonly<Record<string, string>> | undefined } = {}): Promise<ImmersiveMapModelTilesRefreshOutcome> {
+    const { requestHeaders } = options;
+    if (requestHeaders !== undefined) void this.setSettings((settings) => settings.modelArchiveSettings({ requestHeaders }));
+    for (;;) {
+      while (this.recreation !== null) await this.recreation;
+      const renderer = this.renderer;
+      if (this.destroyed || renderer === null) return "incomplete";
+      const outcome = await renderer.refreshModelTiles();
+      // Released: the renderer was built again meanwhile, or the settings name another source. The one there now is asked.
+      if (outcome !== "released") return outcome;
+    }
+  }
+
+  /**
+   * Draws tiles of the app's own in place of the ones the sources have at the
+   * same addresses: the model tiles' (`modelTileURLTemplate`) and the building
+   * tiles' (`buildingTiles`), of the same formats. For a page that puts a tile
+   * together itself and shows it before its server has it.
+   *
+   * The tiles given take the place of all those given before, and a layer left
+   * out has none. An address no longer given is the source's again. What is
+   * drawn at an address stays until its new tile is on the GPU, and no other
+   * tile is asked for. The tiles stay through a change of the settings and a
+   * refresh, and are not kept on disk. A map without a source of a layer draws
+   * none of that layer's.
+   *
+   * To go over to the server's own tiles without the old ones in between,
+   * have them read anew first:
+   *
+   * ```ts
+   * await map.setLocalTiles({ models: [{ z: 16, x, y, bytes }] });
+   * // The server has the tile now.
+   * await map.refreshModelTiles();
+   * await map.setLocalTiles({});
+   * ```
+   *
+   * Resolves as `refreshModelTiles` does, once the tiles in view are drawn.
+   */
+  async setLocalTiles(tiles: { readonly models?: Iterable<ImmersiveMapLocalTile> | undefined; readonly buildings?: Iterable<ImmersiveMapLocalTile> | undefined }): Promise<ImmersiveMapModelTilesRefreshOutcome> {
+    const changed = { models: this.localTiles.models.set(tiles.models ?? []), buildings: this.localTiles.buildings.set(tiles.buildings ?? []) };
+    if (changed.models.length === 0 && changed.buildings.length === 0) return "current";
+    for (;;) {
+      while (this.recreation !== null) await this.recreation;
+      const renderer = this.renderer;
+      if (this.destroyed || renderer === null) return "incomplete";
+      const outcome = await renderer.localTilesDidChange(changed);
+      if (outcome !== "released") return outcome;
+    }
+  }
+
   // MARK: Debug panel
 
   /**
@@ -537,7 +733,7 @@ export class ImmersiveMap {
   /**
    * The recorder whose tour exports draw this map (the Swift
    * `tourVideoRecorder(_:)` modifier): the export takes the map's settings,
-   * camera, pins, layers and annotations as they are when it starts, and
+   * camera, darkness, pins, layers and annotations as they are when it starts, and
    * renders offscreen while this map stays interactive. Null detaches it.
    */
   get tourVideoRecorder(): ImmersiveMapTourVideoRecorder | null {
@@ -549,7 +745,7 @@ export class ImmersiveMap {
     this.attachedTourVideoRecorder?.detachRuntime(this);
     this.attachedTourVideoRecorder = recorder;
     recorder?.attachRuntime(this, {
-      currentSettings: () => this.settings,
+      currentSettings: () => this.settings.modelLighting({ darkness: this.modelDarkness.appDarkness }),
       currentCameraPosition: () => this.renderer?.cameraPositionForRecreation() ?? null,
       currentPinsController: () => this.pins,
       currentLayersController: () => this.layers,
@@ -560,11 +756,11 @@ export class ImmersiveMap {
   /**
    * A still of this map, a PNG unless `options.type` says otherwise (the
    * Swift `ImmersiveMapStillRecorder` handed this map's settings, camera,
-   * pins and layers): rendered offscreen at the configuration's size and
+   * darkness, pins and layers): rendered offscreen at the configuration's size and
    * scale once the scene settled, while this map stays as it is. The camera
    * is this map's unless `options.camera` names another.
    */
-  async captureStill(options: Omit<ImmersiveMapStillCaptureOptions, "settings" | "pins" | "layers" | "sceneModels"> & ImmersiveMapStillEncoding = {}): Promise<Blob> {
+  async captureStill(options: Omit<ImmersiveMapStillCaptureOptions, "settings" | "pins" | "layers" | "sceneModels" | "hiddenModelIDs"> & ImmersiveMapStillEncoding = {}): Promise<Blob> {
     await this.recreation;
     const renderer = this.renderer;
     if (renderer === null) throw new Error("ImmersiveMap has no renderer to capture a still of.");

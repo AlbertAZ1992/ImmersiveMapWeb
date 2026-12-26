@@ -68,8 +68,10 @@ export interface FrameEvent {
   readonly pendingTerrainTiles: number;
   /** The layers of the app's data the frame draws whose meshes are not ready yet: their source being read or their mesh being built. */
   readonly pendingLayerMeshes: number;
-  /** The 3D models still on their way: the app's scene model meshes and the model archive's tiles (a capture waits for both). */
+  /** The 3D models still on their way: the app's scene model meshes and the model tiles (a capture waits for both). */
   readonly pendingSceneModelMeshes: number;
+  /** The building tiles the frame wants that are still on their way. */
+  readonly pendingBuildingTiles: number;
   /** The layers of the app's data the frame drew. */
   readonly drawnAppLayers: number;
   /** The tiles of the tile grid the frame drew, 0 without a grid. */
@@ -77,9 +79,11 @@ export interface FrameEvent {
   /** The globe-to-plane transition the frame was drawn at, 0 the globe and 1 the plane. */
   readonly transition: number;
   /**
-   * True while tiles, terrain or meshes are loading, while a tile worker
-   * replacement is outstanding, or while geometry is rising or zooming.
-   * Check `visibleTiles` too before accepting the first frame.
+   * Whether anything the frame wants is still on its way: map tiles, terrain,
+   * layer meshes, models or building tiles (the Swift `ImmersiveMapRenderedFrame.hasPendingWork`, a
+   * still capture's settle condition), plus tile worker swaps and animations. Zero visible
+   * tiles before the first request also reads as nothing pending, so check
+   * `visibleTiles` too.
    */
   readonly hasPendingWork: boolean;
 }
@@ -96,6 +100,7 @@ export interface FrameEventInputs {
   readonly pendingTerrainTiles?: number;
   readonly pendingLayerMeshes?: number;
   readonly pendingSceneModelMeshes?: number;
+  readonly pendingBuildingTiles?: number;
   readonly drawnAppLayers?: number;
   readonly drawnTileGridTiles?: number;
 }
@@ -112,6 +117,7 @@ export function makeFrameEvent(inputs: FrameEventInputs): FrameEvent {
     pendingTerrainTiles: inputs.pendingTerrainTiles ?? 0,
     pendingLayerMeshes: inputs.pendingLayerMeshes ?? 0,
     pendingSceneModelMeshes: inputs.pendingSceneModelMeshes ?? 0,
+    pendingBuildingTiles: inputs.pendingBuildingTiles ?? 0,
     drawnAppLayers: inputs.drawnAppLayers ?? 0,
     drawnTileGridTiles: inputs.drawnTileGridTiles ?? 0,
     transition: inputs.transition,
@@ -119,6 +125,7 @@ export function makeFrameEvent(inputs: FrameEventInputs): FrameEvent {
       || inputs.placement.requestedTilesCount > 0
       || (inputs.pendingTerrainTiles ?? 0) > 0
       || (inputs.pendingLayerMeshes ?? 0) > 0
-      || (inputs.pendingSceneModelMeshes ?? 0) > 0,
+      || (inputs.pendingSceneModelMeshes ?? 0) > 0
+      || (inputs.pendingBuildingTiles ?? 0) > 0,
   };
 }

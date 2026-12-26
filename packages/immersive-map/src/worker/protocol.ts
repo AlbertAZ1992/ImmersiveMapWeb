@@ -3,10 +3,12 @@
 
 /** Messages between the map's loader and its tile workers. */
 
+import type { BuildingTileAnswer, BuildingTileWorkerSource } from "../buildings/building-tile-loader.ts";
 import type { GroundReliefEncoding } from "../configuration/terrain-source.ts";
 import type { SystemGlyph, SystemGlyphPicture } from "../labels/glyphs/system-glyph.ts";
 import type { ArchiveFailure } from "../tile/loading/archive-client.ts";
 import type { DownloadFailure } from "../tile/loading/download-failure.ts";
+import type { LocalTile } from "../tile/loading/local-tiles.ts";
 import type { TileAddresses } from "../tile/loading/tile-address-client.ts";
 import type { TerrainLoadResult } from "../tile/relief/store/terrain-fetch.ts";
 import type { Tile } from "../tile/tile.ts";
@@ -63,6 +65,10 @@ export type ToWorker =
   | { type: "remove"; tile: Tile }
   /** A terrain tile at `url` (the template already filled in), decoded by `encoding`. `source` names its template for the console. */
   | { type: "terrain"; id: number; tile: Tile; url: string; encoding: GroundReliefEncoding; source: string }
+  /** Where the building tiles are read from now on, `undefined` for nowhere. */
+  | { type: "buildingSource"; source: BuildingTileWorkerSource | undefined }
+  /** `local` for a tile the app gave, parsed in place of the source's. */
+  | { type: "building"; id: number; tile: Tile; local?: LocalTile | undefined }
   /** The pictures of glyphs the atlas does not have yet, drawn by the worker's canvas. */
   | { type: "glyphs"; id: number; glyphs: SystemGlyph[] }
   | { type: "cancel"; id: number };
@@ -78,6 +84,7 @@ export type FromWorker =
   | { type: "download"; id: number; result: { ok: true; handle: number; etag: string | undefined; bytes: number } | { ok: false; failure: DownloadFailure } }
   | { type: "prepare"; id: number; prepared: PreparedTilePayload | undefined; timings: { parse: number } }
   | { type: "terrain"; id: number; result: TerrainLoadResult }
+  | { type: "building"; id: number; answer: BuildingTileAnswer }
   /** The pictures, in the order of the glyphs asked for. */
   | { type: "glyphs"; id: number; pictures: SystemGlyphPicture[] }
   | { type: "saved"; tile: Tile }

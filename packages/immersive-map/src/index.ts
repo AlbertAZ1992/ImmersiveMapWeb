@@ -5,12 +5,13 @@
 
 export { ImmersiveMap } from "./ui/immersive-map-host.ts";
 export type { ImmersiveMapDeviceLostEvent } from "./ui/device-recovery.ts";
-export type { ImmersiveMapOptions } from "./ui/immersive-map-host.ts";
+export { WebGPUUnavailableError } from "./render/core/gpu-context.ts";
+export type { ImmersiveMapLocalTile, ImmersiveMapModelTilesRefreshOutcome, ImmersiveMapOptions } from "./ui/immersive-map-host.ts";
 export type { TileLoadedEvent } from "./ui/immersive-map.ts";
 export type { ImmersiveMapDebugPanel } from "./ui/immersive-map-debug-panel.ts";
 export type { FrameEvent, ImmersiveMapCameraOption, MapView } from "./ui/immersive-map-view.ts";
 export { ImmersiveMapCameraController, ImmersiveMapCameraJumpOptions } from "./ui/camera/immersive-map-camera-controller.ts";
-export type { CameraCompletion } from "./ui/camera/immersive-map-camera-controller.ts";
+export type { CameraCompletion, ImmersiveMapViewPoint } from "./ui/camera/immersive-map-camera-controller.ts";
 export { ImmersiveMapCameraControlPanel } from "./ui/camera/immersive-map-camera-control-panel.ts";
 export type { ImmersiveMapCameraControlPanelOptions } from "./ui/camera/immersive-map-camera-control-panel.ts";
 export type { ImmersiveMapCameraSnapshot } from "./ui/camera/immersive-map-camera-snapshot.ts";
@@ -18,12 +19,13 @@ export { ImmersiveMapCameraTourController, ImmersiveMapCameraTourShot } from "./
 export type { CameraTourStartOptions } from "./ui/camera/immersive-map-camera-tour-controller.ts";
 export { ImmersiveMapStillRecorder } from "./export/immersive-map-still-recorder.ts";
 export type { ImmersiveMapStillCaptureOptions, ImmersiveMapStillEncoding } from "./export/immersive-map-still-recorder.ts";
+export type { ImmersiveMapRouteVideoExportOptions, ImmersiveMapRouteVideoFrame } from "./export/route-video.ts";
 export { ImmersiveMapTourVideoRecorder } from "./export/immersive-map-tour-video-recorder.ts";
 export type { ImmersiveMapTourVideoExportOptions, ImmersiveMapVideoExportPhase, ImmersiveMapVideoExportProgress } from "./export/immersive-map-tour-video-recorder.ts";
 export { ImmersiveMapStillCaptureError, ImmersiveMapVideoExportError } from "./export/immersive-map-export-errors.ts";
 export type { ImmersiveMapStillCaptureErrorCode, ImmersiveMapVideoExportErrorCode } from "./export/immersive-map-export-errors.ts";
 export { CameraFlightOptions, ImmersiveMapCameraPosition } from "./camera/immersive-map-camera-position.ts";
-export type { CameraFlightAltitudeStyle, CameraFlightRouteStyle } from "./camera/immersive-map-camera-position.ts";
+export type { CameraFlightAltitudeStyle, CameraFlightRouteStyle, CameraFlightWaypoint } from "./camera/immersive-map-camera-position.ts";
 export { ImmersiveMapCity } from "./geo/immersive-map-city.ts";
 export type { Tile } from "./tile/tile.ts";
 export { ImmersiveMapAnnotations } from "./annotations/immersive-map-annotations.ts";

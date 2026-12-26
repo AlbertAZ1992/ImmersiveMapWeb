@@ -19,8 +19,14 @@ import { deepEqual, deepFreeze, mergeOptions } from "./deep.ts";
 import type { DeepMutable, Options } from "./deep.ts";
 import { LabelLanguage } from "./label-settings.ts";
 import type { LabelSettings } from "./label-settings.ts";
-import { clampedModelDepthBias, withModelArchiveOptions } from "./model-archive-settings.ts";
+import { withBuildingTilesOptions, withBuildingTileSource } from "./building-tiles-settings.ts";
+import type { BuildingTilesSettings, ImmersiveMapBuildingTileSource } from "./building-tiles-settings.ts";
+import { clampedDistanceZoomDrop, clampedModelDepthBias, withModelArchiveOptions } from "./model-archive-settings.ts";
 import type { ModelArchiveSettings } from "./model-archive-settings.ts";
+import { withRoadArchiveOptions } from "./road-archive-settings.ts";
+import type { RoadArchiveSettings } from "./road-archive-settings.ts";
+import { clampedModelDarkness } from "./model-lighting-settings.ts";
+import type { ModelLightingSettings } from "./model-lighting-settings.ts";
 import type { PinSettings } from "./pin-settings.ts";
 import type { PresentationSettings } from "./presentation-settings.ts";
 import { atmosphereCurveFields, globeLightCurveFields, groundFogCurveFields, shadowCurveFields } from "./scene-settings.ts";
@@ -71,9 +77,10 @@ export interface ImmersiveMapSettingsData {
   /** The controls drawn over the map, see `ControlsSettings`. */
   readonly controls: ControlsSettings;
   /**
-   * The archive the map loads building models from by tile
-   * (`ModelArchiveSettings.archiveURL`, null for none, and then no models),
-   * and how the models load and draw. See `ModelArchiveSettings`.
+   * The tiles the map's building models come from, and how the models load
+   * and draw. The hosted tiles in the day's file
+   * (`ModelArchiveSettings.tileURLTemplate`). With no source named the map
+   * draws no models. See `ModelArchiveSettings`.
    */
   readonly modelArchive: ModelArchiveSettings;
   /**
@@ -82,6 +89,17 @@ export interface ImmersiveMapSettingsData {
    * See `TileGridSettings`.
    */
   readonly tileGrid: TileGridSettings;
+  /**
+   * The tiles the map's buildings come from at zoom 13 and deeper, and how
+   * they load. See `BuildingTilesSettings`.
+   */
+  readonly buildingTiles: BuildingTilesSettings;
+  /**
+   * The tiles the map's roads come from as meshes, with their markings, and
+   * how they load and draw. No source in the day's file: the map then draws
+   * its roads flat. See `RoadArchiveSettings`.
+   */
+  readonly roadArchive: RoadArchiveSettings;
 }
 
 /** The options of the ground relief's modifier (`ImmersiveMapSettings.groundRelief`). */
@@ -132,7 +150,9 @@ const curveField = (value: ZoomCurveInput) => zoomCurve(value);
 function normalized(data: ImmersiveMapSettingsData): ImmersiveMapSettingsData {
   const depthBias = clampedModelDepthBias(data.modelArchive.depthBias);
   const modelArchive = deepEqual(depthBias, data.modelArchive.depthBias) ? data.modelArchive : { ...data.modelArchive, depthBias };
-  return deepFreeze({ ...data, modelArchive });
+  const darkness = clampedModelDarkness(data.scene.modelLighting.darkness) ?? 0;
+  const scene = darkness === data.scene.modelLighting.darkness ? data.scene : { ...data.scene, modelLighting: { ...data.scene.modelLighting, darkness } };
+  return deepFreeze({ ...data, modelArchive, scene });
 }
 
 /** What a map is given to draw by: settings, or the bytes of the style file they are made of. */
@@ -162,15 +182,15 @@ export type ImmersiveMapSettingsSource = ImmersiveMapSettings | Uint8Array | Arr
  * sent to the workers as it is, `JSON.stringify(settings)` writes it, and
  * `ImmersiveMapSettings.from(data)` takes it back. The groups are read on
  * the data, and through getters of the same names on the settings, but for
- * the four whose names are modifiers too (`mapStyle`, `labels`, `viewReuse`,
- * `modelArchive`), which are read on `settings.data` alone.
+ * the five whose names are modifiers too (`mapStyle`, `labels`, `viewReuse`,
+ * `modelArchive`, `buildingTiles`), which are read on `settings.data` alone.
  */
 export class ImmersiveMapSettings {
   /**
    * The settings as plain data: what is sent to a worker (`postMessage(settings.data)`)
    * and written as JSON. The groups whose names are also modifiers
-   * (`mapStyle`, `labels`, `viewReuse`, `modelArchive`) are read here, the
-   * others also through the getters below.
+   * (`mapStyle`, `labels`, `viewReuse`, `modelArchive`, `buildingTiles`) are
+   * read here, the others also through the getters below.
    */
   readonly data: ImmersiveMapSettingsData;
 
@@ -466,13 +486,14 @@ export class ImmersiveMapSettings {
    * dragging in the bottom leading corner tilts the camera, dragging in the
    * bottom trailing one zooms. A zone not given here is left as configured.
    * A zone captures the drags that would otherwise pan the map
-   * there and nothing on screen announces it, so turn one off where the
-   * corner holds the app's own controls. Touch input only. Wheel and
-   * trackpad zoom are independent of these zones.
+   * there and nothing on screen announces it, so both are off in the day's
+   * file: turn one on only where the corner holds none of the app's own
+   * controls. Touch input only. Wheel and trackpad zoom are independent of
+   * these zones.
    *
    * ```ts
-   * settings.cameraControlZones({ pitch: false });              // zoom only
-   * settings.cameraControlZones({ pitch: false, zoom: false }); // neither
+   * settings.cameraControlZones({ pitch: true, zoom: true }); // both
+   * settings.cameraControlZones({ zoom: true });              // zoom only
    * ```
    */
   cameraControlZones(options: { readonly pitch?: boolean | undefined; readonly zoom?: boolean | undefined }): ImmersiveMapSettings {
@@ -634,49 +655,139 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * Points the map at an archive of model tiles, null for no models, keeping
-   * how the models load and draw as set (`modelArchiveSettings`), whichever
-   * order the two are written in. The hosted archive
-   * (`ImmersiveMapTilesService.modelArchiveURL`) in the day's file. The archive is
-   * one PMTiles v3 file whose tiles hold models ready for the GPU, at up to
-   * three levels of detail in its zoom 14, 15 and 16 tiles. It
-   * is read over HTTP range requests like the map's archive, and apart from
-   * it: the models of the tiles in view are requested as the camera moves,
-   * kept on disk once loaded, and released from memory when the camera has
-   * left them and the budget is passed. `headers` are added to every
-   * request.
+   * Points the map at model tiles by address, each at a URL of its own, such
+   * as `https://tiles.example.com/models/{z}/{x}/{y}.tile`: a URL with `{z}`,
+   * `{x}` and `{y}` in it, in the XYZ scheme. A relative one is resolved
+   * against the page. The query string is sent as written, so a key can live
+   * in the URL, and `headers` are added to every request. An HTTP 204 or 404
+   * is a tile with no models. A tile may change under its address: it is kept
+   * on disk with its ETag, which a later request sends back.
    *
-   * A model stands in for the map's own building: the building is drawn
-   * until its model is loaded, and left out from that frame on, so the map is
-   * never missing either. The models show on the flat map, wherever the map
-   * draws tiles of the zoom of the level of detail shown or deeper.
+   * The tiles take the place of an archive named before (`modelArchive`), and
+   * how the models load and draw stays as set (`modelArchiveSettings`),
+   * whichever order the two are written in. The hosted tiles come this way in
+   * the day's file (`ImmersiveMapTilesService.modelTileURLTemplate`).
+   *
+   * A tile holds models ready for the GPU, at zooms 13 to 16, lighter in the
+   * coarser ones. The models of the tiles in view are requested as the camera
+   * moves, apart from the map's own tiles, kept on disk once loaded, and
+   * released from memory when the camera has left them and the budget is
+   * passed.
+   *
+   * A model stands in for the building that names it (`buildingTiles`): the
+   * building is drawn until its model is loaded, and left out from that frame
+   * on, so the map is never missing either. Models of your own hide no
+   * building by themselves: name them in the `model` tag of building tiles
+   * of your own. The models show on the flat map, lighter toward the
+   * horizon.
    */
-  modelArchive(archiveURL: string | null, headers: Readonly<Record<string, string>> = {}): ImmersiveMapSettings {
-    return this.with({ modelArchive: { ...this.data.modelArchive, archiveURL, requestHeaders: headers } });
+  modelTileURLTemplate(template: string, headers: Readonly<Record<string, string>> = {}): ImmersiveMapSettings {
+    return this.with({ modelArchive: { ...this.data.modelArchive, tileURLTemplate: template, archiveURL: null, requestHeaders: headers } });
   }
 
   /**
-   * How the models of the model archive load and draw, an omitted value
-   * left as configured, and the values hold whichever archive
-   * `modelArchive(...)` names, before or after it. A full
+   * Points the map at an archive of model tiles, in place of tiles by address
+   * (`modelTileURLTemplate`), or with null at none: `modelArchive(null)` is a
+   * map without models. How the models load and draw stays as set
+   * (`modelArchiveSettings`), whichever order the two are written in.
+   *
+   * The archive is one PMTiles v3 file of the tiles `modelTileURLTemplate`
+   * reads one by one. It is read over HTTP range requests like the map's
+   * archive, and apart from it. `headers` are added to every request.
+   */
+  modelArchive(archiveURL: string | null, headers: Readonly<Record<string, string>> = {}): ImmersiveMapSettings {
+    return this.with({ modelArchive: { ...this.data.modelArchive, tileURLTemplate: null, archiveURL, requestHeaders: headers } });
+  }
+
+  /**
+   * How the models of the model tiles load and draw, an omitted value
+   * left as configured, and the values hold whichever source
+   * `modelTileURLTemplate(...)` or `modelArchive(...)` names, before or after
+   * it. A full
    * `ModelArchiveSettings` replaces the group.
    *
    * `memoryBudgetInBytes` is the GPU memory the loaded model tiles may hold
    * and `diskCacheSizeInBytes` the quota of those kept on disk. `depthBias`
    * draws the models nearer in depth than they stand, by a share of their
-   * distance from the camera, by the camera zoom, so a model covers the
-   * map's own building it stands in for where the map could not leave it
-   * out, and a building well in front of it still covers the model: in the
-   * day's file 0.05 at zoom 14 and 0.01 from zoom 15.5, and it applies live.
-   * `minimumZoom` is the camera zoom the models draw from, at the lightest
-   * level of detail, 14 in the day's file. `mediumDetailZoom` and `highDetailZoom`
-   * are the camera zooms the middle level and the models in full show from,
-   * 15 and 16 in the day's file, and `detailSwitchMargin` how far back under one
-   * of them the camera goes before the level before it returns. All four
-   * apply live.
+   * distance from the camera, by the camera zoom, so a model covers a
+   * building that names no model and reaches a little into it, and a building
+   * well in front of it still covers the model. It is zero in the day's file,
+   * and it applies live. `minimumZoom` is the camera zoom the models draw
+   * from, 13 in the day's file, and it applies live too. `distanceZoomDrop`
+   * is how many zooms coarser the models are for each doubling of their
+   * distance from the camera, live as well.
    */
   modelArchiveSettings(options: Options<ModelArchiveSettings, "depthBias">): ImmersiveMapSettings {
     return this.with({ modelArchive: withModelArchiveOptions(this.data.modelArchive, options) });
+  }
+
+  /**
+   * Points the map at an archive of road tiles, or with null at none: the
+   * map then draws its roads flat, as it does without one. The archive is
+   * one PMTiles v3 file, read over HTTP range requests apart from the map's
+   * own, and `headers` are added to every request.
+   *
+   * A road tile holds the roads of its square as meshes: the decks of the
+   * streets and the bridges with what holds them up, and the markings
+   * painted on the decks. While one is drawn the map draws no flat road of
+   * its own inside that square. Whether the roads draw at all is
+   * `roads3DEnabled`, and how they load and draw `roadArchiveSettings`,
+   * whichever order the three are written in.
+   */
+  roadArchive(archiveURL: string | null, headers: Readonly<Record<string, string>> = {}): ImmersiveMapSettings {
+    return this.with({ roadArchive: { ...this.data.roadArchive, tileURLTemplate: null, archiveURL, requestHeaders: headers } });
+  }
+
+  /**
+   * Whether the roads of the road tiles draw. Off, no road tile is asked
+   * for or drawn and the map's own flat roads draw, the archive staying
+   * named, and the buildings and the models are as they were. Applies live.
+   */
+  roads3DEnabled(isEnabled: boolean): ImmersiveMapSettings {
+    return this.with({ roadArchive: { ...this.data.roadArchive, isEnabled } });
+  }
+
+  /**
+   * How the roads of the road tiles load and draw, an omitted value left as
+   * configured: the budgets, the zoom they draw from, and the colours of
+   * their materials and of their paints.
+   */
+  roadArchiveSettings(options: Options<RoadArchiveSettings>): ImmersiveMapSettings {
+    return this.with({ roadArchive: withRoadArchiveOptions(this.data.roadArchive, options) });
+  }
+
+  /**
+   * Takes the map's buildings from tiles at `source`, by address or out of
+   * one PMTiles archive:
+   *
+   * ```ts
+   * settings.buildingTiles({ tileURLTemplate: "https://tiles.example.com/buildings/{z}/{x}/{y}.mvt" });
+   * settings.buildingTiles({ archiveURL: "/data/buildings.pmtiles" });
+   * ```
+   *
+   * The buildings of the map's own tiles are never drawn from zoom 13 on, so
+   * `buildingTiles(null)` is a map without buildings there. The tiles load
+   * apart from the map's and from the models', none waiting for another.
+   * Each is kept on disk with its ETag, and a session asks the host once
+   * whether it has changed. `headers` are added to every request.
+   *
+   * A building may name the model of the model tiles that stands in for it:
+   * the building is drawn until the model is, and not drawn while the model
+   * is. See `ImmersiveMapBuildingTileSource` for what a tile holds.
+   */
+  buildingTiles(source: ImmersiveMapBuildingTileSource | null, headers: Readonly<Record<string, string>> = {}): ImmersiveMapSettings {
+    return this.with({ buildingTiles: withBuildingTileSource(this.data.buildingTiles, source, headers) });
+  }
+
+  /**
+   * How the building tiles load, an omitted value left as configured. A full
+   * `BuildingTilesSettings` replaces the group. `memoryBudgetInBytes` is the
+   * GPU memory the loaded tiles may hold: lower it on a device short of
+   * memory. `diskCacheSizeInBytes` is the quota of those kept on disk: raise
+   * it for an app whose user comes back to many places without a network.
+   */
+  buildingTilesSettings(options: Options<BuildingTilesSettings>): ImmersiveMapSettings {
+    return this.with({ buildingTiles: withBuildingTilesOptions(this.data.buildingTiles, options) });
   }
 
   // MARK: The tiles
@@ -1070,18 +1181,21 @@ export class ImmersiveMapSettings {
   }
 
   /**
-   * The extruded buildings and the models of a model archive: the camera
+   * The extruded buildings and the models of the model tiles: the camera
    * zoom the buildings draw from, and how long a layer takes to rise out of
    * the ground when the camera reaches its zoom, held to zero and up
-   * (`ExtrusionSettings`). At zero a layer stands up at once. An omitted
-   * value is left as configured. Applies live.
+   * (`ExtrusionSettings`). At zero a layer stands up at once.
+   * `buildingsDistanceZoomDrop` is how many zooms coarser the buildings are
+   * for each doubling of their distance from the camera, held to 0...8. An
+   * omitted value is left as configured. Applies live.
    */
-  buildingExtrusion(options: { readonly buildingsMinimumZoom?: number | undefined; readonly riseSeconds?: number | undefined }): ImmersiveMapSettings {
+  buildingExtrusion(options: { readonly buildingsMinimumZoom?: number | undefined; readonly riseSeconds?: number | undefined; readonly buildingsDistanceZoomDrop?: number | undefined }): ImmersiveMapSettings {
     const extrusion = this.data.scene.extrusion;
     return this.withScene({
       extrusion: {
         buildingsMinimumZoom: options.buildingsMinimumZoom ?? extrusion.buildingsMinimumZoom,
         riseSeconds: options.riseSeconds === undefined ? extrusion.riseSeconds : Math.max(options.riseSeconds, 0),
+        buildingsDistanceZoomDrop: clampedDistanceZoomDrop(options.buildingsDistanceZoomDrop ?? extrusion.buildingsDistanceZoomDrop),
       },
     });
   }
@@ -1095,8 +1209,9 @@ export class ImmersiveMapSettings {
    * The trees that stand on the woods and the parks of the flat map
    * (`TreeSettings`): whether they draw, the camera zoom they draw from, the
    * zoom from which every tree of a tile draws (thinned below it), the zoom
-   * from which they draw in their near detail, and the most a tile keeps
-   * (held to zero and up). An omitted value is left as configured.
+   * from which they draw in their near detail, the share of the view's
+   * height below which a tree is a sprite (held to 0 to 1), and the most a
+   * tile keeps (held to zero and up). An omitted value is left as configured.
    * `isEnabled` and `maximumPerTile` are baked into the prepared tiles, the
    * rest applies live.
    *
@@ -1107,7 +1222,32 @@ export class ImmersiveMapSettings {
    */
   trees(options: Options<SceneSettings["trees"]>): ImmersiveMapSettings {
     return this.withScene({
-      trees: mergeOptions(this.data.scene.trees, options, { maximumPerTile: (value: number) => Math.max(value, 0) }),
+      trees: mergeOptions(this.data.scene.trees, options, {
+        maximumPerTile: (value: number) => Math.max(value, 0),
+        spriteScreenHeight: (value: number) => Math.min(Math.max(value, 0), 1),
+      }),
+    });
+  }
+
+  /**
+   * The evening and the night of the 3D models of the model tiles
+   * (`ModelLightingSettings`): how dark it is, from 0 for the day to 1 for
+   * the night, what the models' colour is multiplied by at the darkest, and
+   * the table of the lights their windows and signs name. An omitted value
+   * is left as configured, and so is the darkness for one that is not a
+   * finite number. Applies live.
+   *
+   * ```ts
+   * ImmersiveMapSettings.fromStyleFile(nightStyleFile).modelLighting({ darkness: 0.6 });
+   * ```
+   *
+   * A darkness that moves while the map runs is better set by
+   * `ImmersiveMap.setDarkness`, whose value holds over this one.
+   */
+  modelLighting(options: Options<ModelLightingSettings>): ImmersiveMapSettings {
+    const modelLighting = this.data.scene.modelLighting;
+    return this.withScene({
+      modelLighting: mergeOptions(modelLighting, options, { darkness: (value: number) => clampedModelDarkness(value) ?? modelLighting.darkness }),
     });
   }
 
@@ -1269,6 +1409,26 @@ export class ImmersiveMapSettings {
    */
   fxaa(options: { readonly isEnabled: boolean }): ImmersiveMapSettings {
     return this.with({ postProcessing: { ...this.data.postProcessing, fxaaEnabled: options.isEnabled } });
+  }
+
+  /**
+   * A glow around the bright parts of the world (lit windows, lamps), on or
+   * off, with the values given and the rest as configured: `threshold` is
+   * how bright a pixel must be to glow, `intensity` how much of the glow is
+   * added, `scatter` how far it spreads. The labels stay sharp over it. See
+   * `PostProcessingSettings.bloomEnabled` for what it costs.
+   */
+  bloom(options: { readonly isEnabled: boolean; readonly threshold?: number; readonly intensity?: number; readonly scatter?: number }): ImmersiveMapSettings {
+    const postProcessing = this.data.postProcessing;
+    return this.with({
+      postProcessing: {
+        ...postProcessing,
+        bloomEnabled: options.isEnabled,
+        bloomThreshold: options.threshold ?? postProcessing.bloomThreshold,
+        bloomIntensity: options.intensity ?? postProcessing.bloomIntensity,
+        bloomScatter: options.scatter ?? postProcessing.bloomScatter,
+      },
+    });
   }
 
   /**

@@ -41,19 +41,27 @@ describe("the shadows modifier", () => {
 });
 
 describe("the camera control zones", () => {
-  test("the zones are on in the day's file", () => {
-    expect(settings.camera.controlZones).toEqual({ isPitchZoneEnabled: true, isZoomZoneEnabled: true });
+  test("the zones are off in the day's file", () => {
+    expect(settings.camera.controlZones).toEqual({ isPitchZoneEnabled: false, isZoomZoneEnabled: false });
   });
 
-  test("the modifier turns both zones off", () => {
-    expect(settings.cameraControlZones({ pitch: false, zoom: false }).camera.controlZones).toEqual({
-      isPitchZoneEnabled: false,
-      isZoomZoneEnabled: false,
+  test("the modifier turns both zones on", () => {
+    expect(settings.cameraControlZones({ pitch: true, zoom: true }).camera.controlZones).toEqual({
+      isPitchZoneEnabled: true,
+      isZoomZoneEnabled: true,
     });
   });
 
-  test("the modifier can keep a single zone", () => {
-    expect(settings.cameraControlZones({ pitch: false }).camera.controlZones).toEqual({
+  test("the modifier can turn on a single zone", () => {
+    expect(settings.cameraControlZones({ zoom: true }).camera.controlZones).toEqual({
+      isPitchZoneEnabled: false,
+      isZoomZoneEnabled: true,
+    });
+  });
+
+  test("the modifier turns a zone off again", () => {
+    const both = settings.cameraControlZones({ pitch: true, zoom: true });
+    expect(both.cameraControlZones({ pitch: false }).camera.controlZones).toEqual({
       isPitchZoneEnabled: false,
       isZoomZoneEnabled: true,
     });
@@ -83,7 +91,7 @@ describe("the camera control zones", () => {
   /** All of these rewrite the camera settings, so a later one must not silently undo an earlier one. */
   test("the camera modifiers do not overwrite each other", () => {
     const camera = settings
-      .cameraControlZones({ pitch: false })
+      .cameraControlZones({ pitch: false, zoom: true })
       .zoomRange({ minimum: 4, maximum: 17 })
       .pitchRange({ minimum: 0.1, maximum: 1.2 })
       .bearingLimit(Math.PI / 3)
@@ -131,6 +139,14 @@ describe("the extrusion's rise", () => {
       .extrusion;
     expect(extrusion.buildingsMinimumZoom).toBe(16);
     expect(extrusion.riseSeconds).toBe(0.25);
+    expect(extrusion.buildingsDistanceZoomDrop).toBe(settings.scene.extrusion.buildingsDistanceZoomDrop);
+  });
+
+  test("the fall of the detail with the distance is set apart for the buildings and the models, within its range", () => {
+    expect(settings.buildingExtrusion({ buildingsDistanceZoomDrop: 1.5 }).scene.extrusion.buildingsDistanceZoomDrop).toBe(1.5);
+    expect(settings.buildingExtrusion({ buildingsDistanceZoomDrop: -1 }).scene.extrusion.buildingsDistanceZoomDrop).toBe(0);
+    expect(settings.modelArchiveSettings({ distanceZoomDrop: 2 }).data.modelArchive.distanceZoomDrop).toBe(2);
+    expect(settings.modelArchiveSettings({ distanceZoomDrop: 99 }).data.modelArchive.distanceZoomDrop).toBe(8);
   });
 
   test("the rise is held to zero and up", () => {
@@ -178,8 +194,8 @@ describe("the raster tiles' modifier", () => {
 });
 
 describe("the night", () => {
-  /** The night's file is the day's in everything but the palette and the air. */
-  test("the night's file differs from the day's in the palette and the air", () => {
+  /** The night's file is the day's in everything but the palette, the air and the models' darkness. */
+  test("the night's file differs from the day's in the palette, the air and the models' darkness", () => {
     const night = nightSettings;
     expect(night.data.mapStyle).not.toEqual(daySettings.data.mapStyle);
     expect(night.scene.fog).toEqual(fogSettings({ skyColor: [0.03, 0.05, 0.11], horizonColor: [0.09, 0.12, 0.22] }));
@@ -188,6 +204,7 @@ describe("the night", () => {
     const rest = night.edit((draft) => {
       draft.mapStyle = structuredClone(settings.data.mapStyle) as typeof draft.mapStyle;
       draft.scene.fog = structuredClone(settings.data.scene.fog) as typeof draft.scene.fog;
+      draft.scene.modelLighting.darkness = settings.scene.modelLighting.darkness;
     });
     expect(rest.equals(settings), "and nothing else").toBe(true);
   });

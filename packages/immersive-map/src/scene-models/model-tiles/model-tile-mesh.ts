@@ -3,9 +3,17 @@
 
 /**
  * A model tile on the GPU, a port of the Swift `ModelTileMesh`: one vertex
- * buffer, one index buffer and one texture array for every model of the
- * tile. The vertices are in the tile's space, so the frame binds each once,
- * sets the tile's matrix, and draws the tile in one call.
+ * buffer, one index buffer and, for a tile of version 6 of the format, one
+ * texture array for every model of the tile. The vertices are in the tile's
+ * space, so the frame binds each once and sets the tile's matrix. A tile of
+ * version 7 (`isCompact`) has its colours in its vertices and no texture, and
+ * its 16-bit indices count from their model's first vertex: drawn a model a
+ * call, or in one from the culled buffer, whose indices are the tile's.
+ *
+ * A model that stands in for no building (a monument, a bridge, a pier)
+ * casts a shadow of its own, no building's box being there to cast it: such
+ * a tile has the meshes its models cast by too (`ModelTileShadow`), a few
+ * triangles each, positions alone.
  *
  * The blocks arrive from the model tile worker decoded and checked, and are
  * written to the GPU a few megabytes a frame (`ModelTileUploader`): a tile
@@ -14,21 +22,54 @@
  * tile is handed to the store, and drawn, once every block is written.
  *
  * The texture is the archive's ASTC blocks where the device samples ASTC
- * (`texture-compression-astc`), and RGBA8 decoded in the worker elsewhere
- *. Swift draws no
- * models on a GPU without ASTC.
+ * (`texture-compression-astc`), and RGBA8 decoded in the worker elsewhere. Swift draws
+ * no models on a GPU without ASTC.
  */
 
+import type { VersionedTileContents } from "../../tile/loading/versioned/versioned-tile-store.ts";
 import type { Tile } from "../../tile/tile.ts";
-import type { ModelTileStoreMesh } from "./model-tile-store.ts";
-import type { DecodedModelTile, ModelTileMeta, ModelTileTextureMode } from "./model-tile-worker-protocol.ts";
+import type { ModelTileCullModel } from "./model-tile-culling.ts";
+import { type DecodedModelTile, isCompactModelTile, type ModelTileMeta, type ModelTileTexture, type ModelTileTextureMode } from "./model-tile-worker-protocol.ts";
 
-export class ModelTileMesh implements ModelTileStoreMesh {
-  readonly tile: Tile;
-  /** Every index of the tile: what one draw of the tile takes. */
+/** A model of a tile, under the id the map's buildings name it by. A tile may hold several of one id. */
+export interface ModelTileModel extends ModelTileCullModel {
+  readonly id: string;
+}
+
+/** A model's part of its tile's shadow indices. */
+export interface ModelTileShadowModel {
+  readonly id: string;
+  readonly firstIndex: number;
   readonly indexCount: number;
-  /** The tile feature ids of the map buildings the tile's models stand in for, by the zoom of the map tiles each list is for. */
-  readonly replacedBuildingIDs: ReadonlyMap<number, ReadonlySet<number>>;
+}
+
+/** The meshes the models of a tile cast their own shadows by: positions alone, eight bytes a vertex, and 32-bit indices counted from the first. */
+export interface ModelTileShadow {
+  readonly vertexBuffer: GPUBuffer;
+  readonly indexBuffer: GPUBuffer;
+  /** The models that cast, in the index buffer's order. */
+  readonly models: readonly ModelTileShadowModel[];
+}
+
+/** The models of a tile that cast a shadow of their own, each with whole triangles inside the tile's shadow indices. */
+export function shadowModels(meta: Pick<ModelTileMeta, "shadowIndexCount" | "models">): ModelTileShadowModel[] {
+  const total = meta.shadowIndexCount ?? 0;
+  return meta.models
+    .map((m) => ({ id: m.id, firstIndex: m.firstShadowIndex ?? 0, indexCount: m.shadowIndexCount ?? 0 }))
+    .filter((m) => m.indexCount > 0 && m.firstIndex % 3 === 0 && m.indexCount % 3 === 0 && m.firstIndex + m.indexCount <= total)
+    .sort((a, b) => a.firstIndex - b.firstIndex);
+}
+
+export class ModelTileMesh implements VersionedTileContents {
+  readonly tile: Tile;
+  /** Whether the tile is of version 7 of the format: which vertices, indices and pipelines it draws with. */
+  readonly isCompact: boolean;
+  /** The width of an index of `indexBuffer`. The culled buffer's are 32 bits wide in every tile. */
+  readonly indexFormat: GPUIndexFormat;
+  /** Every index of the tile. */
+  readonly indexCount: number;
+  /** The ids of the tile's models: the buildings that name one are left out while the tile draws. */
+  readonly modelIDs: readonly string[];
   /** The bounds of the whole tile, in tile space. */
   readonly boundsMinimum: readonly [number, number, number];
   readonly boundsMaximum: readonly [number, number, number];
@@ -37,8 +78,7 @@ export class ModelTileMesh implements ModelTileStoreMesh {
    * with its box (`visibleModelRuns`), or none when the table does not cut
    * the index buffer into whole triangles: the tile then draws whole.
    */
-  readonly models: readonly ArchiveModel[];
-  readonly selection = new ModelSelectionCache();
+  readonly models: readonly ModelTileModel[];
   /** The vertices' stored positions into tile space: the first matrix a vertex of the tile takes, column-major. */
   readonly positionMatrix: Float64Array;
   /** What the tile holds on the GPU, the cost the store budgets by. */
@@ -51,21 +91,26 @@ export class ModelTileMesh implements ModelTileStoreMesh {
     readonly indexBuffer: GPUBuffer,
     /** What the world pass draws: the index buffer's triangles the frame keeps (`ModelTileTriangleCuller`). */
     readonly culledIndexBuffer: GPUBuffer,
-    readonly texture: GPUTexture,
+    /** `undefined` for a tile of version 7, with its group. */
+    readonly texture: GPUTexture | undefined,
     /** The texture array and the sampler (`ModelPipelines.modelTileTextureLayout`). */
-    readonly textureGroup: GPUBindGroup,
+    readonly textureGroup: GPUBindGroup | undefined,
     textureByteCount: number,
+    /** The ETag the tile came with, what it is asked for again by. */
+    readonly sourceETag: string | undefined = undefined,
+    /** `undefined` for a tile none of whose models casts a shadow of its own. */
+    readonly shadow: ModelTileShadow | undefined = undefined,
   ) {
     this.tile = { x: meta.x, y: meta.y, z: meta.zoom };
+    this.isCompact = isCompactModelTile(meta);
+    this.indexFormat = this.isCompact ? "uint16" : "uint32";
     this.indexCount = meta.indexCount;
     this.boundsMinimum = meta.boundsMinimum;
     this.boundsMaximum = meta.boundsMaximum;
     this.positionMatrix = Float64Array.from(meta.positionMatrix);
     this.models = cullModels(meta);
-    this.costInBytes = vertexBuffer.size + indexBuffer.size + culledIndexBuffer.size + textureByteCount;
-    const replaced = new Map<number, Set<number>>();
-    for (const [zoom, ids] of Object.entries(meta.replacedBuildingIds)) replaced.set(Number(zoom), new Set(ids));
-    this.replacedBuildingIDs = replaced;
+    this.costInBytes = vertexBuffer.size + indexBuffer.size + culledIndexBuffer.size + textureByteCount + (shadow?.vertexBuffer.size ?? 0) + (shadow?.indexBuffer.size ?? 0);
+    this.modelIDs = meta.models.map((model) => model.id);
   }
 
   get isDestroyed(): boolean {
@@ -78,7 +123,9 @@ export class ModelTileMesh implements ModelTileStoreMesh {
     this.vertexBuffer.destroy();
     this.indexBuffer.destroy();
     this.culledIndexBuffer.destroy();
-    this.texture.destroy();
+    this.texture?.destroy();
+    this.shadow?.vertexBuffer.destroy();
+    this.shadow?.indexBuffer.destroy();
   }
 }
 
@@ -88,8 +135,8 @@ export class ModelTileMesh implements ModelTileStoreMesh {
  * buffer (the format does not promise it, and a range cut mid-triangle
  * would draw other triangles than the tile's).
  */
-export function cullModels(meta: Pick<ModelTileMeta, "indexCount" | "models">): ArchiveModel[] {
-  const models = [...meta.models];
+export function cullModels(meta: Pick<ModelTileMeta, "indexCount" | "models">): ModelTileModel[] {
+  const models = meta.models.map((m) => ({ id: m.id, firstIndex: m.firstIndex, indexCount: m.indexCount, firstVertex: m.firstVertex ?? 0, boundsMinimum: m.boundsMinimum, boundsMaximum: m.boundsMaximum }));
   const isWhole = models.every((m) => m.firstIndex % 3 === 0 && m.indexCount % 3 === 0 && m.firstIndex + m.indexCount <= meta.indexCount);
   return isWhole ? models.sort((a, b) => a.firstIndex - b.firstIndex) : [];
 }
@@ -120,16 +167,17 @@ export function modelTileTextureFormat(mode: ModelTileTextureMode, blockEdge: nu
  * a block-compressed texture its size in whole blocks (WebGPU's physical
  * size), so a level smaller than a block is written as one block.
  */
-export function modelTileLevelExtent(meta: ModelTileMeta, level: number): [number, number] {
-  const info = meta.texture.levels[level]!;
-  if (meta.texture.format === "rgba8") return [info.width, info.height];
-  const edge = meta.texture.blockEdge;
+export function modelTileLevelExtent(texture: ModelTileTexture, level: number): [number, number] {
+  const info = texture.levels[level]!;
+  if (texture.format === "rgba8") return [info.width, info.height];
+  const edge = texture.blockEdge;
   return [Math.ceil(info.width / edge) * edge, Math.ceil(info.height / edge) * edge];
 }
 
-/** The bytes the texture's every layer of every level takes. */
+/** The bytes the texture's every layer of every level takes, 0 for a tile without one. */
 export function modelTileTextureByteCount(meta: ModelTileMeta): number {
-  return meta.texture.levels.reduce((sum, level) => sum + level.layerByteCount * meta.texture.layerCount, 0);
+  const { texture } = meta;
+  return texture === undefined ? 0 : texture.levels.reduce((sum, level) => sum + level.layerByteCount * texture.layerCount, 0);
 }
 
 interface Upload {
@@ -137,8 +185,9 @@ interface Upload {
   readonly vertexBuffer: GPUBuffer;
   readonly indexBuffer: GPUBuffer;
   readonly culledIndexBuffer: GPUBuffer;
-  readonly texture: GPUTexture;
-  readonly group: GPUBindGroup;
+  readonly texture: GPUTexture | undefined;
+  readonly group: GPUBindGroup | undefined;
+  readonly shadow: ModelTileShadow | undefined;
   /** Bytes of the vertex block written, then of the index block. */
   vertexWritten: number;
   indexWritten: number;
@@ -174,15 +223,15 @@ export class ModelTileUploader {
   /** The tile's GPU objects, made now and written by the coming frames: resolves once every block is written. */
   upload(decoded: DecodedModelTile): Promise<ModelTileMesh> {
     const { meta } = decoded;
-    const format = modelTileTextureFormat(meta.texture.format, meta.texture.blockEdge);
-    if (format === undefined) return Promise.reject(new Error(`no texture format for ASTC ${meta.texture.blockEdge}x${meta.texture.blockEdge}`));
+    const format = meta.texture && modelTileTextureFormat(meta.texture.format, meta.texture.blockEdge);
+    if (meta.texture !== undefined && format === undefined) return Promise.reject(new Error(`no texture format for ASTC ${meta.texture.blockEdge}x${meta.texture.blockEdge}`));
     const { device } = this;
     const name = `model tile ${meta.zoom}/${meta.x}/${meta.y}`;
     // The vertices and the indices are read by the triangle culling too (`ModelTileTriangleCuller`).
     const vertexBuffer = device.createBuffer({ label: `${name} vertices`, size: Math.max(16, align4(decoded.vertices.byteLength)), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const indexBuffer = device.createBuffer({ label: `${name} indices`, size: Math.max(16, decoded.indices.byteLength), usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    const culledIndexBuffer = device.createBuffer({ label: `${name} culled indices`, size: indexBuffer.size, usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE });
-    const texture = device.createTexture({
+    const culledIndexBuffer = device.createBuffer({ label: `${name} culled indices`, size: Math.max(16, meta.indexCount * 4), usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE });
+    const texture = meta.texture && format && device.createTexture({
       label: `${name} textures`,
       format,
       size: [meta.texture.width, meta.texture.height, meta.texture.layerCount],
@@ -190,7 +239,7 @@ export class ModelTileUploader {
       dimension: "2d",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
-    const group = device.createBindGroup({
+    const group = texture && device.createBindGroup({
       label: `${name} textures`,
       layout: this.textureLayout,
       entries: [
@@ -198,8 +247,9 @@ export class ModelTileUploader {
         { binding: 1, resource: this.sampler },
       ],
     });
+    const shadow = this.uploadShadow(decoded, name);
     return new Promise((resolve, reject) => {
-      this.queue.push({ decoded, vertexBuffer, indexBuffer, culledIndexBuffer, texture, group, vertexWritten: 0, indexWritten: 0, textureWritten: false, resolve, reject });
+      this.queue.push({ decoded, vertexBuffer, indexBuffer, culledIndexBuffer, texture, group, shadow, vertexWritten: 0, indexWritten: 0, textureWritten: false, resolve, reject });
       this.requestFrame();
     });
   }
@@ -213,12 +263,14 @@ export class ModelTileUploader {
       const { decoded } = upload;
       if (!upload.textureWritten) {
         // The texture is small next to the geometry: written whole, first.
-        this.writeTexture(upload);
+        if (upload.texture !== undefined && decoded.meta.texture !== undefined && decoded.texture !== undefined) {
+          this.writeTexture(upload.texture, decoded.meta.texture, decoded.texture);
+          budget -= decoded.texture.byteLength;
+        }
         upload.textureWritten = true;
-        budget -= decoded.texture.byteLength;
         continue;
       }
-      // Both blocks are whole words (16-byte vertices, 32-bit indices), and so is every chunk.
+      // Both blocks are whole words, and so is every chunk.
       const chunkLimit = Math.max(4, Math.floor(budget / 4) * 4);
       const vertexRemaining = decoded.vertices.byteLength - upload.vertexWritten;
       if (vertexRemaining > 0) {
@@ -237,7 +289,7 @@ export class ModelTileUploader {
         continue;
       }
       this.queue.shift();
-      upload.resolve(new ModelTileMesh(decoded.meta, upload.vertexBuffer, upload.indexBuffer, upload.culledIndexBuffer, upload.texture, upload.group, modelTileTextureByteCount(decoded.meta)));
+      upload.resolve(new ModelTileMesh(decoded.meta, upload.vertexBuffer, upload.indexBuffer, upload.culledIndexBuffer, upload.texture, upload.group, modelTileTextureByteCount(decoded.meta), decoded.sourceETag, upload.shadow));
     }
     if (this.queue.length > 0) this.requestFrame();
   }
@@ -248,21 +300,36 @@ export class ModelTileUploader {
       upload.vertexBuffer.destroy();
       upload.indexBuffer.destroy();
       upload.culledIndexBuffer.destroy();
-      upload.texture.destroy();
+      upload.texture?.destroy();
+      upload.shadow?.vertexBuffer.destroy();
+      upload.shadow?.indexBuffer.destroy();
       upload.reject(new Error("the model tile uploader was destroyed"));
     }
   }
 
-  private writeTexture(upload: Upload): void {
-    const { meta, texture } = upload.decoded;
-    for (let level = 0; level < meta.texture.mipLevelCount; level++) {
-      const info = meta.texture.levels[level]!;
-      const [width, height] = modelTileLevelExtent(meta, level);
-      for (let layer = 0; layer < meta.texture.layerCount; layer++) {
+  /** The tile's shadow meshes, written whole now: a few triangles a model. `undefined` when no model of the tile casts a shadow of its own. */
+  private uploadShadow(decoded: DecodedModelTile, name: string): ModelTileShadow | undefined {
+    const { shadowVertices, shadowIndices } = decoded;
+    if (shadowVertices === undefined || shadowIndices === undefined) return undefined;
+    const models = shadowModels({ ...decoded.meta, shadowIndexCount: shadowIndices.byteLength / 4 });
+    if (models.length === 0) return undefined;
+    const { device } = this;
+    const vertexBuffer = device.createBuffer({ label: `${name} shadow vertices`, size: Math.max(16, align4(shadowVertices.byteLength)), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const indexBuffer = device.createBuffer({ label: `${name} shadow indices`, size: Math.max(16, align4(shadowIndices.byteLength)), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(vertexBuffer, 0, shadowVertices.buffer, shadowVertices.byteOffset, shadowVertices.byteLength);
+    device.queue.writeBuffer(indexBuffer, 0, shadowIndices.buffer, shadowIndices.byteOffset, shadowIndices.byteLength);
+    return { vertexBuffer, indexBuffer, models };
+  }
+
+  private writeTexture(texture: GPUTexture, layout: ModelTileTexture, bytes: Uint8Array<ArrayBuffer>): void {
+    for (let level = 0; level < layout.mipLevelCount; level++) {
+      const info = layout.levels[level]!;
+      const [width, height] = modelTileLevelExtent(layout, level);
+      for (let layer = 0; layer < layout.layerCount; layer++) {
         this.device.queue.writeTexture(
-          { texture: upload.texture, mipLevel: level, origin: [0, 0, layer] },
-          texture.buffer,
-          { offset: texture.byteOffset + info.byteOffset + layer * info.layerByteCount, bytesPerRow: info.bytesPerRow, rowsPerImage: info.rowsPerImage },
+          { texture, mipLevel: level, origin: [0, 0, layer] },
+          bytes.buffer,
+          { offset: bytes.byteOffset + info.byteOffset + layer * info.layerByteCount, bytesPerRow: info.bytesPerRow, rowsPerImage: info.rowsPerImage },
           [width, height, 1],
         );
       }
@@ -272,36 +339,4 @@ export class ModelTileUploader {
 
 function align4(value: number): number {
   return Math.ceil(value / 4) * 4;
-}
-
-type ArchiveModel = ModelTileMeta["models"][number];
-
-export interface ModelSelection {
-  readonly models: readonly ArchiveModel[];
-  readonly replacedBuildingIDs: ReadonlyMap<number, ReadonlySet<number>>;
-}
-
-// Retain a stable object for shadow reuse while the same models are visible.
-export class ModelSelectionCache {
-  private last?: ModelSelection;
-
-  select(tile: ModelSelection, hidden: ReadonlySet<string>): ModelSelection | null {
-    if (!hidden.size || !tile.models.some((m) => hidden.has(m.id))) return tile;
-    const models = tile.models.filter((m) => !hidden.has(m.id));
-    if (!models.length) return null;
-    const prior = this.last;
-    if (prior && models.length === prior.models.length &&
-        models.every((model, i) => model === prior.models[i])) return prior;
-
-    const replaced = new Map<number, Set<number>>();
-    for (const model of models) {
-      for (const [zoom, ids] of Object.entries(model.replacedBuildingIds ?? {})) {
-        const group = replaced.get(Number(zoom)) ?? new Set<number>();
-        for (const id of ids) group.add(id);
-        replaced.set(Number(zoom), group);
-      }
-    }
-    this.last = { models, replacedBuildingIDs: replaced };
-    return this.last;
-  }
 }

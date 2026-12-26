@@ -5,50 +5,47 @@
 
 /**
  * The model tile worker, the Swift `ModelTileSource` and the decoding half
- * of `ModelTileStore`'s load: a tile comes from the disk cache, or from the
- * model archive and is then kept on disk, and is decoded and checked in the
+ * of `ModelTileStore`'s load: a tile comes from the disk cache, or from its
+ * source and is then kept on disk, and is decoded and checked in the
  * worker's own Wasm (crates/model-wasm, the port of `ModelTileFormat`).
  * What goes back is the tile as the GPU takes it: its vertex and index
- * blocks and its texture, the ASTC blocks as stored, or decoded to RGBA8 on
- * a GPU without ASTC, each transferred.
+ * blocks and, for a tile that has one, its texture, the ASTC blocks as
+ * stored, or decoded to RGBA8 on a GPU without ASTC, each transferred.
  *
- * The archive is a PMTiles file like the map's, read by the same client:
- * the header and the directory once, then one range request per tile. A
- * tile the directory does not list costs no request, which matters here
- * because most of the map has no models.
+ * Where a tile comes from and when its copy on disk still serves is the
+ * versioned tiles' own rule (`VersionedTileSource`): tiles by address are
+ * files a CDN keeps close to whoever asks, and an archive is a PMTiles file
+ * like the map's, read by the same client: the header and the directory
+ * once, then one range request per tile. A tile the directory does not list
+ * costs no request, which matters here because most of the map has no
+ * models.
  *
- * The hosted archive's tiles are at addresses of their own, which a CDN keeps
- * close to whoever asks (`ModelTileWorkerConfig.tileAddresses`): there the
- * directory says which tiles there are, and a tile it lists is read from its
- * address, in the version the directory is of. A tile the directory lists and
- * the address lacks is a newer archive published since, so the directory is
- * read again, once.
+ * The disk cache (IndexedDB) is a database of its own, under the source's
+ * identity, with its own quota. A tile on disk whose bytes do not decode is
+ * dropped, so the next request asks the source again.
  *
- * The disk cache (IndexedDB) is a database of its own, under
- * the archive's URL, with its own quota. An entry remembers the archive's
- * ETag: an archive published under one fixed name and overwritten is read
- * again, the tiles kept under the old upload missing (and pushed out by the
- * quota), so the map shows the new models with no cache to clear. With no
- * network the ETag cannot be asked for, and the tiles on disk still serve.
- * A tile on disk whose bytes do not decode is dropped, so the next request
- * reads the archive again.
+ * When the source may have changed (`refresh`), what the worker knows of it
+ * is forgotten, the archive's directory and the tiles it has asked for, and
+ * the disk cache stays: a tile on it is asked for by its ETag.
  */
 
 import init, { Archive, decodeModelTile, LocateKind } from "../../wasm/model_wasm/model_wasm.js";
-import { ArchiveFailure, type ArchiveModule, PMTilesArchiveClient } from "../../tile/loading/archive-client.ts";
+import { type ArchiveModule, PMTilesArchiveClient } from "../../tile/loading/archive-client.ts";
+import type { LocalTile } from "../../tile/loading/local-tiles.ts";
 import { TileAddressClient } from "../../tile/loading/tile-address-client.ts";
 import { clearPreparedTileDatabase, openPreparedTileDatabase, PreparedTileDiskCache } from "../../tile/loading/prepared-tile-cache.ts";
+import { type HeldVersionedTile, type HeldVersionedTileOutcome, VersionedTileSource, versionedTileFailure } from "../../tile/loading/versioned/versioned-tile-source.ts";
 import type { Tile } from "../../tile/tile.ts";
-import { addressedTileBytes } from "./addressed-model-tiles.ts";
 import { type FromModelTileWorker, type ModelTileMeta, modelTileDatabaseName, type ModelTileWorkerConfig, type ToModelTileWorker } from "./model-tile-worker-protocol.ts";
+import { modelTileZooms } from "./model-tile-zooms.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
 interface State {
-  archive: PMTilesArchiveClient;
-  addresses: TileAddressClient | undefined;
-  cache: PreparedTileDiskCache<null> | undefined;
-  textureMode: 0 | 1;
+  readonly source: VersionedTileSource<null>;
+  readonly textureMode: 0 | 1;
+  /** The database of the disk cache, `undefined` for none. */
+  readonly db: IDBDatabase | undefined;
 }
 
 let state: Promise<State> | undefined;
@@ -59,92 +56,89 @@ function post(message: FromModelTileWorker, transfer: Transferable[] = []): void
 
 async function initialize(config: ModelTileWorkerConfig): Promise<State> {
   await init({ module_or_path: new URL("../../wasm/model_wasm/model_wasm_bg.wasm", import.meta.url) });
-  const module: ArchiveModule = { Archive, LocateKind, tileId: (z, x, y) => Archive.tileId(z, x, y) };
-  const archive = new PMTilesArchiveClient(module, config.archiveURL, config.requestHeaders);
-  let cache: PreparedTileDiskCache<null> | undefined;
+  let db: IDBDatabase | undefined;
   if (config.diskCacheSizeInBytes > 0) {
     try {
       if (config.clearsDiskCache) await clearPreparedTileDatabase(modelTileDatabaseName);
-      const db = await openPreparedTileDatabase(modelTileDatabaseName);
-      // No time to live: an entry goes by the quota, or when its archive was uploaded again.
-      cache = new PreparedTileDiskCache<null>(db, config.archiveURL, { byteQuota: config.diskCacheSizeInBytes, timeToLive: Infinity });
+      db = await openPreparedTileDatabase(modelTileDatabaseName);
     } catch {
-      // The cache is an optimisation: without it every tile comes from the archive.
-      cache = undefined;
+      // The cache is an optimisation: without it every tile comes from its source.
+      db = undefined;
     }
   }
   post({ type: "ready" });
-  const addresses = config.tileAddresses === undefined ? undefined : new TileAddressClient(config.tileAddresses, config.requestHeaders);
-  return { archive, addresses, cache, textureMode: config.textureMode === "astc" ? 0 : 1 };
+  return { source: makeSource(config, db, false), textureMode: config.textureMode === "astc" ? 0 : 1, db };
 }
 
-/** The archive's ETag, `undefined` without an answer (no network, or a host that sends none). */
-async function archiveETag(s: State): Promise<string | undefined> {
-  try {
-    return await s.archive.archiveETag();
-  } catch {
-    return undefined;
-  }
+/** The tiles' source, knowing nothing yet of what it holds. `revalidates` asks it past the browser's HTTP cache. */
+function makeSource(config: ModelTileWorkerConfig, db: IDBDatabase | undefined, revalidates: boolean): VersionedTileSource<null> {
+  // No time to live: an entry goes by the quota, or when its source has another upload.
+  const cache = db === undefined ? undefined : new PreparedTileDiskCache<null>(db, config.identity, { byteQuota: config.diskCacheSizeInBytes, timeToLive: Infinity });
+  const module: ArchiveModule = { Archive, LocateKind, tileId: (z, x, y) => Archive.tileId(z, x, y) };
+  const origin =
+    "archiveURL" in config.source
+      ? { archive: new PMTilesArchiveClient(module, config.source.archiveURL, config.requestHeaders) }
+      : { addresses: new TileAddressClient(config.source.addresses, config.requestHeaders, revalidates), hasZoom: (zoom: number) => zoom >= modelTileZooms.coarsest && zoom <= modelTileZooms.deepest };
+  return new VersionedTileSource(origin, cache);
 }
 
-/**
- * The tile's bytes from the disk, or from the archive and then kept on the
- * disk, `undefined` for a tile the archive does not hold, and `zoomMissing`
- * for a zoom the archive's header leaves out: a level of detail it was
- * baked without (`ModelTileDetail`).
- */
-async function tileBytes(s: State, tile: Tile): Promise<{ bytes: Uint8Array; fromDisk: boolean } | "zoomMissing" | undefined> {
-  const etag = s.cache === undefined ? undefined : await archiveETag(s);
-  const cached = await s.cache?.get(tile, etag).catch(() => undefined);
-  if (cached !== undefined && cached.arena.byteLength > 0) return { bytes: new Uint8Array(cached.arena), fromDisk: true };
-  const outcome = s.addresses === undefined ? await s.archive.tileBytes(tile.z, tile.x, tile.y) : await addressedTileBytes(s.archive, s.addresses, tile);
-  if (outcome.kind === "outsideZoomRange") return "zoomMissing";
-  if (outcome.kind !== "tile" || outcome.bytes.byteLength === 0) return undefined;
-  if (s.cache !== undefined) {
-    // The save keeps its own copy: the bytes are decoded here and their blocks transferred.
-    const copy = outcome.bytes.slice().buffer;
-    // A tile by address is kept as the version it was asked in: the archive may have been published again meanwhile.
-    const sourceETag = s.addresses === undefined ? etag : outcome.etag;
-    void s.cache.put(tile, { arena: copy, meta: null, sourceETag }).catch(() => undefined);
-  }
-  return { bytes: outcome.bytes, fromDisk: false };
-}
-
-async function load(id: number, tile: Tile): Promise<void> {
-  const s = await state!;
-  let found: { bytes: Uint8Array; fromDisk: boolean } | "zoomMissing" | undefined;
-  try {
-    found = await tileBytes(s, tile);
-  } catch (error) {
-    const reason = error instanceof ArchiveFailure && error.failure.kind === "archiveUnreadable" ? `archive unreadable: ${error.failure.reason}` : String(error);
-    post({ type: "failed", id, kind: "unavailable", reason });
+async function load(id: number, tile: Tile, held: HeldVersionedTile | undefined, local: LocalTile | undefined): Promise<void> {
+  // The source as it is now: a refresh puts another in its place for the loads after it.
+  const { source, textureMode } = await state!;
+  if (local !== undefined) {
+    if (local.bytes.byteLength === 0) post({ type: "missing", id });
+    // Not kept on disk, nor a copy there dropped for it: it is not the source's.
+    else decode(id, tile, local.bytes, local.tag, textureMode, true);
     return;
   }
-  if (found === undefined) {
+  let found: HeldVersionedTileOutcome<null>;
+  try {
+    found = await source.tile(tile, held);
+  } catch (error) {
+    post({ type: "failed", id, kind: "unavailable", ...versionedTileFailure(error) });
+    return;
+  }
+  if (found.kind === "missing") {
     post({ type: "missing", id });
     return;
   }
-  if (found === "zoomMissing") {
+  if (found.kind === "zoomMissing") {
     post({ type: "zoom-missing", id });
     return;
   }
+  if (found.kind === "unchanged") {
+    post({ type: "unchanged", id });
+    return;
+  }
+  // Kept as it came: a tile that does not decode is dropped below.
+  if (found.kind === "fresh") void source.keep(tile, { arena: found.bytes.slice().buffer, meta: null, sourceETag: found.sourceETag });
+  const bytes = found.kind === "fresh" ? found.bytes : new Uint8Array(found.entry.arena);
+  const sourceETag = (found.kind === "fresh" ? found.sourceETag : found.entry.sourceETag) || undefined;
+  // The bytes may be a cached file gone bad: without it the next request asks the source again.
+  if (!decode(id, tile, bytes, sourceETag, textureMode, found.kind === "fresh" || found.isConfirmed !== false)) await source.discard(tile);
+}
+
+/** The tile's bytes decoded and sent back, or word that they cannot be: `false`. */
+function decode(id: number, tile: Tile, bytes: Uint8Array, sourceETag: string | undefined, textureMode: 0 | 1, isConfirmed: boolean): boolean {
   const start = performance.now();
   let decoded: ReturnType<typeof decodeModelTile>;
   try {
-    decoded = decodeModelTile(found.bytes, tile.z, tile.x, tile.y, s.textureMode);
+    decoded = decodeModelTile(bytes, tile.z, tile.x, tile.y, textureMode);
   } catch (error) {
-    // The bytes may be a cached file gone bad: without it the next request reads the archive again.
-    if (found.fromDisk) await s.cache?.remove(tile).catch(() => undefined);
     post({ type: "failed", id, kind: "unreadable", reason: error instanceof Error ? error.message : String(error) });
-    return;
+    return false;
   }
   try {
     const meta = JSON.parse(decoded.meta) as ModelTileMeta;
     const vertices = decoded.takeVertices() as Uint8Array<ArrayBuffer>;
-    const indices = decoded.takeIndices() as Uint32Array<ArrayBuffer>;
-    const texture = decoded.takeTexture() as Uint8Array<ArrayBuffer>;
+    const indices = decoded.takeIndices() as Uint8Array<ArrayBuffer>;
+    const texture = decoded.takeTexture() as Uint8Array<ArrayBuffer> | undefined;
+    const shadowVertices = decoded.takeShadowVertices() as Uint8Array<ArrayBuffer> | undefined;
+    const shadowIndices = decoded.takeShadowIndices() as Uint8Array<ArrayBuffer> | undefined;
     const decodeMilliseconds = performance.now() - start;
-    post({ type: "tile", id, tile: { meta, vertices, indices, texture }, decodeMilliseconds }, [vertices.buffer, indices.buffer, texture.buffer]);
+    const blocks = [vertices, indices, texture, shadowVertices, shadowIndices].flatMap((block) => (block === undefined ? [] : [block.buffer]));
+    post({ type: "tile", id, tile: { meta, sourceETag, vertices, indices, texture, shadowVertices, shadowIndices }, decodeMilliseconds, isConfirmed }, blocks);
+    return true;
   } finally {
     decoded.free();
   }
@@ -157,8 +151,15 @@ self.onmessage = (event: MessageEvent<ToModelTileWorker>) => {
       state = initialize(message.config);
       state.catch((error: unknown) => post({ type: "init-error", message: String(error) }));
       break;
+    case "refresh": {
+      const { config } = message;
+      state = state?.then((s) => ({ ...s, source: makeSource(config, s.db, true) }));
+      // A start that failed has been told already.
+      state?.catch(() => undefined);
+      break;
+    }
     case "load":
-      load(message.id, message.tile).catch((error: unknown) => post({ type: "failed", id: message.id, kind: "unavailable", reason: String(error) }));
+      load(message.id, message.tile, message.held, message.local).catch((error: unknown) => post({ type: "failed", id: message.id, kind: "unavailable", reason: String(error) }));
       break;
   }
 };

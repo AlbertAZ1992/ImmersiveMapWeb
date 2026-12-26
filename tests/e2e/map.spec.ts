@@ -13,6 +13,11 @@ async function drawsWithoutError(page: Page, view: string, minimumTiles: number)
     if (m.type() === "error" || m.type() === "warning") errors.push(m.text());
   });
   await page.goto(`/?archive=${ARCHIVE}&${view}`);
+  await expectTilesDrawn(page, minimumTiles);
+  expect(errors).toEqual([]);
+}
+
+async function expectTilesDrawn(page: Page, minimumTiles: number): Promise<void> {
   await page.waitForFunction((count) => (window as any).tileStats?.length >= count, minimumTiles, { timeout: 30_000 });
   // A frame asked for after the tiles landed draws them: the placements and their draws.
   const frame = await page.evaluate(
@@ -29,11 +34,37 @@ async function drawsWithoutError(page: Page, view: string, minimumTiles: number)
   expect(frame.visibleTiles).toBeGreaterThan(0);
   expect(frame.renderedTiles).toBeGreaterThan(0);
   expect(frame.draws).toBeGreaterThan(0);
-  expect(errors).toEqual([]);
 }
 
 test("the map draws the fixture tiles with no error", async ({ page }) => {
   await drawsWithoutError(page, "lon=37.6175&lat=55.752&zoom=14.2", 4);
+});
+
+test("the next frame includes a turn around a stationary finger", async ({ page }) => {
+  await page.goto(`/?archive=${ARCHIVE}&lon=2.35&lat=48.85&zoom=6.5&globe=0`);
+  // Before the app is ready, window.map is the container with id="map".
+  await page.waitForFunction(() => (window as any).map?.canvas instanceof HTMLCanvasElement);
+  const { bearing, sensitivity } = await page.evaluate(async () => {
+    const map = (window as any).map;
+    const touch = (type: string, id: number, y: number) => {
+      map.canvas.dispatchEvent(new PointerEvent(type, {
+        pointerType: "touch", pointerId: id, clientX: id === 1 ? 550 : 650, clientY: y,
+      }));
+    };
+    touch("pointerdown", 1, 300);
+    touch("pointerdown", 2, 300);
+    touch("pointermove", 2, 330);
+    const bearing = await new Promise<number>((resolve) => {
+      const off = map.onFrame(() => {
+        off();
+        resolve(map.view.bearing);
+      });
+    });
+    touch("pointerup", 2, 330);
+    touch("pointerup", 1, 300);
+    return { bearing, sensitivity: map.settings.camera.rotationGestureSensitivity };
+  });
+  expect(bearing).toBeCloseTo(Math.atan2(30, 100) * sensitivity, 5);
 });
 
 test("the globe draws the fixture tiles with no error", async ({ page }) => {
@@ -59,9 +90,39 @@ test("the ground relief rises on the fixture terrain with no error", async ({ pa
   await page.waitForFunction(() => (window as any).map.terrainSurroundings?.kind === "mountains", null, { timeout: 30_000 });
 });
 
+test("replacing tile workers during startup lets the map become ready and draw tiles", async ({ page }) => {
+  // One worker in the first pool never answers init. The replacement pool starts normally.
+  await page.addInitScript(() => {
+    let first = true;
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (first && options?.name === "tiles-0") {
+          first = false;
+          this.addEventListener("message", (event) => {
+            if (event.data.type === "ready") {
+              event.stopImmediatePropagation();
+              (window as any).heldWorkerReady = true;
+            }
+          });
+        }
+      }
+    };
+  });
+  await page.goto(`/?archive=${ARCHIVE}&lon=37.6175&lat=55.752&zoom=14.2&globe=0`);
+  await page.waitForFunction(() => (window as any).heldWorkerReady && typeof (window as any).map?.setSettings === "function");
+  await page.evaluate(() => {
+    const map = (window as any).map;
+    return map.setSettings((s: any) => s.tileParsing({ maximumConcurrentParses: s.tiles.parsing.maximumConcurrentParses + 1 }));
+  });
+  await expectTilesDrawn(page, 4);
+  await page.evaluate(() => (window as any).map.ready);
+});
+
 test("a tile worker whose script is not served leaves the map drawing without tiles, saying why, in place of hanging", async ({ page }) => {
   // A bundler that wrote the workers' paths where the server serves nothing, as Vite's build.lib does from the site's root.
-  await page.route(/tile-worker/, (route) => route.fulfill({ status: 404, body: "not found" }));
+  // The tile worker's script alone: the model tiles' worker and its protocol, which the page's own bundle imports, carry the same words.
+  await page.route(/\/worker\/tile-worker/, (route) => route.fulfill({ status: 404, body: "not found" }));
   const said = page.waitForEvent("console", { predicate: (message) => message.type() === "error" && /cannot load its tiles.*tile worker's script did not load.*base/.test(message.text()), timeout: 15_000 });
   await page.goto(`/?archive=${ARCHIVE}`);
   await said;
@@ -135,4 +196,15 @@ test("the map starts on a GPU that refuses at first, a ring turning until its fi
   await expect(ring).toBeVisible();
   await page.waitForFunction(() => (window as any).tileStats?.length >= 1, null, { timeout: 30_000 });
   await expect(ring).toBeHidden();
+});
+
+test("a browser without WebGPU shows a message in the map's place", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined });
+  });
+  await page.goto(`/?archive=${ARCHIVE}&lon=37.6175&lat=55.752&zoom=14.2`);
+  const message = page.locator("[data-immersive-map-webgpu-failure]");
+  await expect(message).toBeVisible();
+  await expect(message).toContainText("This browser cannot show the map");
+  await expect(page.locator("#map canvas")).toHaveCount(0);
 });

@@ -36,6 +36,17 @@ const invalidationReasonDescriptions: Readonly<Record<RenderInvalidationReason, 
  *   keeps the loop running the way a gesture does, instead of stopping it
  *   after each one-shot frame and starting it again on the next jump, which
  *   loses refreshes.
+ * - `touchDown`: a pointer lies pressed on the map (Swift's `touchDown`).
+ *   The frames come while it does, however long it lies still, so the loop
+ *   is already running when a gesture moves the camera.
+ * - `pointerApproach`: a pointer moving over the map, pressed on it or
+ *   turning the wheel, held for a short grace period after each of them.
+ *   Not in Swift. A GPU left without work for a second or two lowers its
+ *   clock, and the first frames after it are several times slower until it
+ *   is back up: the gesture's first frames then miss their refresh, most
+ *   visibly where the frame is heavy. A pointer is on the map a moment
+ *   before it moves it, so the frames drawn meanwhile, the same picture
+ *   again, take that slowness instead of the gesture.
  */
 export type RenderLoopActivity =
   | "interaction"
@@ -45,7 +56,9 @@ export type RenderLoopActivity =
   | "sceneModelAnimation"
   | "extrusionRise"
   | "animatedZoom"
-  | "externalCameraDrive";
+  | "externalCameraDrive"
+  | "pointerApproach"
+  | "touchDown";
 
 /** Every activity, in the order the reason description lists them. */
 export const renderLoopActivities: readonly RenderLoopActivity[] = Object.freeze([
@@ -57,6 +70,8 @@ export const renderLoopActivities: readonly RenderLoopActivity[] = Object.freeze
   "extrusionRise",
   "animatedZoom",
   "externalCameraDrive",
+  "pointerApproach",
+  "touchDown",
 ]);
 
 const activityDescriptions: Readonly<Record<RenderLoopActivity, string>> = {
@@ -68,6 +83,8 @@ const activityDescriptions: Readonly<Record<RenderLoopActivity, string>> = {
   extrusionRise: "extrusion rise",
   animatedZoom: "animated zoom",
   externalCameraDrive: "external camera drive",
+  pointerApproach: "pointer approach",
+  touchDown: "touch down",
 };
 
 /** Whether an activity runs at the interaction frame rate (all but the label fade). */
@@ -137,7 +154,15 @@ export class RenderLoopPacing {
   private powerConstraints: PowerConstraintState = PowerConstraintState.unconstrained;
   private requestedFrameReason: RenderInvalidationReason | null = null;
   private readonly activeRenderingActivities = new Set<RenderLoopActivity>();
+  /**
+   * How long the loop keeps drawing after a pointer event on the map, in
+   * seconds. The GPU is back at its full clock within about 0.2 s of frames,
+   * and a pointer that stopped for longer than this is as likely to leave.
+   */
+  static readonly pointerApproachGraceSeconds = 0.3;
+
   private externalCameraDriveDeadline: number | null = null;
+  private pointerApproachDeadline: number | null = null;
   /**
    * A parked map has nothing to present into: rendering is fully gated off
    * regardless of pending requests or activities, which stops the loop.
@@ -214,8 +239,16 @@ export class RenderLoopPacing {
     }
   }
 
-  consumeOneFrameRequest(): void {
+  /** Whether a one-shot frame request is pending. */
+  get hasOneFrameRequest(): boolean {
+    return this.requestedFrameReason !== null;
+  }
+
+  /** Spends the pending one-shot request, returning its reason (null when none was pending). */
+  consumeOneFrameRequest(): RenderInvalidationReason | null {
+    const reason = this.requestedFrameReason;
     this.requestedFrameReason = null;
+    return reason;
   }
 
   /**
@@ -229,16 +262,29 @@ export class RenderLoopPacing {
   }
 
   /**
-   * Called once per loop tick: drops the external camera drive activity once
-   * its grace period has passed, so the loop can stop again.
+   * A pointer moved over the map, was pressed on it or turned the wheel at
+   * `now` (seconds): holds the `pointerApproach` activity for its grace
+   * period from `now`. Every further event restarts the period.
    */
-  expireExternalCameraDrive(now: number): void {
-    const deadline = this.externalCameraDriveDeadline;
-    if (deadline === null || !(now >= deadline)) {
-      return;
+  notePointerApproach(now: number): void {
+    this.pointerApproachDeadline = now + RenderLoopPacing.pointerApproachGraceSeconds;
+    this.activeRenderingActivities.add("pointerApproach");
+  }
+
+  /**
+   * Called once per loop tick: drops the external camera drive and the
+   * pointer approach once their grace periods have passed, so the loop can
+   * stop again.
+   */
+  expireGracePeriods(now: number): void {
+    if (this.externalCameraDriveDeadline !== null && now >= this.externalCameraDriveDeadline) {
+      this.externalCameraDriveDeadline = null;
+      this.activeRenderingActivities.delete("externalCameraDrive");
     }
-    this.externalCameraDriveDeadline = null;
-    this.activeRenderingActivities.delete("externalCameraDrive");
+    if (this.pointerApproachDeadline !== null && now >= this.pointerApproachDeadline) {
+      this.pointerApproachDeadline = null;
+      this.activeRenderingActivities.delete("pointerApproach");
+    }
   }
 
   /** What keeps the loop running, for the debug panel. Null when nothing does. */
@@ -284,12 +330,35 @@ export interface CameraRenderRequests {
   setInteractionRenderingActive(isActive: boolean): void;
   /** A camera position set from outside: keeps the loop awake for the grace period. */
   noteExternalCameraDrive(): void;
+  /** A pointer event on the map: keeps the loop drawing for the grace period, so the GPU is at its full clock when the gesture moves the map. */
+  notePointerApproach(): void;
+  /** Whether a pointer lies pressed on the map: the loop draws while one does. */
+  setTouchDownRenderingActive(isActive: boolean): void;
 }
 
 /** The browser's frame callback, injectable for tests. */
 export interface AnimationFrameScheduler {
   requestAnimationFrame(callback: (time: number) => void): number;
   cancelAnimationFrame(handle: number): void;
+  /** If supplied, start an interactive draw in a task following the refresh callback. */
+  postFrameTask?(draw: () => void): void;
+}
+
+function browserFrameScheduler(): AnimationFrameScheduler {
+  const frames: AnimationFrameScheduler = {
+    requestAnimationFrame: (callback) => globalThis.requestAnimationFrame(callback),
+    cancelAnimationFrame: (handle) => globalThis.cancelAnimationFrame(handle),
+  };
+  // Give the browser a chance to composite the previous frame before we
+  // submit the next one. This can cost a refresh of latency and reduce
+  // uneven presentation when GPU work finishes near the compositor deadline.
+  // Browsers without postTask draw in the refresh callback.
+  if (typeof globalThis.scheduler?.postTask === "function") {
+    frames.postFrameTask = (draw) => {
+      void globalThis.scheduler.postTask(draw, { priority: "user-blocking" });
+    };
+  }
+  return frames;
 }
 
 export interface RenderLoopDriverOptions {
@@ -297,9 +366,10 @@ export interface RenderLoopDriverOptions {
   /**
    * Draws one frame at `now` seconds (the map advances its camera animations,
    * resolves the frame's camera and records the GPU work). Returns whether a
-   * frame was actually submitted: only then is the pending one-shot request
-   * consumed, as the Swift driver consumes it once the renderer scheduled
-   * the drawable.
+   * frame was actually submitted: the pending one-shot request is spent
+   * before the frame draws (so a request made from inside the frame
+   * survives), and handed back when nothing was submitted, as the Swift
+   * driver consumes it once the renderer scheduled the drawable.
    */
   readonly renderFrame: (now: number) => boolean;
   /** `requestAnimationFrame` by default. */
@@ -318,12 +388,59 @@ export interface RenderLoopDriverOptions {
 const frameIntervalTolerance = 0.9;
 
 /**
+ * An extra task can leave too little time before the next refresh. Repeated
+ * gaps in rAF timestamps signal pressure on the loop. They cannot tell us
+ * which images the compositor actually presented.
+ *
+ * 12.5 ms is halfway between the intervals at 120 and 60 Hz. Require six
+ * consecutive fast intervals, then count only gaps directly following a fast
+ * interval. A switch down to steady 60 Hz therefore counts at most once.
+ * Three gaps within a quarter second keep us drawing directly until the
+ * fast stream ends.
+ */
+class FrameTaskPacing {
+  private static readonly fastIntervalMs = 12.5;
+  private static readonly windowMs = 250;
+  private static readonly minimumFastIntervals = 6;
+  private static readonly gapLimit = 3;
+  private previous = -Infinity;
+  private lastFast = -Infinity;
+  private fastIntervals = 0;
+  /** Once full, keep the decision for this stream to avoid oscillating between paths. */
+  private readonly gaps: number[] = [];
+
+  reset(): void {
+    this.previous = -Infinity;
+    this.lastFast = -Infinity;
+    this.fastIntervals = 0;
+    this.gaps.length = 0;
+  }
+
+  shouldDefer(timestamp: number): boolean {
+    if (!Number.isFinite(timestamp) || timestamp <= this.previous) return this.gaps.length < FrameTaskPacing.gapLimit;
+    const cutoff = timestamp - FrameTaskPacing.windowMs;
+    if (this.fastIntervals > 0 && this.lastFast < cutoff) this.reset();
+    if (timestamp - this.previous < FrameTaskPacing.fastIntervalMs) {
+      this.fastIntervals++;
+      this.lastFast = timestamp;
+    } else if (this.fastIntervals < FrameTaskPacing.minimumFastIntervals) {
+      this.fastIntervals = 0;
+    } else if (this.previous === this.lastFast && this.gaps.length < FrameTaskPacing.gapLimit) {
+      while (this.gaps.length && this.gaps[0]! < cutoff) this.gaps.shift();
+      this.gaps.push(timestamp);
+    }
+    this.previous = timestamp;
+    return this.gaps.length < FrameTaskPacing.gapLimit;
+  }
+}
+
+/**
  * The on-demand render loop on `requestAnimationFrame` (Swift
  * `ImmersiveMapRenderDriver` with its display link): it runs while
  * `RenderLoopPacing.needsFrameRendering` says so and stops otherwise, and
  * any request or activity wakes it.
  *
- * Each callback: the external camera drive expires, the loop stops if
+ * Each callback: the grace periods expire, the loop stops if
  * nothing needs a frame, and otherwise the frame is drawn when it is due. A
  * browser cannot be asked for a refresh rate, so the rate is met by skipping
  * callbacks: with the headroom allowed (interaction-class activities) every
@@ -339,17 +456,16 @@ export class RenderLoopDriver implements CameraRenderRequests {
   /** With the default clock, a frame's time is the browser's frame timestamp (see `tick`). */
   private readonly usesFrameTimestamps: boolean;
   private readonly onFrameRequested: ((reason: RenderInvalidationReason) => void) | undefined;
+  private readonly frameTasks = new FrameTaskPacing();
   private scheduledHandle: number | null = null;
+  private pendingDraw: (() => void) | null = null;
   private lastFrameTime: number | null = null;
   private isStopped = false;
 
   constructor(options: RenderLoopDriverOptions) {
     this.pacing = new RenderLoopPacing(options.configuration);
     this.renderFrame = options.renderFrame;
-    this.scheduler = options.scheduler ?? {
-      requestAnimationFrame: (callback) => globalThis.requestAnimationFrame(callback),
-      cancelAnimationFrame: (handle) => globalThis.cancelAnimationFrame(handle),
-    };
+    this.scheduler = options.scheduler ?? browserFrameScheduler();
     this.clock = options.now ?? ((): number => performance.now() / 1000);
     this.usesFrameTimestamps = options.now === undefined;
     this.onFrameRequested = options.onFrameRequested;
@@ -357,7 +473,7 @@ export class RenderLoopDriver implements CameraRenderRequests {
 
   /** Whether a frame callback is scheduled: the loop is running. */
   get isRunning(): boolean {
-    return this.scheduledHandle !== null;
+    return this.scheduledHandle !== null || this.pendingDraw !== null;
   }
 
   requestFrame(reason: RenderInvalidationReason = "externalStateChanged"): void {
@@ -379,8 +495,17 @@ export class RenderLoopDriver implements CameraRenderRequests {
     this.setRenderingActivity("interaction", isActive);
   }
 
+  setTouchDownRenderingActive(isActive: boolean): void {
+    this.setRenderingActivity("touchDown", isActive);
+  }
+
   noteExternalCameraDrive(): void {
     this.pacing.noteExternalCameraDrive(this.clock());
+    this.wake();
+  }
+
+  notePointerApproach(): void {
+    this.pacing.notePointerApproach(this.clock());
     this.wake();
   }
 
@@ -396,7 +521,8 @@ export class RenderLoopDriver implements CameraRenderRequests {
   /** A hidden map (a background tab, a detached canvas) parks the loop. Showing it again resumes what accumulated. */
   setParked(parked: boolean): void {
     this.pacing.setParked(parked);
-    this.wake();
+    if (parked) this.cancelPendingFrame();
+    else this.wake();
   }
 
   /** Starts the loop again after `stop`. */
@@ -408,6 +534,12 @@ export class RenderLoopDriver implements CameraRenderRequests {
   /** Stops the loop for good until `start`: the map is being destroyed. */
   stop(): void {
     this.isStopped = true;
+    this.cancelPendingFrame();
+  }
+
+  private cancelPendingFrame(): void {
+    this.frameTasks.reset();
+    this.pendingDraw = null;
     if (this.scheduledHandle !== null) {
       this.scheduler.cancelAnimationFrame(this.scheduledHandle);
       this.scheduledHandle = null;
@@ -415,10 +547,32 @@ export class RenderLoopDriver implements CameraRenderRequests {
   }
 
   private wake(): void {
-    if (this.isStopped || this.scheduledHandle !== null || !this.pacing.needsFrameRendering) {
+    if (this.isStopped || this.isRunning) return;
+    if (!this.pacing.needsFrameRendering) {
+      this.frameTasks.reset();
       return;
     }
-    this.scheduledHandle = this.scheduler.requestAnimationFrame((timestamp) => this.tick(timestamp));
+    this.scheduledHandle = this.scheduler.requestAnimationFrame((timestamp) => {
+      this.scheduledHandle = null;
+      if (!this.scheduler.postFrameTask || !this.pacing.allowsFrameRateHeadroom) {
+        this.frameTasks.reset();
+        this.tick(timestamp);
+        return;
+      }
+      if (!this.frameTasks.shouldDefer(timestamp)) {
+        this.tick(timestamp);
+        return;
+      }
+      // Hold the slot until the task runs. New input joins this draw. A
+      // cancelled task cannot consume a new request after a stop/start.
+      const draw = (): void => {
+        if (this.pendingDraw !== draw) return;
+        this.pendingDraw = null;
+        this.tick(timestamp);
+      };
+      this.pendingDraw = draw;
+      this.scheduler.postFrameTask(draw);
+    });
   }
 
   /**
@@ -431,17 +585,23 @@ export class RenderLoopDriver implements CameraRenderRequests {
    * frame to frame although every frame is on time.
    */
   private tick(timestamp?: number): void {
-    this.scheduledHandle = null;
     const now = this.usesFrameTimestamps && timestamp !== undefined && Number.isFinite(timestamp) ? timestamp / 1000 : this.clock();
-    this.pacing.expireExternalCameraDrive(now);
+    this.pacing.expireGracePeriods(now);
     if (!this.pacing.needsFrameRendering) {
+      this.frameTasks.reset();
       this.lastFrameTime = null;
       return;
     }
     if (this.isFrameDue(now)) {
       this.lastFrameTime = now;
-      if (this.renderFrame(now)) {
-        this.pacing.consumeOneFrameRequest();
+      // Spend the pending request before drawing: a listener that asks for
+      // a frame from inside this frame (a layer source finishing its load
+      // synchronously, say) must survive into the next one instead of
+      // being spent here. When nothing was actually drawn, hand the
+      // request back unless the frame asked for one of its own.
+      const consumed = this.pacing.consumeOneFrameRequest();
+      if (!this.renderFrame(now) && consumed !== null && !this.pacing.hasOneFrameRequest) {
+        this.pacing.requestOneFrame(consumed);
       }
     }
     this.wake();

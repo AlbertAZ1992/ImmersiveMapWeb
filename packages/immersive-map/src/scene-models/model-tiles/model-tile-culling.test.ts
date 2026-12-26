@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { type ModelTileCullModel, runTriangleCount, sampleGrid, spanHoldsSample, visibleModelRuns } from "./model-tile-culling.ts";
-import { cullModels, ModelSelectionCache } from "./model-tile-mesh.ts";
+import { cullModels, type ModelTileMesh } from "./model-tile-mesh.ts";
+import { ModelTileCuts, sceneHiddenModels } from "./model-tile-hiding.ts";
 import { cullKey, keysEqual } from "./model-tile-triangle-culler.ts";
 
 /**
@@ -15,7 +16,7 @@ function storedToClip(): Float64Array {
   return Float64Array.from([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0.5, 0, -1, -1, 0.25, 1]);
 }
 
-const box = (min: [number, number, number], max: [number, number, number], firstIndex: number, indexCount: number): ModelTileCullModel => ({ firstIndex, indexCount, boundsMinimum: min, boundsMaximum: max });
+const box = (min: [number, number, number], max: [number, number, number], firstIndex: number, indexCount: number, firstVertex = 0): ModelTileCullModel => ({ firstIndex, indexCount, firstVertex, boundsMinimum: min, boundsMaximum: max });
 const tileMin: [number, number, number] = [0, 0, 0];
 const tileMax: [number, number, number] = [4096, 4096, 100];
 
@@ -45,8 +46,15 @@ describe("visibleModelRuns", () => {
   it("keeps the models in view, merging neighbours into one run", () => {
     const models = [box([100, 100, 0], [1000, 1000, 50], 0, 30), box([1000, 1000, 0], [2000, 2000, 50], 30, 60), box([3000, 3000, 0], [4000, 4000, 50], 90, 9)];
     const runs = visibleModelRuns(models, tileMin, tileMax, matrix, size, size, sampleGrid(1));
-    expect(runs).toEqual([0, 33]);
+    expect(runs).toEqual([0, 33, 0]);
     expect(runTriangleCount(runs)).toBe(33);
+  });
+
+  it("keeps neighbours apart whose indices count from vertices of their own", () => {
+    const models = [box([100, 100, 0], [1000, 1000, 50], 0, 30, 0), box([1000, 1000, 0], [2000, 2000, 50], 30, 60, 17)];
+    const runs = visibleModelRuns(models, tileMin, tileMax, matrix, size, size, sampleGrid(1));
+    expect(runs).toEqual([0, 10, 0, 10, 20, 17]);
+    expect(runTriangleCount(runs)).toBe(30);
   });
 
   it("leaves out a model outside the view and splits the runs around it", () => {
@@ -54,52 +62,54 @@ describe("visibleModelRuns", () => {
     const shifted = matrix.slice();
     shifted[12] = -2;
     const models = [box([100, 100, 0], [500, 500, 50], 0, 3), box([2500, 100, 0], [3000, 500, 50], 3, 3), box([3500, 100, 0], [4000, 500, 50], 6, 3)];
-    expect(visibleModelRuns(models, tileMin, tileMax, shifted, size, size, sampleGrid(1))).toEqual([1, 2]);
+    expect(visibleModelRuns(models, tileMin, tileMax, shifted, size, size, sampleGrid(1))).toEqual([1, 2, 0]);
     const gap = [box([2500, 100, 0], [3000, 500, 50], 0, 3), box([100, 100, 0], [500, 500, 50], 3, 3), box([3500, 100, 0], [4000, 500, 50], 6, 3)];
-    expect(visibleModelRuns(gap, tileMin, tileMax, shifted, size, size, sampleGrid(1))).toEqual([0, 1, 2, 1]);
+    expect(visibleModelRuns(gap, tileMin, tileMax, shifted, size, size, sampleGrid(1))).toEqual([0, 1, 0, 2, 1, 0]);
   });
 
   it("keeps a model a tenth of a pixel wide over a pixel centre and leaves out one between centres", () => {
     // 10.45 to 10.55 pixels on both axes: the centre at 10.5 is inside.
-    expect(visibleModelRuns([box([1045, 1045, 0], [1055, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(1))).toEqual([0, 1]);
+    expect(visibleModelRuns([box([1045, 1045, 0], [1055, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(1))).toEqual([0, 1, 0]);
     // 10.6 to 10.9 pixels across: no centre within the margin, whatever its height on the screen.
     expect(visibleModelRuns([box([1060, 1045, 0], [1090, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(1))).toEqual([]);
     // The same model on a 4x drawable covers the sample at 10.625.
-    expect(visibleModelRuns([box([1060, 1045, 0], [1090, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(4))).toEqual([0, 1]);
+    expect(visibleModelRuns([box([1060, 1045, 0], [1090, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(4))).toEqual([0, 1, 0]);
   });
 
   it("keeps a model reaching behind the eye", () => {
     // w goes negative toward the top of the box.
     const behind = matrix.slice();
     behind[11] = -2;
-    expect(visibleModelRuns([box([100, 100, 0], [4000, 4000, 100], 0, 3)], tileMin, tileMax, behind, size, size, sampleGrid(1))).toEqual([0, 1]);
+    expect(visibleModelRuns([box([100, 100, 0], [4000, 4000, 100], 0, 3)], tileMin, tileMax, behind, size, size, sampleGrid(1))).toEqual([0, 1, 0]);
   });
 });
 
 describe("cullModels", () => {
-  const model = (firstIndex: number, indexCount: number) => ({ id: "", firstIndex, indexCount, boundsMinimum: [0, 0, 0] as const, boundsMaximum: [1, 1, 1] as const, latitude: 0, longitude: 0, altitudeMeters: 0 });
+  const model = (firstIndex: number, indexCount: number) => ({ id: `way/${firstIndex}`, firstIndex, indexCount, boundsMinimum: [0, 0, 0] as const, boundsMaximum: [1, 1, 1] as const, latitude: 0, longitude: 0, altitudeMeters: 0 });
 
-  it("keeps adjacent models and their own building masks when one landmark draws", () => {
-    const tower = { ...model(0, 3), id: "tower", replacedBuildingIds: { 14: [101, 102] } };
-    const cafe = { ...model(3, 6), id: "cafe", replacedBuildingIds: { 14: [102, 103] } };
-    const tile = {
-      models: [tower, cafe],
-      replacedBuildingIDs: new Map([[14, new Set([101, 102, 103])]]),
-    };
-    const cache = new ModelSelectionCache();
-    expect(cache.select(tile, new Set())).toBe(tile);
-    expect(cache.select(tile, new Set(["other"]))).toBe(tile);
-    const kept = cache.select(tile, new Set(["tower"]));
+  it("keeps adjacent models while a scene landmark replaces a tower", () => {
+    const tower = { ...model(0, 3), id: "tower" };
+    const cafe = { ...model(3, 6), id: "cafe" };
+    const tile = { models: [tower, cafe] } as unknown as ModelTileMesh;
+    const cuts = new ModelTileCuts();
+    const manual = new Set(["other"]);
+    expect(sceneHiddenModels(manual, new Set())).toBe(manual);
+    expect(cuts.cut(tile)).toBeUndefined();
+    cuts.update(sceneHiddenModels(manual, new Set(["tower"])));
+    const kept = cuts.cut(tile);
     expect(kept?.models).toEqual([cafe]);
-    expect(kept?.replacedBuildingIDs.get(14)).toEqual(new Set([102, 103]));
-    expect(cache.select(tile, new Set(["tower", "other"]))).toBe(kept);
-    expect(cache.select(tile, new Set(["tower", "cafe"]))).toBeNull();
-    expect(cache.select(tile, new Set(["cafe"]))?.models).toEqual([tower]);
-    expect(cache.select(tile, new Set())).toBe(tile);
+    cuts.update(new Set(["tower"]));
+    expect(cuts.cut(tile)).toBe(kept);
+    cuts.update(sceneHiddenModels(new Set(["cafe"]), new Set(["tower"])));
+    expect(cuts.cut(tile)?.models).toEqual([]);
+    cuts.update(new Set(["cafe"]));
+    expect(cuts.cut(tile)?.models).toEqual([tower]);
+    cuts.update(new Set());
+    expect(cuts.cut(tile)).toBeUndefined();
   });
 
   it("takes the models in the index buffer's order", () => {
-    expect(cullModels({ indexCount: 9, models: [model(6, 3), model(0, 6)] }).map((m) => m.firstIndex)).toEqual([0, 6]);
+    expect(cullModels({ indexCount: 9, models: [model(6, 3), model(0, 6)] }).map((m) => [m.id, m.firstIndex])).toEqual([["way/0", 0], ["way/6", 6]]);
   });
 
   it("takes none when a model is not whole triangles inside the buffer", () => {
@@ -109,10 +119,10 @@ describe("cullModels", () => {
 });
 
 describe("cullKey", () => {
-  const job = { projectionView: new Float64Array(16).fill(1), model: new Float64Array(16).fill(2), depthBias: 0.01, runs: [0, 10] };
+  const job = { projectionView: new Float64Array(16).fill(1), model: new Float64Array(16).fill(2), depthBias: 0.01, runs: [0, 10, 0] };
 
   it("is equal for the same camera, matrix, drawable, samples and runs", () => {
-    expect(keysEqual(cullKey(job, 100, 50, sampleGrid(1)), cullKey({ ...job, runs: [0, 10] }, 100, 50, sampleGrid(1)))).toBe(true);
+    expect(keysEqual(cullKey(job, 100, 50, sampleGrid(1)), cullKey({ ...job, runs: [0, 10, 0] }, 100, 50, sampleGrid(1)))).toBe(true);
   });
 
   it("differs when any of them changes", () => {
@@ -122,7 +132,7 @@ describe("cullKey", () => {
     expect(keysEqual(key, cullKey({ ...job, projectionView: moved }, 100, 50, sampleGrid(1)))).toBe(false);
     expect(keysEqual(key, cullKey(job, 101, 50, sampleGrid(1)))).toBe(false);
     expect(keysEqual(key, cullKey(job, 100, 50, sampleGrid(4)))).toBe(false);
-    expect(keysEqual(key, cullKey({ ...job, runs: [0, 5, 6, 4] }, 100, 50, sampleGrid(1)))).toBe(false);
+    expect(keysEqual(key, cullKey({ ...job, runs: [0, 5, 0, 6, 4, 0] }, 100, 50, sampleGrid(1)))).toBe(false);
     expect(keysEqual(key, cullKey({ ...job, depthBias: 0.02 }, 100, 50, sampleGrid(1)))).toBe(false);
   });
 });

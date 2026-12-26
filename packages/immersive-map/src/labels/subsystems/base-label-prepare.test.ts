@@ -11,7 +11,6 @@
 import { describe, expect, test } from "vitest";
 import type { ImmersiveMapCameraState } from "../../camera/immersive-map-camera-state.ts";
 import { mat4FromColumns } from "../../math/matrix.ts";
-import { BuildingRiseCoverage } from "../../tile/placement/building-rise-coverage.ts";
 import { makePlaceTile, type PlaceTile } from "../../tile/placement/place-tile.ts";
 import type { RoadLabelsMeta, TextLabelPlacementInput } from "../../tile/store/prepared-labels.ts";
 import type { GpuTile } from "../../tile/store/tile-gpu.ts";
@@ -29,7 +28,7 @@ interface Label {
   readonly minZoom?: number;
 }
 
-const emptyRoad: RoadLabelsMeta = { pathInputs: [], pathRanges: [], pathLabels: [], labelStyle: null, glyphBounds: [], glyphBoundRanges: [], sizes: [], anchorRanges: [], anchors: [] };
+const emptyRoad: RoadLabelsMeta = { pathInputs: [], pathRanges: [], pathLabels: [], styleRuns: [], glyphBounds: [], glyphBoundRanges: [], sizes: [], anchorRanges: [], anchors: [] };
 
 /** A road named along v = 0.5 from u = 0.1 to u = 0.9, one anchor in its middle, two glyphs. */
 const straightRoad: RoadLabelsMeta = {
@@ -39,7 +38,7 @@ const straightRoad: RoadLabelsMeta = {
   ],
   pathRanges: [{ start: 0, count: 2, labelIndex: 0 }],
   pathLabels: [{ text: "Main", key: "9" }],
-  labelStyle: null,
+  styleRuns: [],
   glyphBounds: [
     [0, 12, -2, 8],
     [12, 24, -2, 8],
@@ -54,8 +53,7 @@ const straightRoad: RoadLabelsMeta = {
 function sourceTile(tile: Tile, labels: readonly Label[], road: RoadLabelsMeta = emptyRoad): LabelSourceTile {
   const placementInputs: TextLabelPlacementInput[] = labels.map((label) => ({
     uv: label.uv,
-    roofHeight: 0,
-    liftsToRoof: false,
+    buildingFeatureId: "0",
     key: String(label.key),
     sortKey: 0,
     collisionPriority: label.priority ?? 0,
@@ -96,8 +94,8 @@ function frame(placements: PlaceTile<LabelSourceTile>[], timeSeconds: number, ov
     globeConstants: undefined,
     centerWorldMercator: [0.25, 0.25],
     tileZoomLevel: 1,
-    buildingRise: BuildingRiseCoverage.none,
-    buildingRiseSignature: 0,
+    roofs: { isEmpty: true, roofOfLabel: () => 0 },
+    roofsSignature: 0,
     ...overrides,
   };
 }

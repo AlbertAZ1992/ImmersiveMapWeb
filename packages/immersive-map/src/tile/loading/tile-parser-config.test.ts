@@ -6,6 +6,7 @@
 
 import { describe, expect, test } from "vitest";
 import { ImmersiveMapSettings } from "../../configuration/immersive-map-settings.ts";
+import { groundFlatteningGrid } from "../../configuration/tile-settings.ts";
 import { applyTheme, protomapsBasemapMapStyle } from "../../style/theme.ts";
 import { labelAtlasGlyphs, preparedTileCacheNamespace, tileParseOptionsConfig, tileParserConfig } from "./tile-parser-config.ts";
 import { daySettings, nightSettings } from "../../testing/day-settings.ts";
@@ -13,10 +14,9 @@ import { daySettings, nightSettings } from "../../testing/day-settings.ts";
 const archive = "https://tiles.example.com/planet.pmtiles";
 
 describe("tileParseOptionsConfig", () => {
-  test("the day's values: buildings from zoom 14, the deepest zoom 15, trees from the buildings' zoom", () => {
+  test("the day's values: the deepest zoom 15, trees from zoom 14 though the buildings stand from 13", () => {
     const options = tileParseOptionsConfig(daySettings);
-    expect(options.buildingMinimumSourceZoom).toBe(14);
-    expect(options.buildingDeepestSourceZoom).toBe(15);
+    expect(options.deepestSourceZoom).toBe(15);
     expect(options.labelsEnabled).toBe(true);
     expect(options.addTestBorders).toBe(false);
     expect(options.groundReliefEnabled).toBe(false);
@@ -26,7 +26,7 @@ describe("tileParseOptionsConfig", () => {
   });
 
   test("the parse reads the archive's depth", () => {
-    expect(tileParseOptionsConfig(daySettings.tileMaximumZoomLevel(14)).buildingDeepestSourceZoom).toBe(14);
+    expect(tileParseOptionsConfig(daySettings.tileMaximumZoomLevel(14)).deepestSourceZoom).toBe(14);
   });
 
   test("the trees off place none", () => {
@@ -34,10 +34,12 @@ describe("tileParseOptionsConfig", () => {
   });
 
   test("the flattening's grids are clamped and keyed by zoom", () => {
-    const settings = daySettings.groundFlattening({ grid: 1000, gridByTileZoom: { 12: 0, 13: 96 } });
+    const settings = daySettings.groundFlattening({ grid: 1000, gridByTileZoom: { 12: 0, 13: 96, 14: 512, 15: 1000 } });
     const options = tileParseOptionsConfig(settings);
-    expect(options.groundFlatteningGrid).toBe(256);
-    expect(options.groundFlatteningGridByTileZoom).toEqual({ "12": 1, "13": 96 });
+    expect(options.groundFlatteningGrid).toBe(512);
+    expect(options.groundFlatteningGridByTileZoom).toEqual({ "12": 1, "13": 96, "14": 512, "15": 512 });
+    const drawn = [12, 13, 14, 15, 16].map((zoom) => groundFlatteningGrid(settings.tiles.groundFlattening, zoom));
+    expect(drawn, "the draws take the grid the tile was cut to").toEqual([1, 96, 512, 512, 512]);
   });
 
   test("the relief raises the flattened ground", () => {

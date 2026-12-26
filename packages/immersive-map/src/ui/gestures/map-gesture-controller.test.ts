@@ -125,7 +125,7 @@ describe("MapGestureController", () => {
     expect(map.taps).toEqual([]);
   });
 
-  test("a fast release on the globe starts the inertia, the flat map has none", () => {
+  test("a fast release glides on, on the globe and on the flat map, until a touch that is then no tap", () => {
     const globe = makeMap(ImmersiveMapCameraPosition.make(0, 0, 2));
     globe.pointer("pointerdown", 1, 100, 150);
     for (let step = 1; step <= 6; step++) {
@@ -147,7 +147,37 @@ describe("MapGestureController", () => {
       flat.pointer("pointermove", 1, 100 + step * 20, 150);
     }
     flat.pointer("pointerup", 1, 220, 150);
+    expect(flat.cameraAnimationRuntime.isGlobeCameraPanInertiaActive).toBe(true);
+    flat.advance(0.1);
+    flat.pointer("pointerdown", 2, 200, 150);
     expect(flat.cameraAnimationRuntime.isGlobeCameraPanInertiaActive).toBe(false);
+    flat.pointer("pointerup", 2, 200, 150);
+    flat.fireTimers();
+    expect(flat.taps, "the touch was for the glide").toEqual([]);
+    flat.advance(1);
+    flat.pointer("pointerdown", 3, 200, 150);
+    flat.pointer("pointerup", 3, 200, 150);
+    flat.fireTimers();
+    expect(flat.taps).toHaveLength(1);
+  });
+
+  test("a pinch lifted fast zooms on, and one held still does not", () => {
+    const pinch = (rest: number) => {
+      const map = makeMap();
+      map.pointer("pointerdown", 1, 150, 150);
+      map.pointer("pointerdown", 2, 250, 150);
+      for (let step = 1; step <= 6; step++) {
+        map.advance(0.01);
+        map.pointer("pointermove", 1, 150 - step * 10, 150);
+        map.pointer("pointermove", 2, 250 + step * 10, 150);
+      }
+      map.advance(rest);
+      map.pointer("pointerup", 1, 90, 150);
+      map.pointer("pointerup", 2, 310, 150);
+      return map.cameraAnimationRuntime.isPinchZoomInertiaActive;
+    };
+    expect(pinch(0)).toBe(true);
+    expect(pinch(0.3)).toBe(false);
   });
 
   test("a pinch zooms at the fingers' centre", () => {
@@ -165,6 +195,22 @@ describe("MapGestureController", () => {
     expect(map.interactionRuntime.isActive("mapPinch")).toBe(false);
   });
 
+  test("a pinch never tilts, though the fingers then move together", () => {
+    const map = makeMap();
+    map.pointer("pointerdown", 1, 150, 150);
+    map.pointer("pointerdown", 2, 250, 150);
+    map.pointer("pointermove", 1, 130, 150);
+    map.pointer("pointermove", 2, 270, 150);
+    expect(map.interactionRuntime.isActive("mapPinch")).toBe(true);
+    for (let step = 1; step <= 5; step++) {
+      map.pointer("pointermove", 1, 130, 150 + step * 10);
+      map.pointer("pointermove", 2, 270, 150 + step * 10);
+    }
+    map.cameraAnimationRuntime.advanceAnimationsIfNeeded(101);
+    expect(map.interactionRuntime.isActive("mapTilt")).toBe(false);
+    expect(map.cameraRuntime.currentCameraState()!.pitch).toBe(0);
+  });
+
   test("a two-finger twist rotates by the rotation sensitivity", () => {
     const map = makeMap();
     map.pointer("pointerdown", 1, 150, 150);
@@ -180,15 +226,87 @@ describe("MapGestureController", () => {
     expect(map.cameraRuntime.currentCameraState()!.bearing, "the map turns with the fingers").toBeGreaterThan(0);
   });
 
+  test.each([1, 2])("an extra report from finger %i cannot delay a turn by a frame", (finger) => {
+    const map = makeMap();
+    map.pointer("pointerdown", 1, 140, 150);
+    map.pointer("pointerdown", 2, 260, 150);
+    map.pointer("pointermove", finger, finger === 1 ? 140 : 260, 150);
+    map.gestures.flushPendingTouch();
+
+    const turn = (degrees: number): number => {
+      map.advance(1 / 60);
+      const angle = degrees * Math.PI / 180;
+      map.pointer("pointermove", 1, 140, 150);
+      map.pointer("pointermove", 2, 140 + 120 * Math.cos(angle), 150 + 120 * Math.sin(angle));
+      map.gestures.flushPendingTouch();
+      return map.cameraRuntime.currentCameraState()!.bearing * 180 / Math.PI;
+    };
+    const sensitivity = daySettings.camera.rotationGestureSensitivity;
+    expect(turn(2.52), "still below the threshold").toBe(0);
+    expect(turn(11.05)).toBeCloseTo(11.05 * sensitivity, 4);
+    expect(turn(21.3)).toBeCloseTo(21.3 * sensitivity, 4);
+  });
+
+  test("a fast two-finger tilt after a lone report never looks like a twist", () => {
+    const map = makeMap();
+    map.pointer("pointerdown", 1, 150, 100);
+    map.pointer("pointerdown", 2, 250, 100);
+    map.pointer("pointermove", 1, 150, 101);
+    map.gestures.flushPendingTouch();
+    map.advance(1 / 60);
+    map.pointer("pointermove", 1, 150, 126);
+    expect(map.interactionRuntime.hasActiveUserInteraction).toBe(false);
+    map.pointer("pointermove", 2, 250, 126);
+    map.gestures.flushPendingTouch();
+    expect(map.interactionRuntime.isActive("mapTilt")).toBe(true);
+    expect(map.interactionRuntime.isActive("mapRotation")).toBe(false);
+    expect(map.cameraRuntime.currentCameraState()!.bearing).toBe(0);
+  });
+
+  test("a turn around a stationary finger takes the latest position once, before drawing", () => {
+    const map = makeMap();
+    map.pointer("pointerdown", 1, 150, 100);
+    map.pointer("pointerdown", 2, 250, 100);
+    map.pointer("pointermove", 2, 250, 105);
+    map.pointer("pointermove", 2, 250, 120);
+    map.pointer("pointermove", 2, 250, 130);
+    map.gestures.flushPendingTouch();
+    expect(map.interactionRuntime.isActive("mapRotation")).toBe(true);
+    const expected = Math.atan2(30, 100) * daySettings.camera.rotationGestureSensitivity;
+    expect(map.cameraRuntime.currentCameraState()!.bearing).toBeCloseTo(expected, 6);
+    map.gestures.flushPendingTouch();
+    expect(map.cameraRuntime.currentCameraState()!.bearing).toBeCloseTo(expected, 6);
+  });
+
+  test.each(["pointerup", "pointercancel", "detach"])("a pending touch cannot start a gesture after %s", (end) => {
+    const map = makeMap();
+    map.pointer("pointerdown", 1, 150, 100);
+    map.pointer("pointerdown", 2, 250, 100);
+    map.pointer("pointermove", 1, 150, 130);
+    if (end === "detach") map.gestures.detach();
+    else map.pointer(end, 1, 150, 130);
+    map.gestures.flushPendingTouch();
+    expect(map.interactionRuntime.hasActiveUserInteraction).toBe(false);
+    expect(map.cameraRuntime.currentCameraState()!.bearing).toBe(0);
+  });
+
   test("a side-by-side vertical two-finger drag tilts, a stacked one never does", () => {
     const map = makeMap();
+    const before = map.cameraRuntime.currentCameraState()!;
     map.pointer("pointerdown", 1, 150, 100);
     map.pointer("pointerdown", 2, 250, 100);
     for (let step = 1; step <= 5; step++) {
       map.pointer("pointermove", 1, 150, 100 + step * 10);
       map.pointer("pointermove", 2, 250, 100 + step * 10);
     }
+    // The fingers spread and turn a little on the way: a tilt stays a tilt.
+    map.pointer("pointermove", 1, 140, 160);
+    map.pointer("pointermove", 2, 265, 170);
     expect(map.interactionRuntime.isActive("mapTilt")).toBe(true);
+    expect(map.interactionRuntime.isActive("mapPinch"), "a tilt never zooms").toBe(false);
+    expect(map.interactionRuntime.isActive("mapRotation"), "a tilt never turns").toBe(false);
+    expect(map.cameraRuntime.currentCameraState()!.zoom).toBe(before.zoom);
+    expect(map.cameraRuntime.currentCameraState()!.bearing).toBe(before.bearing);
     map.cameraAnimationRuntime.advanceAnimationsIfNeeded(101);
     expect(map.cameraRuntime.currentCameraState()!.pitch, "dragging down tilts further").toBeGreaterThan(0);
     map.pointer("pointerup", 1, 150, 150);
@@ -458,6 +576,7 @@ describe("MapGestureController", () => {
 
   test("a drag in the zoom zone zooms instead of panning, for touch only", () => {
     const map = makeMap();
+    map.zones.applyControlZones({ isPitchZoneEnabled: true, isZoomZoneEnabled: true }, false);
     const before = map.cameraRuntime.currentCameraState()!;
     // The zoom zone is the bottom trailing 132 by 240.
     map.pointer("pointerdown", 1, 350, 250);
@@ -472,6 +591,7 @@ describe("MapGestureController", () => {
     expect(map.interactionRuntime.isActive("zoomControl")).toBe(false);
 
     const mouse = makeMap();
+    mouse.zones.applyControlZones({ isPitchZoneEnabled: true, isZoomZoneEnabled: true }, false);
     mouse.pointer("pointerdown", 2, 350, 250, { pointerType: "mouse" });
     mouse.pointer("pointermove", 2, 350, 200, { pointerType: "mouse" });
     expect(mouse.interactionRuntime.isActive("mapPan"), "a mouse pans the whole map").toBe(true);
@@ -479,6 +599,7 @@ describe("MapGestureController", () => {
 
   test("a drag in the pitch zone tilts, and a disabled zone pans", () => {
     const map = makeMap();
+    map.zones.applyControlZones({ isPitchZoneEnabled: true, isZoomZoneEnabled: true }, false);
     // The pitch zone is the bottom leading 88 by 188. Its value runs from
     // the full tilt at the top to level at the bottom, so dragging down
     // tilts further.

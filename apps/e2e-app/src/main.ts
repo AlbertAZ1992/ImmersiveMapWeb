@@ -44,13 +44,24 @@ function render(map: ImmersiveMap): void {
   ].join("\n");
 }
 
+const archive = params.get("archive");
+
+// Both styles name hosted sources. Keep fixture runs local across a style
+// change too. The fixture vector tiles include the buildings layer.
+function settingsFromStyleFile(file: Uint8Array): ImmersiveMapSettings {
+  const style = ImmersiveMapSettings.fromStyleFile(file);
+  if (archive !== "/fixtures/fixtures.pmtiles") return style;
+  return style.tileArchive(archive).buildingTiles({ archiveURL: archive }).modelArchive("/fixtures/models.pmtiles");
+}
+
 // The map draws by a style file: the day's, or with `night=1` the night's.
-let settings = ImmersiveMapSettings.fromStyleFile(params.get("night") === "1" ? nightStyleFile : dayStyleFile);
+let settings = settingsFromStyleFile(params.get("night") === "1" ? nightStyleFile : dayStyleFile);
 // `globe=0` keeps the flat map at every zoom (for A/B measurements).
 if (params.get("globe") === "0") settings = settings.globe({ isEnabled: false });
 // Stage 4 switches: the antialiasing and the scene's parts.
 if (params.get("msaa") === "1") settings = settings.msaa({ isEnabled: true });
 if (params.get("fxaa") === "1") settings = settings.fxaa({ isEnabled: true });
+if (params.get("bloom") === "1") settings = settings.bloom({ isEnabled: true });
 if (params.get("shadows") === "0") settings = settings.shadows({ isEnabled: false });
 if (params.get("trees") === "0") settings = settings.trees({ isEnabled: false });
 // Stage 5: `relief=1` raises the ground on the terrain, `terrain=` names a
@@ -76,13 +87,19 @@ if (fallback === "localFirst" || fallback === "international") settings = settin
 if (glyphs === "baked" || glyphs === "system") settings = settings.labelSettings({ glyphs });
 const terrain = params.get("terrain");
 if (terrain) settings = settings.terrain(ImmersiveMapTerrainSource.make({ tileURLTemplate: terrain, encoding: "terrarium", credit: null }));
-const archive = params.get("archive");
 // The building models are the style file's. `modelArchive=hosted` reads
-// the hosted archive, `modelArchive=<url>` another one (`/fixtures/models.pmtiles`
-// the local fixtures).
+// the hosted tiles, `modelArchive=<url>` an archive (`/fixtures/models.pmtiles`
+// the local fixtures), and one with `{z}` in it tiles at those addresses.
 const modelArchive = params.get("modelArchive");
-if (modelArchive === "hosted") settings = settings.modelArchive(ImmersiveMapTilesService.modelArchiveURL);
+if (modelArchive === "hosted") settings = settings.modelTileURLTemplate(ImmersiveMapTilesService.modelTileURLTemplate);
+else if (modelArchive?.includes("{z}")) settings = settings.modelTileURLTemplate(modelArchive);
 else if (modelArchive && modelArchive !== "none") settings = settings.modelArchive(modelArchive);
+// The roads as meshes: `roadArchive=<url>` reads an archive of road tiles
+// (`/fixtures/roads.pmtiles`), and `roads=0` turns them off with the
+// archive still named.
+const roadArchive = params.get("roadArchive");
+if (roadArchive) settings = settings.roadArchive(roadArchive);
+if (params.get("roads") === "0") settings = settings.roads3DEnabled(false);
 // `gridAtCreate=1` hands the tile grid's controller to the map as it is built, in place of attaching it after.
 const gridAtCreate = params.get("gridAtCreate") === "1" ? new ImmersiveMapTileGridController() : undefined;
 const map = await ImmersiveMap.create({
@@ -115,7 +132,7 @@ map.onFrame((event) => {
   lastFrame = event;
   settle.visible = event.visibleTiles;
   // The terrain the relief waits for counts as loading: a settled frame has its mountains.
-  settle.loading = event.loadingTiles + event.pendingTerrainTiles + event.pendingLayerMeshes + event.pendingSceneModelMeshes;
+  settle.loading = event.loadingTiles + event.pendingTerrainTiles + event.pendingLayerMeshes + event.pendingSceneModelMeshes + event.pendingBuildingTiles;
   settle.lastFrame = performance.now();
   frameTimes.push(event.cpuMilliseconds);
   if (frameTimes.length > 300) frameTimes.shift();
@@ -150,6 +167,6 @@ if (params.get("trace") === "1") addTraceRecorder(map);
 // `remotelog=1` sends the console and the map's state to the dev server, for a phone.
 watchMapRemotely(map);
 // What scripts/screenshots.mjs adds the reference's pins and scene models with.
-Object.assign(window, { ImmersiveMapPin, ImmersiveMapSceneModel, ImmersiveMapSettings, dayStyleFile, nightStyleFile });
+Object.assign(window, { ImmersiveMapPin, ImmersiveMapSceneModel, ImmersiveMapSettings, dayStyleFile, nightStyleFile, settingsFromStyleFile });
 // The debug panel stands where the e2e app's own HUD does.
 if (params.get("hud") === "0" || params.get("debug") === "1") document.getElementById("hud")!.style.display = "none";

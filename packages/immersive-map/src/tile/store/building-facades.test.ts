@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { facadeTable, writeFacades } from "./building-facades.ts";
-import type { ArenaSlot, TileArenaMeta } from "./tile-gpu.ts";
-
-const slots: ArenaSlot[] = [
-  { kind: "extrudedVertices" },
-  { kind: "extrudedIndices" },
-  { kind: "extrudedStyles" },
-];
+import type { BuildingTileMeta } from "../../buildings/building-tile-format.ts";
 
 function tile(width: 2 | 4) {
   const arena = new ArrayBuffer(528);
@@ -18,7 +12,11 @@ function tile(width: 2 | 4) {
       { byteOffset: 256, byteCount: width * 6, elementCount: 6, indexWidth: width },
       { byteOffset: 512, byteCount: 8, elementCount: 1 },
     ],
-  } as unknown as TileArenaMeta;
+    modelRanges: {},
+    formatVersion: 4,
+    quarterIndexStarts: [],
+    isFlat: false,
+  } satisfies BuildingTileMeta;
   const Type = width === 2 ? Uint16Array : Uint32Array;
   new Type(arena, 256, 6).set([0, 1, 2, 3, 4, 5]);
   new Uint8Array(arena, 512).fill(37);
@@ -31,7 +29,7 @@ function tile(width: 2 | 4) {
 }
 
 function records({ arena, meta }: ReturnType<typeof tile>) {
-  const layout = facadeTable(meta, slots, arena.byteLength)!;
+  const layout = facadeTable(meta, arena.byteLength)!;
   const { offset, byteCount } = layout.table;
   expect(offset % 256).toBe(0);
   const result = new ArrayBuffer(offset + byteCount);
@@ -79,9 +77,9 @@ describe("facade table", () => {
   it("skips unpopulated or incompatible vertex data", () => {
     const { meta, arena } = tile(2);
     meta.spans[0]!.byteCount = 64;
-    expect(facadeTable(meta, slots, arena.byteLength)).toBeUndefined();
+    expect(facadeTable(meta, arena.byteLength)).toBeUndefined();
     meta.spans[0]!.byteCount = 72;
     meta.buildingAnchors = [];
-    expect(facadeTable(meta, slots, arena.byteLength)).toBeUndefined();
+    expect(facadeTable(meta, arena.byteLength)).toBeUndefined();
   });
 });

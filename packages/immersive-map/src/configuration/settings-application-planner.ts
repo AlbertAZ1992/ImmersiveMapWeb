@@ -23,7 +23,9 @@ export type ImmersiveMapSettingsChangeDomain =
   | "debug"
   | "controls"
   | "modelArchive"
-  | "tileGrid";
+  | "tileGrid"
+  | "buildingTiles"
+  | "roadArchive";
 
 /** Every change domain, in the order declared. */
 export const settingsChangeDomains: readonly ImmersiveMapSettingsChangeDomain[] = Object.freeze([
@@ -41,6 +43,8 @@ export const settingsChangeDomains: readonly ImmersiveMapSettingsChangeDomain[] 
   "controls",
   "modelArchive",
   "tileGrid",
+  "buildingTiles",
+  "roadArchive",
 ]);
 
 /**
@@ -126,8 +130,8 @@ export function planSettingsApplication(
     mark("debug", ["liveApply"]);
   }
 
-  // Light, shadows and the atmosphere are per-frame uniforms read from the
-  // frame's context. The shadow-map texture is reallocated lazily on
+  // Light, shadows, the atmosphere and the models' lighting are per-frame
+  // uniforms read from the frame's context. The shadow-map texture is reallocated lazily on
   // resolution change, so all of them apply live without recreating the
   // renderer. The stars are made again in place when what they are made of
   // changes.
@@ -141,27 +145,26 @@ export function planSettingsApplication(
     differ(previous.scene.fog, next.scene.fog) ||
     differ(previous.scene.groundFog, next.scene.groundFog) ||
     differ(previous.scene.mountainGroundFog, next.scene.mountainGroundFog) ||
+    differ(previous.scene.modelLighting, next.scene.modelLighting) ||
     differ(previous.scene.starfield, next.scene.starfield);
   if (sceneLiveChanged) {
     mark("scene", ["liveApply"]);
   }
   // The buildings' and the trees' drawers read their settings per frame.
-  // What the parser keeps of a tile by them (the zoom the buildings start
-  // at, whether a tile stands trees and how many) is part of the tiles'
-  // identity: a change of those prepares the tiles again behind the ones on
-  // screen.
+  // What the parser keeps of a tile by them (whether a tile stands trees and
+  // how many) is part of the tiles' identity: a change of those prepares the
+  // tiles again behind the ones on screen.
   if (differ(previous.scene.extrusion, next.scene.extrusion) || differ(previous.scene.trees, next.scene.trees)) {
     const before = tileParseOptionsConfig(ImmersiveMapSettings.from(previous));
     const after = tileParseOptionsConfig(ImmersiveMapSettings.from(next));
     const parsedAlike =
-      before.buildingMinimumSourceZoom === after.buildingMinimumSourceZoom &&
       before.treeMinimumSourceZoom === after.treeMinimumSourceZoom &&
       before.treeMaximumPerTile === after.treeMaximumPerTile;
     mark("scene", parsedAlike ? ["liveApply"] : ["invalidateCaches", "rebuildPreparedData"]);
   }
 
   // The depth decides how the tiles are parsed (the quarters a tile coarser
-  // than the deepest keeps) and the prepared tiles' namespace: the web map
+  // than the deepest keeps its trees by) and the prepared tiles' namespace: the web map
   // builds its tile workers again for it, behind the tiles on screen. The
   // rest of the coverage is read per frame.
   if (resolvedMaximumZoomLevel(previous.tiles) !== resolvedMaximumZoomLevel(next.tiles)) {
@@ -274,6 +277,18 @@ export function planSettingsApplication(
   // The grid is worked out anew every frame from its settings.
   if (differ(previous.tileGrid, next.tileGrid)) {
     mark("tileGrid", ["liveApply"]);
+  }
+
+  // Another source of the buildings, or other budgets, are another store of
+  // them, made in place. The map's own tiles hold no building either way.
+  if (differ(previous.buildingTiles, next.buildingTiles)) {
+    mark("buildingTiles", ["liveApply"]);
+  }
+
+  // Another source of the roads, or the roads turned on or off, is another
+  // store of them, made in place. Their colours are read per frame.
+  if (differ(previous.roadArchive, next.roadArchive)) {
+    mark("roadArchive", ["liveApply"]);
   }
 
   return { changedDomains, actions, requiresRendererRecreation: actions.has("recreateRenderer") };

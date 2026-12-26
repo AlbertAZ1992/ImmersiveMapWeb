@@ -12,6 +12,8 @@ import { deepFreeze, mergeOptions } from "../configuration/deep.ts";
 import type { Options } from "../configuration/deep.ts";
 import { ImmersiveMapSettings } from "../configuration/immersive-map-settings.ts";
 import type { AtmosphereOptions, GlobeLightOptions, ShadowOptions } from "../configuration/immersive-map-settings.ts";
+import { withBuildingTilesOptions } from "../configuration/building-tiles-settings.ts";
+import type { BuildingTilesSettings } from "../configuration/building-tiles-settings.ts";
 import { withModelArchiveOptions } from "../configuration/model-archive-settings.ts";
 import type { ModelArchiveSettings } from "../configuration/model-archive-settings.ts";
 import type { PresentationSettings } from "../configuration/presentation-settings.ts";
@@ -119,10 +121,14 @@ export function modelArchiveSettings(options: Options<ModelArchiveSettings, "dep
   return withModelArchiveOptions(day.modelArchive, options);
 }
 
-/** The day's upright pull with the values given. */
+/** The day's building tiles with the values given. */
+export function buildingTilesSettings(options: Options<BuildingTilesSettings> = {}): BuildingTilesSettings {
+  return withBuildingTilesOptions(day.buildingTiles, options);
+}
+
+/** An upright pull over zooms 3 to 6 with a half-life of 0.2 s, with the values given. The day's file has none. */
 export function globeUprightPull(options: Options<GlobeUprightPull> = {}): GlobeUprightPull {
-  const pull = day.camera.globeUprightPull;
-  if (pull === null) throw new Error("the day's file has an upright pull");
+  const pull: GlobeUprightPull = { zoomRange: { lowerBound: 3, upperBound: 6 }, halfLife: 0.2 };
   return deepFreeze(mergeOptions(pull, options));
 }
 
