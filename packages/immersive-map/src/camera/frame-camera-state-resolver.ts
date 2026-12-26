@@ -41,6 +41,7 @@ export interface CameraFrameState {
   readonly drawWidth: number;
   readonly drawHeight: number;
   readonly verticalFovRadians?: number;
+  readonly projectionCenterOffset?: Vec2 | undefined;
   /** `(drawWidth, drawHeight)`. */
   readonly viewport: Vec2;
   readonly cameraMatrices: FrameCameraMatrices;
@@ -59,6 +60,7 @@ interface MutableCameraFrameState {
   drawWidth: number;
   drawHeight: number;
   verticalFovRadians: number;
+  projectionCenterOffset: Vec2 | undefined;
   viewport: Vec2;
   cameraMatrices: { projectionView: Mat4; view: Mat4; screen: Mat4 };
   cameraEye: Vec3;
@@ -90,6 +92,7 @@ export class FrameCameraStateResolver {
   private lastDrawWidth = 0;
   private lastDrawHeight = 0;
   private lastHeightFraction = 1;
+  private lastCenterOffset: Vec2 | undefined;
   private jumpCount = 0;
   private skipReason: FrameCameraSkipReason | null = null;
   private frameState: MutableCameraFrameState | null = null;
@@ -129,20 +132,14 @@ export class FrameCameraStateResolver {
    */
   makeFrameState(
     drawWidth: number, drawHeight: number, transition?: number, heightFraction = 1,
+    centerOffset?: Vec2,
   ): CameraFrameState | null {
     if (!(drawWidth > 0) || !(drawHeight > 0)) {
       this.skipReason = "zeroDrawableSize";
       return null;
     }
 
-    const resized = drawWidth !== this.lastDrawWidth || drawHeight !== this.lastDrawHeight;
-    if (resized || heightFraction !== this.lastHeightFraction) {
-      this.camera.recalculateProjection(drawWidth / drawHeight, heightFraction);
-      this.lastHeightFraction = heightFraction;
-      this.lastDrawWidth = drawWidth;
-      this.lastDrawHeight = drawHeight;
-    }
-
+    this.updateProjection(drawWidth, drawHeight, heightFraction, centerOffset);
     this.screenMatrix.update(drawWidth, drawHeight);
     const screen = this.screenMatrix.get();
     if (screen === null) {
@@ -168,6 +165,7 @@ export class FrameCameraStateResolver {
         drawWidth,
         drawHeight,
         verticalFovRadians: this.camera.verticalFovRadians,
+        projectionCenterOffset: this.lastCenterOffset,
         viewport: [drawWidth, drawHeight],
         cameraMatrices: { projectionView, view, screen },
         cameraEye: this.camera.eye,
@@ -184,11 +182,29 @@ export class FrameCameraStateResolver {
       frame.viewport = [drawWidth, drawHeight];
     }
     frame.verticalFovRadians = this.camera.verticalFovRadians;
+    frame.projectionCenterOffset = this.lastCenterOffset;
     frame.cameraEye = this.camera.eye;
     frame.cameraFrustum = this.camera.frustum;
     frame.mapCameraState = cameraState;
     frame.planningZoom = this.cameraStateController.planningZoom;
     return frame;
+  }
+
+  private updateProjection(
+    drawWidth: number, drawHeight: number, heightFraction: number, centerOffset?: Vec2,
+  ): void {
+    const resized = drawWidth !== this.lastDrawWidth || drawHeight !== this.lastDrawHeight;
+    const x = centerOffset?.[0] ?? 0;
+    const y = centerOffset?.[1] ?? 0;
+    const shifted = x !== (this.lastCenterOffset?.[0] ?? 0)
+      || y !== (this.lastCenterOffset?.[1] ?? 0);
+    if (!resized && heightFraction === this.lastHeightFraction && !shifted) return;
+    this.lastCenterOffset = x === 0 && y === 0 ? undefined : [x, y];
+    const aspect = drawWidth / drawHeight;
+    this.camera.recalculateProjection(aspect, heightFraction, this.lastCenterOffset);
+    this.lastHeightFraction = heightFraction;
+    this.lastDrawWidth = drawWidth;
+    this.lastDrawHeight = drawHeight;
   }
 
   rotateCameraYaw(delta: number): void {

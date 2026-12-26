@@ -21,6 +21,7 @@ export interface OffscreenExportSessionOptions {
   /** The ids of the models of the model tiles left out, none when left out. */
   readonly hiddenModelIDs?: ReadonlySet<string> | undefined;
   readonly projectionHeightFraction?: number | undefined;
+  readonly projectionCenterOffset?: readonly [number, number] | undefined;
   readonly width: number;
   readonly height: number;
   readonly pixelsPerPoint: number;
@@ -45,6 +46,7 @@ export class OffscreenExportSession {
     let session: OffscreenExportSession | undefined;
     const rendering = {
       projectionHeightFraction: options.projectionHeightFraction,
+      projectionCenterOffset: options.projectionCenterOffset,
       width: options.width,
       height: options.height,
       pixelsPerPoint: options.pixelsPerPoint,

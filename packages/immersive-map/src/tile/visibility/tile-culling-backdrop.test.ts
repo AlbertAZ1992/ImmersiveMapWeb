@@ -10,7 +10,9 @@ import { FrameCameraStateResolver } from "../../camera/frame-camera-state-resolv
 import { ImmersiveMapCameraState } from "../../camera/immersive-map-camera-state.ts";
 import type { ViewMode } from "../../camera/view-mode.ts";
 import { ImmersiveMapProjection } from "../../geo/immersive-map-projection.ts";
+import { mat4TransformVec4, type Mat4 } from "../../math/matrix.ts";
 import { PresentationStateResolver } from "../../presentation/presentation-state-resolver.ts";
+import { FrameVisibilityResolver } from "./frame-visibility-resolver.ts";
 import { TileCulling, type TileCullingInputs } from "./tile-culling.ts";
 import { daySettings } from "../../testing/day-settings.ts";
 
@@ -31,7 +33,75 @@ function makeFixture(zoom: number, renderSurfaceMode: ViewMode): Omit<TileCullin
   };
 }
 
+// Intersect a source pixel with the plane, independently of the cropped camera.
+function sourceGround(m: Mat4, x: number, y: number) {
+  const u = 2 * x / 2160 - 1;
+  const v = 1 - 2 * y / 1440;
+  const a = m[0]! - u * m[3]!;
+  const b = m[4]! - u * m[7]!;
+  const c = m[1]! - v * m[3]!;
+  const d = m[5]! - v * m[7]!;
+  const e = u * m[15]! - m[12]!;
+  const f = v * m[15]! - m[13]!;
+  const det = a * d - b * c;
+  return [(e * d - b * f) / det, (a * f - e * c) / det, 0, 1] as const;
+}
+
 describe("TileCulling", () => {
+  test("the crop corners and centre have the corresponding source tiles", () => {
+    const camera = new FrameCameraStateResolver(daySettings.data);
+    camera.setCameraState(ImmersiveMapCameraState.make([0.99999, 0.12], 15.35, 0.61, 0.85));
+    const full = camera.makeFrameState(2160, 1440, 1)!.cameraMatrices.projectionView.slice();
+    const frame = camera.makeFrameState(8000, 4500, 1, 0.25, [1.15, -1.2])!;
+    const presentation = PresentationStateResolver.resolve(
+      frame.mapCameraState, daySettings.presentation, "flat",
+    );
+    const { visibleTiles } = new FrameVisibilityResolver().resolve({
+      cameraFrameState: frame, resolvedPresentation: presentation, tiles: daySettings.tiles,
+    });
+    const { pan, renderMapSize } = presentation.flatRenderState;
+    for (const u of [0.001, 0.5, 0.999]) {
+      for (const v of [0.001, 0.5, 0.999]) {
+        const point = sourceGround(full, 1496 + u * 640, 108 + v * 360);
+        const clip = mat4TransformVec4(frame.cameraMatrices.projectionView, point);
+        expect((1 + clip[0] / clip[3]) * 4000).toBeCloseTo(u * 8000, 6);
+        expect((1 - clip[1] / clip[3]) * 2250).toBeCloseTo(v * 4500, 6);
+        expect(frame.cameraFrustum!.isBoxVisible(point, point)).toBe(true);
+        expect(visibleTiles.some(({ tile, worldWrap }) => {
+          const [x, y, size] = ImmersiveMapProjection.flatTileOriginAndSize(
+            tile.x, tile.y, tile.z, worldWrap, pan, renderMapSize,
+          );
+          return point[0] >= x && point[0] <= x + size && point[1] >= y && point[1] <= y + size;
+        })).toBe(true);
+      }
+    }
+  });
+  test("still coverage follows the changing vertical crop and off-axis frustum", () => {
+    const visibility = new FrameVisibilityResolver();
+    const camera = new FrameCameraStateResolver(daySettings.data);
+    camera.setCameraState(ImmersiveMapCameraState.make([0.95, 0.16], 15.35, 0.61, 0.85));
+    const content = (height: number, offset?: readonly [number, number]) => {
+      const frame = camera.makeFrameState(8000, 4500, 1, height, offset)!;
+      const presentation = PresentationStateResolver.resolve(
+        frame.mapCameraState, daySettings.presentation, "flat",
+      );
+      return visibility.resolve({
+        cameraFrameState: frame, resolvedPresentation: presentation, tiles: daySettings.tiles,
+      });
+    };
+    const full = content(1);
+    const middle = content(0.25);
+    expect(middle).not.toBe(full);
+    const right = content(0.25, [1.15, 0]);
+    const upper = content(0.25, [1.15, -1.2]);
+    expect(right.visibleTiles.length).toBeGreaterThan(0);
+    expect(upper.visibleTiles.length).toBeGreaterThan(0);
+    expect(right.visibleTiles).not.toEqual(middle.visibleTiles);
+    expect(upper.visibleTiles).not.toEqual(right.visibleTiles);
+    expect(content(0.25, [1.15, -1.2])).toBe(upper);
+    expect(content(0.25).visibleTiles).toEqual(middle.visibleTiles);
+  });
+
   test("flat mode stays above the floor zoom", () => {
     const fixture = makeFixture(9.0, "flat");
     const content = new TileCulling().resolveVisibleContent({ ...fixture, targetZoom: 9 });

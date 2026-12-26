@@ -87,6 +87,18 @@ describe("the video export configuration", () => {
 describe("the still configuration", () => {
   test("the default configuration validates", () => {
     expect(() => validateStillConfiguration(defaultStillConfiguration)).not.toThrow();
+    expect(defaultStillConfiguration).not.toHaveProperty("projectionCenterOffset");
+  });
+
+  test("a crop can exclude the original centre and snapshots its displacement", () => {
+    const offset: [number, number] = [1.2, -0.86];
+    const config = immersiveMapStillConfiguration({
+      projectionHeightFraction: 0.3,
+      projectionCenterOffset: offset,
+    });
+    offset[0] = 0;
+    expect(config.projectionCenterOffset).toEqual([1.2, -0.86]);
+    expect(() => validateStillConfiguration(config)).not.toThrow();
   });
 
   test("the validation names the field that is out of range", () => {

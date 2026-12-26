@@ -114,6 +114,54 @@ describe("RenderCamera", () => {
     }
   });
 
+  test.each([
+    [0.0, 0.0, 0, 0],
+    [0.74, 0.51, 1430, 995],
+    [1.01, -0.86, 90, 64],
+  ])("an 8K off-axis crop matches source pixels at pitch %d", (pitch, bearing, x, y) => {
+    const resolver = new FrameCameraStateResolver(daySettings.data);
+    resolver.setCameraState(ImmersiveMapCameraState.make([0.983, 0.12], 14.5, bearing, pitch));
+    const original = resolver.makeFrameState(2160, 1440, 1)!;
+    const source = original.cameraMatrices.projectionView.slice();
+    const view = original.cameraMatrices.view.slice();
+    const eye = [...original.cameraEye];
+    const offset = [(x + 320 - 1080) / 640, (y + 180 - 720) / 360] as const;
+    const crop = resolver.makeFrameState(8000, 4500, 1, 360 / 1440, offset)!;
+    expect(crop.cameraEye).toEqual(eye);
+    expect(crop.cameraMatrices.view).toEqual(view);
+    const gpu = new Float32Array(CAMERA_UNIFORM_BYTE_LENGTH / 4);
+    writeGpuCameraUniform(gpu, 0, crop.cameraMatrices.projectionView, crop.cameraEye);
+    const uploaded = Float64Array.from(gpu.subarray(0, 16));
+    for (const z of [-0.03, 0, 0.08, 0.18]) {
+      const point = [0.11, -0.16, z, 1] as const;
+      const full = mat4TransformVec4(source, point);
+      const expectedX = ((1 + full[0] / full[3]) * 1080 - x) * 8000 / 640;
+      const expectedY = ((1 - full[1] / full[3]) * 720 - y) * 4500 / 360;
+      const clip = mat4TransformVec4(crop.cameraMatrices.projectionView, point);
+      expectClose(clip[2], full[2], 1e-12);
+      expectClose(clip[3], full[3], 1e-12);
+      expectClose((1 + clip[0] / clip[3]) * 4000, expectedX, 1e-8);
+      expectClose((1 - clip[1] / clip[3]) * 2250, expectedY, 1e-8);
+      const shader = mat4TransformVec4(uploaded, point);
+      expectClose((1 + shader[0] / shader[3]) * 4000, expectedX, 0.01);
+      expectClose((1 - shader[1] / shader[3]) * 2250, expectedY, 0.01);
+    }
+  });
+
+  test("offset changes and resets invalidate the same-size projection", () => {
+    const resolver = new FrameCameraStateResolver(daySettings.data);
+    const matrix = (offset?: readonly [number, number]) =>
+      resolver.makeFrameState(1000, 1600, 1, 0.37, offset)!.cameraMatrices.projectionView.slice();
+    const centered = matrix();
+    const pair: [number, number] = [0.86, 0];
+    const right = matrix(pair);
+    expect(right).not.toEqual(centered);
+    pair[1] = -0.56;
+    expect(matrix(pair)).not.toEqual(right);
+    expect(matrix()).toEqual(centered);
+    expect(matrix([0, 0])).toEqual(centered);
+  });
+
   test("the frame state is one object, rewritten in place", () => {
     const resolver = new FrameCameraStateResolver(daySettings.data);
     resolver.setCameraState(ImmersiveMapCameraState.make([0.3, 0.4], 12, 0, 0.5));

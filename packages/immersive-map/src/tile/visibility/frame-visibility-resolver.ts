@@ -37,6 +37,9 @@ interface Fingerprint {
   pitch: number;
   drawWidth: number;
   drawHeight: number;
+  verticalFovRadians: number | undefined;
+  offsetX: number;
+  offsetY: number;
   targetZoom: number;
   rules: FlatRingRules;
   flat: boolean;
@@ -125,6 +128,9 @@ export class FrameVisibilityResolver {
       print.pitch === camera.pitch &&
       print.drawWidth === inputs.cameraFrameState.drawWidth &&
       print.drawHeight === inputs.cameraFrameState.drawHeight &&
+      print.verticalFovRadians === inputs.cameraFrameState.verticalFovRadians &&
+      print.offsetX === (inputs.cameraFrameState.projectionCenterOffset?.[0] ?? 0) &&
+      print.offsetY === (inputs.cameraFrameState.projectionCenterOffset?.[1] ?? 0) &&
       print.targetZoom === targetZoom &&
       FlatRingRules.equals(print.rules, rules) &&
       print.flat === (inputs.resolvedPresentation.renderSurfaceMode === "flat") &&
@@ -150,6 +156,9 @@ export class FrameVisibilityResolver {
       pitch: camera.pitch,
       drawWidth: inputs.cameraFrameState.drawWidth,
       drawHeight: inputs.cameraFrameState.drawHeight,
+      verticalFovRadians: inputs.cameraFrameState.verticalFovRadians,
+      offsetX: inputs.cameraFrameState.projectionCenterOffset?.[0] ?? 0,
+      offsetY: inputs.cameraFrameState.projectionCenterOffset?.[1] ?? 0,
       targetZoom,
       rules,
       flat: inputs.resolvedPresentation.renderSurfaceMode === "flat",

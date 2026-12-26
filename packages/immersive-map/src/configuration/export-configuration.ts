@@ -181,8 +181,14 @@ export function validateVideoExportConfiguration(configuration: ImmersiveMapVide
 
 /** How one still of the map is rendered. */
 export interface ImmersiveMapStillConfiguration {
-  /** Centered fraction of the original vertical frame to render at full output resolution. */
+  /** Fraction of the original vertical frame to render at full output resolution. */
   readonly projectionHeightFraction?: number | undefined;
+  /**
+   * Crop centre minus original centre, divided by crop width and height respectively.
+   * Positive is right and down. Either magnitude can exceed 0.5. Defaults to [0, 0].
+   * Supply the crop's aspect ratio as the output aspect ratio.
+   */
+  readonly projectionCenterOffset?: readonly [number, number] | undefined;
   /** Output width in pixels. Within 1...16384. */
   readonly width: number;
   /** Output height in pixels. Within 1...16384. */
@@ -223,8 +229,14 @@ export interface ImmersiveMapStillConfiguration {
 
 /** The fields of a still, each at its default unless given. */
 export interface ImmersiveMapStillOptions {
-  /** Centered fraction of the original vertical frame to render at full output resolution. */
+  /** Fraction of the original vertical frame to render at full output resolution. */
   readonly projectionHeightFraction?: number | undefined;
+  /**
+   * Crop centre minus original centre, divided by crop width and height respectively.
+   * Positive is right and down. Either magnitude can exceed 0.5. Defaults to [0, 0].
+   * Supply the crop's aspect ratio as the output aspect ratio.
+   */
+  readonly projectionCenterOffset?: readonly [number, number] | undefined;
   readonly width?: number | undefined;
   readonly height?: number | undefined;
   /** A still of the format's size, `ImmersiveMapFrameFormat.threadsPost` for 1080 × 1350, in place of `width` and `height`. */
@@ -234,14 +246,26 @@ export interface ImmersiveMapStillOptions {
   readonly sceneDate?: number | null | undefined;
 }
 
+function validOffset(value: unknown): value is readonly [number, number] {
+  return Array.isArray(value) && value.length === 2
+    && Number.isFinite(value[0]) && Number.isFinite(value[1])
+    && Number.isFinite(Math.fround(value[0] * 2)) && Number.isFinite(Math.fround(value[1] * 2));
+}
+
 /** A still: 1920 × 1080 at 2 pixels per point unless given. */
 export function immersiveMapStillConfiguration(options: ImmersiveMapStillOptions = {}): ImmersiveMapStillConfiguration {
+  const offset = options.projectionCenterOffset;
+  // Snapshot valid offsets. Keep malformed JS inputs for validateStillConfiguration.
+  const projectionCenterOffset = validOffset(offset)
+    ? Object.freeze([offset[0], offset[1]] as const)
+    : offset;
   return Object.freeze({
     width: options.format === undefined ? (options.width ?? 1920) : options.format.pixelWidth,
     height: options.format === undefined ? (options.height ?? 1080) : options.format.pixelHeight,
     ...(options.projectionHeightFraction === undefined
       ? {}
       : { projectionHeightFraction: options.projectionHeightFraction }),
+    ...(projectionCenterOffset === undefined ? {} : { projectionCenterOffset }),
     pixelsPerPoint: options.pixelsPerPoint ?? 2,
     settleTimeout: options.settleTimeout ?? 10,
     sceneDate: options.sceneDate ?? null,
@@ -270,6 +294,12 @@ export function validateStillConfiguration(configuration: ImmersiveMapStillConfi
   if (fraction !== undefined && !(fraction > 0 && fraction <= 1)) {
     throw new ImmersiveMapInvalidConfigurationError(
       "projectionHeightFraction must be greater than 0 and at most 1",
+    );
+  }
+  const offset = configuration.projectionCenterOffset;
+  if (offset !== undefined && !validOffset(offset)) {
+    throw new ImmersiveMapInvalidConfigurationError(
+      "projectionCenterOffset must contain two finite offsets representable in GPU clip space",
     );
   }
   if (!(configuration.settleTimeout >= 0)) {

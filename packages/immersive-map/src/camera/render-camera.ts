@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { type Mat4, Matrix, mat4Identity, mat4Multiply } from "../math/matrix.ts";
-import type { Vec3 } from "../math/vec.ts";
+import type { Vec2, Vec3 } from "../math/vec.ts";
 import { Frustum } from "./frustum.ts";
 
 /**
@@ -120,7 +120,7 @@ export class RenderCamera {
 
   verticalFovRadians = RenderCamera.verticalFovRadians;
 
-  recalculateProjection(aspect: number, heightFraction = 1): void {
+  recalculateProjection(aspect: number, heightFraction = 1, centerOffset?: Vec2): void {
     // An optical crop changes the frustum while the orbital arm and zoom stay fixed.
     const full = RenderCamera.verticalFovRadians;
     this.verticalFovRadians = heightFraction === 1
@@ -134,6 +134,12 @@ export class RenderCamera {
       this.projectionMatrix, this.verticalFovRadians, aspect, RenderCamera.nearPlane,
       RenderCamera.farPlane,
     );
+    if (centerOffset !== undefined) {
+      // A point moves by (-2 dx, +2 dy) in NDC. Clip W is -view Z, so these
+      // column-major lens shifts leave camera pose, depth and perspective intact.
+      this.projectionMatrix[8] = 2 * centerOffset[0];
+      this.projectionMatrix[9] = -2 * centerOffset[1];
+    }
     this.hasProjection = true;
     this.recalculateMatrix();
   }

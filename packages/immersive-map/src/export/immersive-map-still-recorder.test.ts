@@ -43,6 +43,18 @@ describe("ImmersiveMapStillRecorder", () => {
     }
   });
 
+  test("malformed projection offsets fail before a capture touches WebGPU", async () => {
+    const recorder = new ImmersiveMapStillRecorder();
+    const bad = [null, 2, {}, [0], [1, 2, 3], ["1", 0], [0, NaN], [-Infinity, 0], [0, 1e100]];
+    for (const value of bad) {
+      const projectionCenterOffset = value as readonly [number, number];
+      const configuration = { projectionCenterOffset };
+      await expect(recorder.capture({ settings: daySettings, configuration }))
+        .rejects.toThrow(/projectionCenterOffset/);
+    }
+    expect(recorder.isCapturing).toBe(false);
+  });
+
   test("an aborted signal cancels the capture before it starts", async () => {
     const recorder = new ImmersiveMapStillRecorder();
     expect(await captureError(recorder, { settings: daySettings, signal: AbortSignal.abort() })).toBe("cancelled");
@@ -108,6 +120,25 @@ describe("still resource readiness", () => {
     expect(recorder.isCapturing).toBe(false);
     session.render.mockReturnValue({});
     await expect(recorder.capture(options)).resolves.toBeInstanceOf(Blob);
+  });
+
+  test("only the crop reaches the device and respects its texture limit", async () => {
+    const { session, encode } = sessionWith({});
+    session.map.maxTextureDimension2D = 8192;
+    const recorder = new ImmersiveMapStillRecorder();
+    const configuration = {
+      width: 8000, height: 4500, settleTimeout: 0,
+      projectionHeightFraction: 0.25, projectionCenterOffset: [1.15, -1.2] as const,
+    };
+    await recorder.capture({ ...options, configuration });
+    expect(OffscreenExportSession.open).toHaveBeenCalledWith(expect.objectContaining({
+      width: 8000, height: 4500,
+      projectionHeightFraction: 0.25, projectionCenterOffset: [1.15, -1.2],
+    }));
+    await expect(recorder.capture({
+      ...options, configuration: { ...configuration, width: 8193 },
+    })).rejects.toMatchObject({ code: "invalidConfiguration" });
+    expect(encode).toHaveBeenCalledOnce();
   });
 
   test("preserves best-effort encoding by default", async () => {
