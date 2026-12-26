@@ -30,6 +30,8 @@ import { type RoadLabelGeometry, RoadLabelPlacement } from "./road-label-placer.
 export class RoadLabelTileRecord {
   /** Where the record's instances start in the cache's instance set. */
   instanceStart = 0;
+  /** The parser's label index for each retained path, excluding unusable paths. */
+  pathLabelIndices = new Uint32Array(0);
   /** The last placement of the record's glyphs, hidden until the record is first placed. */
   readonly placement = new RoadLabelPlacement();
 
@@ -210,6 +212,7 @@ export class RoadLabelCache {
     const instanceOrdinals: number[] = [];
     const pathPoints: number[] = [];
     const pathRanges: number[] = [];
+    const labelIndices: number[] = [];
     const pathInstanceRanges: number[] = [];
     const instanceGlyphRanges: number[] = [];
     const glyphs: number[] = [];
@@ -237,6 +240,7 @@ export class RoadLabelCache {
       const anchorEnd = anchorRange.start + anchorRange.count;
       if (anchorRange.count <= 0 || anchorRange.start < 0 || anchorEnd > road.anchors.length) continue;
       const pathIndex = pathRanges.length / 2;
+      labelIndices.push(labelIndex);
       const entryKey = new StableFNV1aHasher()
         .combine(entry.ownerKey.tile.x)
         .combine(entry.ownerKey.tile.y)
@@ -310,7 +314,7 @@ export class RoadLabelCache {
       halves[i * 2] = hi;
       halves[i * 2 + 1] = lo;
     });
-    return new RoadLabelTileRecord(
+    const record = new RoadLabelTileRecord(
       entry.ownerKey,
       entry.resident,
       sourcePriority,
@@ -323,6 +327,8 @@ export class RoadLabelCache {
       Int32Array.from(instanceOrdinals),
       entry.resident.gpu.labels.roadGlyphs,
     );
+    record.pathLabelIndices = Uint32Array.from(labelIndices);
+    return record;
   }
 }
 

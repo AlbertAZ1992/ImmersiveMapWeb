@@ -622,7 +622,7 @@ export class ImmersiveMap {
 
   // MARK: Camera and events
 
-  /** Find a displayed POI or place label. Point and optional tolerance use CSS pixels. */
+  /** Find a displayed POI, road or place label. Point and optional tolerance use CSS pixels. */
   labelAt(point: ImmersiveMapScreenPoint, radius = 0): ImmersiveMapLabelHit | null {
     return this.renderer?.labelAt(point, radius) ?? null;
   }

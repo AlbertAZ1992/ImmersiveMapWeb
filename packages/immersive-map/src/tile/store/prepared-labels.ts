@@ -115,6 +115,8 @@ export interface RoadPathRange extends IndexRange {
 }
 
 export interface RoadPathLabel {
+  /** Absent on rivers and other curved labels. */
+  readonly roadOpacity?: number;
   readonly text: string;
   /** A u64 as a decimal string. */
   readonly key: string;

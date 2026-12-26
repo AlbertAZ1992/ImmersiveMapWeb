@@ -374,6 +374,31 @@ describe("picking the current screen layout", () => {
     expect(pickScreenLabel(prepare, viewport, point, 12)).toBeNull();
   });
 
+  test("picks individual road glyphs, with no phantom street on hidden text or rivers", () => {
+    const screen = { ...viewport, width: 1000, height: 1000, pixelsPerPoint: 1 };
+    function prepareRoad(road: RoadLabelsMeta, block = false) {
+      const prepare = new BaseLabelPrepare(daySettings.data.labels);
+      const base: Label[] = block ? [{ uv: [0.5, 0.5], key: 5, pick }] : [];
+      run(prepare, [own(sourceTile(tile, base, road))], [0, 1]);
+      return prepare;
+    }
+    const name = { text: "Main", key: "9", roadOpacity: 1 };
+    const street = { ...straightRoad, pathLabels: [name] };
+    const active = prepareRoad(street);
+    const glyph = { x: 244, y: 250 };
+    expect(pickScreenLabel(active, screen, glyph, 0)).toMatchObject({
+      name: "Main", road: true, poi: false, nearby: false, featureId: null,
+    });
+    expect(pickScreenLabel(active, screen, { x: 256, y: 262 }, 12)?.nearby).toBe(true);
+    expect(pickScreenLabel(active, screen, { x: 300, y: 250 }, 12)).toBeNull();
+    expect(pickScreenLabel(prepareRoad(straightRoad), screen, glyph, 12)).toBeNull();
+    const invisible = { ...street, pathLabels: [{ ...name, roadOpacity: 0 }] };
+    expect(pickScreenLabel(prepareRoad(invisible), screen, glyph, 12)).toBeNull();
+    expect(pickScreenLabel(prepareRoad(street, true), screen, glyph, 12)?.poi).toBe(true);
+    const hidden = { ...screen, opacity: { names: 0, pois: 1 } };
+    expect(pickScreenLabel(active, hidden, glyph, 12)).toBeNull();
+  });
+
   test("prefers exact text over nearby POIs and ignores unavailable labels", () => {
     const prepare = new BaseLabelPrepare(daySettings.data.labels);
     const area = { ...pick, name: "District", poi: false };
