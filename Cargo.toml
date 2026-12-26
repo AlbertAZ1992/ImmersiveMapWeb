@@ -11,24 +11,24 @@ version = "0.1.0"
 # The shared engine code (github.com/AlbertAZ1992/ImmersiveMapCore), pinned to a
 # commit. To build against a local checkout of it, add a `[patch]` section
 # naming its crates by path while you work, without committing it.
-pmtiles = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-tile-prep = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-ground-relief = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-layer-mesh = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-model-tile = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-map-frame = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-tile-loading = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-map-worker = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-map-visibility = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-system-glyphs = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-text-layout = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-map-style = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
+pmtiles = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+tile-prep = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+ground-relief = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+layer-mesh = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+model-tile = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+map-frame = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+tile-loading = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+map-worker = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+map-visibility = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+system-glyphs = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+text-layout = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+map-style = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
 # The map's shaders and the assets the ports share: crates/core-sync writes
 # them into the package's src and assets.
-map-shaders = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
-map-assets = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
+map-shaders = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
+map-assets = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
 # The .imstyle schema: crates/core-sync writes its table into the package's src/style-file.
-map-style-file = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "8505797c3ff3f3cb429c91e263d052cef34d2212" }
+map-style-file = { git = "https://github.com/AlbertAZ1992/ImmersiveMapCore", rev = "0b692f071183ccdc49a1ca96ce33795768d302d0" }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
