@@ -102,6 +102,17 @@ describe("BuildingTileLoader", () => {
     expect([later.kept.length, later.discarded]).toEqual([0, 0]);
   });
 
+  test("draws temporary buildings without writing a prepared copy to disk", async () => {
+    const origin = makeOrigin({
+      kind: "fresh",
+      bytes: buildingMvt([house]),
+      sourceETag: undefined,
+      noStore: true,
+    });
+    expect((await loader(origin).load(tile)).kind).toBe("tile");
+    expect(origin.kept).toHaveLength(0);
+  });
+
   test("asks the source again for a copy it cannot read", async () => {
     const whole = makeOrigin(fresh([house]));
     await loader(whole).load(tile);

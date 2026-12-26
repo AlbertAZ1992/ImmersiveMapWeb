@@ -25,7 +25,12 @@ export interface TileAddresses {
 
 /** The answer to a request that names the copy the caller holds. */
 export type ConditionalOutcome =
-  | { readonly kind: "tile"; readonly bytes: Uint8Array<ArrayBuffer>; readonly etag: string | undefined }
+  | {
+      readonly kind: "tile";
+      readonly bytes: Uint8Array<ArrayBuffer>;
+      readonly etag: string | undefined;
+      readonly noStore?: true;
+    }
   | { readonly kind: "notModified" }
   | { readonly kind: "missing" };
 
@@ -92,13 +97,20 @@ export class TileAddressClient {
       const retryAfter = Number(response.headers.get("Retry-After") ?? Number.NaN);
       throw new ArchiveFailure({ kind: "http", statusCode: response.status, body: new TextDecoder().decode(body), retryAfter: Number.isFinite(retryAfter) ? retryAfter : undefined });
     }
-    const given = response.headers.get("ETag") ?? undefined;
-    // A host that sends a gzipped tile without saying so: the browser has inflated the ones it was told about.
-    if (body[0] !== 0x1f || body[1] !== 0x8b) return { kind: "tile", bytes: body, etag: given };
-    try {
-      return { kind: "tile", bytes: await inflate(body, COMPRESSION_GZIP), etag: given };
-    } catch (error) {
-      throw new ArchiveFailure({ kind: "archiveUnreadable", reason: `tile ${z}/${x}/${y}: ${String(error)}` });
+    const etagValue = response.headers.get("ETag") ?? undefined;
+    const directives = response.headers.get("Cache-Control")?.split(",");
+    const noStore = directives?.some((value) => value.trim().toLowerCase() === "no-store");
+    // The browser may already have inflated a tile whose host announced gzip.
+    if (body[0] === 0x1f && body[1] === 0x8b) {
+      try {
+        body = await inflate(body, COMPRESSION_GZIP);
+      } catch (error) {
+        throw new ArchiveFailure({
+          kind: "archiveUnreadable",
+          reason: `tile ${z}/${x}/${y}: ${String(error)}`,
+        });
+      }
     }
+    return { kind: "tile", bytes: body, etag: etagValue, ...(noStore && { noStore: true }) };
   }
 }

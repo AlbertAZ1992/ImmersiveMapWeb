@@ -65,7 +65,12 @@ export type VersionedTileOutcome<Meta> =
   /** The copy on disk, as it was kept. `isConfirmed` is false for one the source could not be asked about. */
   | { readonly kind: "kept"; readonly entry: PreparedTileEntry<Meta>; readonly isConfirmed?: boolean }
   /** The tile's bytes, decompressed, and the ETag to keep it with. */
-  | { readonly kind: "fresh"; readonly bytes: Uint8Array<ArrayBuffer>; readonly sourceETag: string | undefined }
+  | {
+      readonly kind: "fresh";
+      readonly bytes: Uint8Array<ArrayBuffer>;
+      readonly sourceETag: string | undefined;
+      readonly noStore?: true;
+    }
   /** The source has nothing in this tile. */
   | { readonly kind: "missing" }
   /** The source holds no tiles of this tile's zoom at all. */
@@ -114,6 +119,7 @@ export class VersionedTileSource<Meta> {
   /** Keeps what the layer made of a fresh tile, for the sessions to come. */
   async keep(tile: Tile, entry: PreparedTileEntry<Meta>): Promise<void> {
     // The cache is an optimisation: without it the tile is asked for again.
+    if ("addresses" in this.origin && !this.confirmed.has(tileKey(tile))) return;
     await this.cache?.put(tile, entry).catch(() => undefined);
   }
 
@@ -142,6 +148,12 @@ export class VersionedTileSource<Meta> {
       // No network, or a host in trouble: the copy on disk serves until the host answers.
       if (kept === undefined) throw error;
       return { kind: "kept", entry: kept, isConfirmed: false };
+    }
+    // A temporary substitute may be incomplete. Leave the last complete copy
+    // intact for offline use, and ask the host again on the next load.
+    if (answer.kind === "tile" && answer.noStore) {
+      this.confirmed.delete(key);
+      return { kind: "fresh", bytes: answer.bytes, sourceETag: undefined, noStore: true };
     }
     this.confirmed.add(key);
     // Asked with an ETag only for a tile held or on disk.

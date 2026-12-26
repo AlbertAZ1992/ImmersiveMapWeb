@@ -93,7 +93,7 @@ export class BuildingTileLoader {
     }
     if (prepared === undefined) return { kind: "missing" };
     // The tile itself goes to the main thread, the disk takes its own copy.
-    void this.origin.keep(tile, pack(prepared, found.sourceETag));
+    if (!found.noStore) void this.origin.keep(tile, pack(prepared, found.sourceETag));
     return { kind: "tile", tile: prepared };
   }
 

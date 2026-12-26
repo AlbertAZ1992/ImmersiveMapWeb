@@ -22,6 +22,7 @@ function makeHost(tiles: [Tile, Held][] = []) {
   const held = new Map(tiles.map(([t, h]) => [tileKey(t), h]));
   const host = {
     held,
+    noStore: false,
     failure: undefined as ArchiveFailure | undefined,
     asked: [] as (string | undefined)[],
     async conditionalTileBytes(asked: Tile, etag: string | undefined): Promise<ConditionalOutcome> {
@@ -29,7 +30,9 @@ function makeHost(tiles: [Tile, Held][] = []) {
       if (host.failure !== undefined) throw host.failure;
       const there = held.get(tileKey(asked));
       if (there === undefined) return { kind: "missing" };
-      return etag === there.etag ? { kind: "notModified" } : { kind: "tile", bytes: there.bytes, etag: there.etag };
+      if (etag === there.etag) return { kind: "notModified" };
+      const temporary = host.noStore ? { noStore: true as const } : {};
+      return { kind: "tile", bytes: there.bytes, etag: there.etag, ...temporary };
     },
   };
   return host;
@@ -83,6 +86,22 @@ describe("a versioned tile by its address", () => {
     const later = session(addressed(host), cache);
     expect([await later.load(tile), await later.load(tile)]).toEqual(["kept 1", "kept 1"]);
     expect(host.asked).toEqual([undefined, '"t1"']);
+  });
+
+  test("a no-store tile neither replaces nor confirms a good copy", async () => {
+    const cache = makeCache();
+    const host = makeHost([[tile, held(1)]]);
+    await session(addressed(host), cache).load(tile);
+    const { load } = session(addressed(host), cache);
+    host.held.set(tileKey(tile), held(2, '"temporary"'));
+    host.noStore = true;
+    expect(await load(tile)).toBe("fresh 2");
+    expect(cache.entries.get(tileKey(tile))?.sourceETag).toBe('"t1"');
+    host.noStore = false;
+    host.held.set(tileKey(tile), held(3, '"t3"'));
+    expect(await load(tile)).toBe("fresh 3");
+    expect(await load(tile)).toBe("kept 3");
+    expect(host.asked).toEqual([undefined, '"t1"', '"t1"']);
   });
 
   test("changed since it was kept comes anew", async () => {

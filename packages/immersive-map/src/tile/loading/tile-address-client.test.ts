@@ -51,10 +51,24 @@ describe("TileAddressClient", () => {
     expect(asked).toEqual([{ url: "https://tiles.example.com/3/1/2.mvt", headers: { "If-None-Match": '"t1"' } }]);
   });
 
+  test("only the no-store directive prevents keeping a tile", async () => {
+    const client = new TileAddressClient(addresses);
+    const tile = { x: 1, y: 2, z: 3 };
+    host(200, new Uint8Array([1]), { "Cache-Control": "private, No-Store, max-age=0" });
+    expect(await client.conditionalTileBytes(tile, undefined)).toMatchObject({ noStore: true });
+    host(200, new Uint8Array([2]), { "Cache-Control": "no-cache, x-no-store" });
+    expect(await client.conditionalTileBytes(tile, undefined)).not.toHaveProperty("noStore");
+  });
+
   test("a gzipped tile the host does not call one is inflated", async () => {
     const stream = new Blob([new Uint8Array([7, 8, 9])]).stream().pipeThrough(new CompressionStream("gzip"));
-    host(200, new Uint8Array(await new Response(stream).arrayBuffer()));
-    expect(await new TileAddressClient(addresses).tileBytes(0, 0, 0)).toMatchObject({ kind: "tile", bytes: new Uint8Array([7, 8, 9]) });
+    const gzip = new Uint8Array(await new Response(stream).arrayBuffer());
+    host(200, gzip, { "Cache-Control": "no-store" });
+    expect(await new TileAddressClient(addresses).tileBytes(0, 0, 0)).toMatchObject({
+      kind: "tile",
+      bytes: new Uint8Array([7, 8, 9]),
+      noStore: true,
+    });
   });
 
   test.each([204, 404, 410])("HTTP %i is a tile the host does not have", async (status) => {
