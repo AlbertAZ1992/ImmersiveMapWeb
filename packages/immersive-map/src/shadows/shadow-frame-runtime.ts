@@ -26,7 +26,6 @@ import { ShadowFrameState } from "./shadow-frame-state.ts";
 import type { ShadowFrameInput } from "./shadow-frame-state-resolver.ts";
 import { ShadowCasterRegionResolver } from "./shadow-caster-region.ts";
 import { ShadowGpuResources } from "./shadow-gpu-resources.ts";
-import { standingCeiling } from "../tile/subsystems/standing-frame.ts";
 import { type ShadowCasterKeyPlacement, type ShadowCasterPassPlan, ShadowMapReuseController } from "./shadow-map-reuse-controller.ts";
 import { ShadowPassGateResolver } from "./shadow-pass-gate.ts";
 import { ShadowUniform, ShadowUniformLayout, writeShadowUniform } from "./shadow-uniform.ts";
@@ -184,7 +183,7 @@ export class ShadowFrameRuntime {
     if (plan?.added === undefined || plan.removed.length === 0 || input === undefined) return plan;
     const lightProjectionView = ShadowFrameState.lightProjectionView(state, slot);
     const ground = input.groundHeights ?? [0, 0];
-    const heights: [number, number] = [Math.min(ground[0], 0), Math.max(ground[1], 0) + standingCeiling(input.renderMapSize)];
+    const heights: [number, number] = [Math.min(ground[0], 0), Math.max(ground[1], 0)];
     const region =
       lightProjectionView === undefined
         ? undefined

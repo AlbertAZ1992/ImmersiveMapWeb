@@ -13,6 +13,7 @@
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import type { Mat4 } from "../math/matrix.ts";
 import type { Vec2 } from "../math/vec.ts";
+import { standingCeiling } from "../tile/subsystems/standing-frame.ts";
 import { type ShadowCasterRegion, ShadowMapReuseController } from "./shadow-map-reuse-controller.ts";
 
 export const ShadowCasterRegionResolver = {
@@ -26,7 +27,7 @@ export const ShadowCasterRegionResolver = {
   /**
    * The region the casters of `keys` cover in a window's slice of
    * `resolution` texels a side: each caster's tile from the lowest ground
-   * (`heights[0]`) to the highest roof (`heights[1]`), projected by the
+   * to the highest ground plus its local building bound, projected by the
    * window's light camera, the rectangle around them all, a texel wider on
    * every side and clamped to the slice. `undefined` when it covers more
    * than `maximumSliceShare` of the slice.
@@ -36,10 +37,11 @@ export const ShadowCasterRegionResolver = {
     lightProjectionView: Mat4,
     flatRenderPan: Vec2,
     renderMapSize: number,
-    heights: readonly [number, number],
+    ground: readonly [number, number],
     resolution: number,
   ): ShadowCasterRegion | undefined {
     const m = lightProjectionView;
+    const ceiling = standingCeiling(renderMapSize);
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -47,10 +49,11 @@ export const ShadowCasterRegionResolver = {
     for (const key of keys) {
       const { tile, worldWrap } = ShadowMapReuseController.casterPlace(key);
       const [ox, oy, size] = ImmersiveMapProjection.flatTileOriginAndSize(tile.x, tile.y, tile.z, worldWrap, flatRenderPan, renderMapSize);
+      const top = ground[1] + ceiling * ImmersiveMapProjection.tileMercatorScale(tile.y, tile.z);
       for (let corner = 0; corner < 8; corner++) {
         const x = ox + (corner & 1) * size;
         const y = oy + ((corner >> 1) & 1) * size;
-        const z = heights[corner >> 2]!;
+        const z = corner < 4 ? ground[0] : top;
         // The light camera is orthographic: w stays 1.
         const cx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
         const cy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;

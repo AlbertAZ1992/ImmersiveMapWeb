@@ -46,8 +46,8 @@ export interface StandingFrameState {
 }
 
 /**
- * The height no building or tree reaches, in the flat world's units: 2 km
- * at the equator, more than any tower at any latitude the map draws.
+ * A 2 km culling bound at the equator. Buildings multiply this by their
+ * tile's Mercator stretch, while trees keep their existing tile-space bound.
  */
 export function standingCeiling(renderMapSize: number): number {
   return (renderMapSize * 2000) / 40_075_016.686;

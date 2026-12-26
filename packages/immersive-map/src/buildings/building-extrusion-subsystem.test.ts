@@ -8,6 +8,10 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import type { ViewMode } from "../camera/view-mode.ts";
 import type { ExtrusionSettings } from "../configuration/scene-settings.ts";
+import { GeoProjectionBasis } from "../geo/geo-projection-basis.ts";
+import type { GeoScreenProjectionFrameConstants } from "../geo/geo-screen-projection-math.ts";
+import { GeoSurfaceFrameMath } from "../geo/geo-surface-frame-math.ts";
+import { mat4Identity } from "../math/matrix.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import { DrawParameters } from "../render/core/draw-parameters.ts";
 import { SceneModelFrameState } from "../render/core/scene-model-frame-state.ts";
@@ -58,7 +62,8 @@ function makeScene(tiles: readonly Tile[], options: Partial<ExtrusionSettings> =
   let extrusion: ExtrusionSettings = { ...daySettings.data.scene.extrusion, ...options };
   let source: VersionedTileStore<BuildingTile> | undefined = store;
   let state!: StandingFrameState;
-  const frame = { bindGroup: () => ({}), shadows: { frameState: undefined } } as unknown as StandingFrame;
+  const shadows = { frameState: { lightProjectionView: mat4Identity() } };
+  const frame = { bindGroup: () => ({}), shadows } as unknown as StandingFrame;
   const subsystem = new BuildingExtrusionSubsystem(device, pipelines, frame, () => extrusion, () => state, () => source, models);
   const context = { planningZoom: 0, drawParameters: new DrawParameters(device, "test") } as unknown as FrameContext;
   return {
@@ -79,6 +84,14 @@ function makeScene(tiles: readonly Tile[], options: Partial<ExtrusionSettings> =
       state = { visibleTiles, tileZoomLevel: tile.z, centerWorldMercator: [0.6, 0.3], groundPlacements: [], treePlacements: [], renderSurfaceMode, flatRenderState: { pan, renderMapSize: 1 }, cameraEye: [0, 0, size], timeSeconds, projectionView };
       subsystem.update({ ...context, planningZoom });
     },
+    record(layer: "buildingExtrusion" | "shadowCasters") {
+      const { pass, draws } = makeFakePass();
+      context.drawParameters.reset();
+      subsystem.encode(layer, pass, context);
+      expect(draws.length).toBeGreaterThan(0);
+      expect(context.drawParameters.recordCount).toBe(1);
+      return context.drawParameters.f32.slice(0, 20);
+    },
     draw() {
       const { pass, draws } = makeFakePass();
       const encoder = { beginComputePass: () => ({ setPipeline: () => undefined, setBindGroup: () => undefined, dispatchWorkgroups: () => undefined, end: () => undefined }) };
@@ -89,7 +102,45 @@ function makeScene(tiles: readonly Tile[], options: Partial<ExtrusionSettings> =
   };
 }
 
+/** Use the same surface frame as an unscaled GLB at the middle of the tile. */
+function sceneModelMetre(tile: Tile): number {
+  const v = (tile.y + 0.5) / 2 ** tile.z;
+  const latitude = ImmersiveMapProjection.latitudeFromNormalizedWorldY(v);
+  const basis = GeoProjectionBasis.fromRadians(latitude, 0);
+  const constants = {
+    mode: "flat", flatRenderMapSize: 1, flatPan: [0, 0],
+  } as unknown as GeoScreenProjectionFrameConstants;
+  return GeoSurfaceFrameMath.resolve(basis, constants).unitsPerMeter;
+}
+
 describe("BuildingExtrusionSubsystem", () => {
+  test.each([
+    [13.7563, 14], [31.2304, 15], [48.8566, 14], [-33.8688, 15],
+    [0, 13], [60, 15], [-75, 14], [84, 15], [48.8566, 16],
+  ])("a 90 m tower matches a GLB at latitude %d and z%d", (latitude, z) => {
+    const [, v] = ImmersiveMapProjection.worldMercator(latitude * Math.PI / 180, 0);
+    const y = Math.floor(v * 2 ** z);
+    const tile = { x: 2 ** (z - 1), y, z };
+    const scene = makeScene([tile]);
+    scene.update(lookingAt(tile), z, 0);
+    const draw = scene.record("buildingExtrusion");
+    const caster = scene.record("shadowCasters");
+    const metre = sceneModelMetre(tile);
+    const loaded = scene.loaded.get(tileKey(tile))!;
+    const { offset, first } = loaded.facades!;
+    const table = new Float32Array(loaded.buffer.getMappedRange(), offset + first * 16);
+    const top = Math.max(table[2]!, table[6]!);
+    // The facade shader recovers the floor pattern from the packed top and XY scale.
+    expect(top * draw[0]! / (8 * draw[16]!)).toBeCloseTo(90, 4);
+    expect(top * draw[10]! / metre).toBeCloseTo(90, 4);
+    expect(caster[10]).toBe(draw[10]);
+    // Terrain lift is divided by this exact pre-projection Z scale in both shaders.
+    expect(draw[17]).toBe(draw[10]);
+    expect(caster[17]).toBe(draw[17]);
+    const roof = scene.subsystem.roofs.roofOfLabel(41n, z, tile.x, y, 800 / 4096, 800 / 4096);
+    expect(roof * draw[0]! / metre).toBeCloseTo(90, 4);
+  });
+
   test.each([
     [13, tile13],
     [14, tile14],
@@ -163,6 +214,9 @@ describe("BuildingExtrusionSubsystem", () => {
     expect(scene.draw()).toHaveLength(1);
     expect(scene.subsystem.casters).toEqual([]);
     expect(scene.subsystem.standing).toEqual([]);
+    const draw = scene.record("buildingExtrusion");
+    expect(draw[10]! / draw[0]!).toBeCloseTo(0.001, 8);
+    expect(draw[16]).toBe(0);
     expect(scene.subsystem.isRising).toBe(false);
     const { z, x, y } = tile14;
     expect(scene.subsystem.roofs.roofOfLabel(41n, z, x, y, 800 / 4096, 800 / 4096), "a label on a flat building is on the ground").toBe(0);
@@ -194,6 +248,13 @@ describe("BuildingExtrusionSubsystem", () => {
     scene.update(lookingAt(tile14), 14, 1.3);
     expect(scene.subsystem.casters[0]!.riseStep).toBeGreaterThan(0);
     expect(scene.subsystem.roofsSignature).not.toBe(ground);
+    const rising = scene.record("buildingExtrusion");
+    const caster = scene.record("shadowCasters");
+    const step = scene.subsystem.casters[0]!.riseStep!;
+    const { z, x, y } = tile14;
+    const roof = scene.subsystem.roofs.roofOfLabel(41n, z, x, y, 800 / 4096, 800 / 4096);
+    expect(roof * rising[0]! / rising[10]!).toBeCloseTo(180, 4);
+    expect(180 * caster[10]! / sceneModelMetre(tile14)).toBeCloseTo(90 * step, 4);
     scene.update(lookingAt(tile14), 14, 1.7);
     expect(scene.subsystem.isRising).toBe(false);
     expect(scene.subsystem.casters[0]!.riseStep).toBe(1);

@@ -25,6 +25,19 @@ describe("ShadowCasterRegionResolver", () => {
     expect(region.scissor).toEqual([511, 511, 10, 10]);
   });
 
+  test("a removed high-latitude caster clears the projection of its full height", () => {
+    const tilted = lightProjectionView.slice();
+    tilted[8] = 1 / 64;
+    const y = 16;
+    const panAtTile: Vec2 = [0, 1 - 2 * y / 1024];
+    const region = ShadowCasterRegionResolver.resolve(
+      [keyOf(512, y, 10)], tilted, panAtTile, renderMapSize, [0, 0], 1024,
+    )!;
+    // A 2 km roof is near half a world unit here. At 8 texels/unit it
+    // extends the 10-texel ground box by at least four texels to the right.
+    expect(region.scissor[2]).toBeGreaterThanOrEqual(14);
+  });
+
   test("the cropped camera culls what lies outside the region", () => {
     const region = ShadowCasterRegionResolver.resolve([keyOf(512, 512, 10)], lightProjectionView, pan, renderMapSize, [0, 0], 1024)!;
     expect(visibleQuarters(region.cullingProjectionView, 0, -1, 1, 0, 0b1111, true)).toBe(0b1111);

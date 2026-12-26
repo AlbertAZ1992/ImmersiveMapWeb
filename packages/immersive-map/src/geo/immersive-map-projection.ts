@@ -36,6 +36,12 @@ export const ImmersiveMapProjection = {
     return renderMapSize / (ImmersiveMapProjection.earthCircumferenceMeters * Math.cos(clampedLatitude));
   },
 
+  /** 1/cos(latitude) at a tile's centre, independent of the camera and world copy. */
+  tileMercatorScale(y: number, z: number): number {
+    const v = (y + 0.5) / 2 ** z;
+    return Math.cosh(Math.PI * (1 - 2 * v));
+  },
+
   wrapNormalizedWorldX(x: number): number {
     let wrapped = x % 1.0;
     if (wrapped < 0) {

@@ -88,6 +88,12 @@ const hiddenWhole = {};
  */
 const flatHeightScale = 0.001;
 
+// Core packs 8 vertical units per styled metre at z16, doubled each zoom.
+// XY spans 4096 units per tile. The zoom factors cancel, leaving just this
+// conversion and the tile's Mercator stretch to match scene models in metres.
+const anchorUnits = 4096 * 2 ** 16;
+const equatorialZScale = anchorUnits / (8 * ImmersiveMapProjection.earthCircumferenceMeters);
+
 /**
  * How many times the shadow map is drawn again while a tile rises: its
  * shadows grow in these steps (every 0.1 s over a rise of 0.6 s), not
@@ -105,6 +111,8 @@ interface DrawnTile {
   readonly tile: BuildingTile;
   /** The share of their height the buildings draw at, kept off zero. */
   readonly heightScale: number;
+  /** Converts Core's packed vertical units to the tile's XY units. */
+  readonly zScale: number;
   /** The same for their shadows, which rise in steps. At 0 nothing is cast. */
   readonly riseStep: number;
   /** Whether the buildings lie on the ground. */
@@ -253,9 +261,13 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
       const scale = isFlat ? 0 : this.rise.heightScale(placeIn, timeSeconds);
       const tileLifts = lifts[i];
       const { z, x, y } = tile.tile;
-      this.roofs.add(z, x, y, quarters, tile.id, tile.contents, scale);
+      const zScale = isFlat ? 1 : tile.mercatorScale * equatorialZScale;
+      const roofScale = scale * zScale;
+      this.roofs.add(z, x, y, quarters, tile.id, tile.contents, roofScale);
       // A hash of 31 bits: a number the labels' fingerprint holds whole.
-      for (const value of [tile.id, quarters, Math.round(scale * 65536)]) signature = (Math.imul(signature, 31) + value) & 0x7fffffff;
+      for (const value of [tile.id, quarters, Math.round(roofScale * 65536)]) {
+        signature = (Math.imul(signature, 31) + value) & 0x7fffffff;
+      }
       const since = isFlat ? undefined : this.rise.startTime(placeIn);
       if (since !== undefined) this.standingTiles.push({ placeIn, since });
       return {
@@ -263,6 +275,7 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
         quarters,
         tile,
         heightScale: Math.max(scale, flatHeightScale),
+        zScale,
         // The shadow map follows the rise in steps, the last one the full height.
         riseStep: Math.floor(scale * riseShadowSteps) / riseShadowSteps,
         isFlat,
@@ -397,15 +410,14 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
   private drawBuildings(pass: GPURenderPassEncoder, context: FrameContext): void {
     const { flatRenderState } = this.state();
     pass.setBindGroup(0, this.frame.bindGroup());
-    // World units per metre along z for the depth cue's gradient: the tile
-    // zoom cancels between the vertices' metres and the tile's matrix (the
-    // style's anchor zoom of 16), so one constant serves every tile.
-    const metersToWorldZ = flatRenderState.renderMapSize / (4096 * 65536);
+    // The facade shader decodes packed storeys from XY and this z16 anchor.
+    // Applying Mercator stretch here too would change floor counts by latitude.
+    const anchorToWorld = flatRenderState.renderMapSize / anchorUnits;
     const instances = this.drawn.map((drawn) => {
       const record = this.writeRecord(context, drawn, drawn.heightScale, undefined);
       // The gradient darkens toward the ground, and a building lying on it is
       // no wall's foot: with no scale any height is past the gradient's end.
-      context.drawParameters.f32[record.index + 16] = drawn.isFlat ? 0 : metersToWorldZ;
+      context.drawParameters.f32[record.index + 16] = drawn.isFlat ? 0 : anchorToWorld;
       const table = drawn.tile.facades;
       context.drawParameters.f32[record.index + 18] = table?.first ?? 0;
       context.drawParameters.f32[record.index + 19] = table ? (this.state().facadeMode ?? 0) : 0;
@@ -424,7 +436,11 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
       const { x, y, z } = tile.tile;
       const [ox, oy, size] = ImmersiveMapProjection.flatTileOriginAndSize(x, y, z, placeIn.worldWrap, flatRenderState.pan, flatRenderState.renderMapSize);
       // On the relief the buildings stand on the terrain, so their ceiling is the frame's highest ground too.
-      const quarters = lifts === undefined ? visibleQuarters(projectionView, ox, oy, size, ceiling, drawn.quarters, geometry.quarterIndexStarts.length === 5) : drawn.quarters;
+      const byQuarters = geometry.quarterIndexStarts.length === 5;
+      const top = drawn.isFlat ? ceiling : ceiling * tile.mercatorScale;
+      const quarters = lifts === undefined
+        ? visibleQuarters(projectionView, ox, oy, size, top, drawn.quarters, byQuarters)
+        : drawn.quarters;
       if (quarters === 0) return;
       // The relief variant with the tile's lifts for a tile whose terrain is in, the plain one for the rest.
       if ((lifts !== undefined) !== selectedRelief) {
@@ -471,7 +487,10 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
       const { x, y, z } = tile.tile;
       const [ox, oy, size] = ImmersiveMapProjection.flatTileOriginAndSize(x, y, z, placeIn.worldWrap, flatRenderState.pan, flatRenderState.renderMapSize);
       const byQuarters = tile.geometry.quarterIndexStarts.length === 5;
-      let quarters = lifts === undefined ? visibleQuarters(cullingProjectionView, ox, oy, size, ceiling, drawn.quarters, byQuarters) : drawn.quarters;
+      const top = ceiling * tile.mercatorScale;
+      let quarters = lifts === undefined
+        ? visibleQuarters(cullingProjectionView, ox, oy, size, top, drawn.quarters, byQuarters)
+        : drawn.quarters;
       // The hole holds the longest shadow on the plane: a building lifted
       // by the relief may throw farther, down a slope, and always casts.
       if (hole !== undefined && lifts === undefined) quarters = quartersOutsideDisc(ox, oy, size, quarters, byQuarters, hole.x, hole.y, hole.radius);
@@ -493,7 +512,12 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
    * scale, the light's projection-view times it for the casters (composed
    * in double precision, the matrices' own).
    */
-  private writeRecord(context: FrameContext, { placeIn }: DrawnTile, heightScale: number, lightProjectionView: Mat4 | undefined): { instance: number; index: number } {
+  private writeRecord(
+    context: FrameContext,
+    { placeIn, zScale }: DrawnTile,
+    heightScale: number,
+    lightProjectionView: Mat4 | undefined,
+  ): { instance: number; index: number } {
     const { flatRenderState } = this.state();
     const { x, y, z } = placeIn.tile;
     const [ox, oy, size] = ImmersiveMapProjection.flatTileOriginAndSize(x, y, z, placeIn.worldWrap, flatRenderState.pan, flatRenderState.renderMapSize);
@@ -502,7 +526,7 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
     m.fill(0);
     m[0] = scale;
     m[5] = scale;
-    m[10] = scale * heightScale;
+    m[10] = scale * heightScale * zScale;
     m[12] = ox;
     m[13] = oy;
     m[15] = 1;

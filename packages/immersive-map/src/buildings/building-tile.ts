@@ -9,6 +9,7 @@
  * buildings are worked out.
  */
 
+import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import { BuildingTileContents } from "../wasm/frame_wasm/frame_wasm.js";
 import type { VersionedTileContents } from "../tile/loading/versioned/versioned-tile-store.ts";
 import type { Tile } from "../tile/tile.ts";
@@ -25,6 +26,7 @@ export class BuildingTile implements VersionedTileContents, BuildingAnchorTile {
   readonly id = nextId++;
   readonly buildingAnchors: Float32Array;
   readonly isFlat: boolean;
+  readonly mercatorScale: number;
   readonly costInBytes: number;
   private destroyed = false;
 
@@ -39,6 +41,7 @@ export class BuildingTile implements VersionedTileContents, BuildingAnchorTile {
   ) {
     this.buildingAnchors = Float32Array.from(prepared.meta.buildingAnchors.flat());
     this.isFlat = prepared.meta.isFlat;
+    this.mercatorScale = ImmersiveMapProjection.tileMercatorScale(tile.y, tile.z);
     this.costInBytes = buffer.size;
   }
 
