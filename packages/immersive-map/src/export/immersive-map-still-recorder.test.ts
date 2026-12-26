@@ -98,6 +98,7 @@ describe("still resource readiness", () => {
     "pendingLayerMeshes",
     "pendingSceneModelMeshes",
     "pendingBuildingTiles",
+    "unavailableBuildingTiles",
   ])("refuses to encode a strict still while %s remain", async (key) => {
     const { session, encode } = sessionWith({ [key]: 1 });
     const recorder = new ImmersiveMapStillRecorder();
@@ -116,7 +117,7 @@ describe("still resource readiness", () => {
     expect(encode).toHaveBeenCalledOnce();
   });
 
-  test("refuses an incomplete bitmap at the pass limit even before the deadline", async () => {
+  test("bounds retries for an indefinitely unavailable bitmap", async () => {
     const { session } = sessionWith({ requestedTiles: 1 });
     const read = vi.fn();
     vi.stubGlobal("createImageBitmap", read);
@@ -124,8 +125,45 @@ describe("still resource readiness", () => {
     await expect(recorder.captureImageBitmap({
       ...options, configuration: { settleTimeout: 60 },
     })).rejects.toMatchObject({ code: "resourcesUnavailable" });
-    expect(session.render).toHaveBeenCalledTimes(ImmersiveMapStillRecorder.maximumSettlePasses);
+    expect(session.render.mock.calls.length).toBeGreaterThan(200);
+    expect(session.render.mock.calls.length).toBeLessThan(1000);
     expect(read).not.toHaveBeenCalled();
+  });
+
+  test("holds scene time past 200 passes until a slow tile becomes available", async () => {
+    const { session, encode } = sessionWith({ pendingBuildingTiles: 1 });
+    session.waitForInvalidation.mockImplementation(async () => {
+      if (session.render.mock.calls.length === 205) {
+        expect(session.sceneTime).toBe(50);
+        session.render.mockReturnValue({});
+      }
+    });
+    await new ImmersiveMapStillRecorder().capture({ ...options, configuration: { settleTimeout: 12 } });
+    expect(encode).toHaveBeenCalledOnce();
+    expect(session.sceneTime).toBe(60);
+  });
+
+  test("waits for final-frame requests and resubmits before encoding", async () => {
+    const { session, encode } = sessionWith({});
+    session.render.mockReturnValueOnce({}).mockReturnValueOnce({})
+      .mockReturnValueOnce({ unavailableBuildingTiles: 1 });
+    await new ImmersiveMapStillRecorder().capture({ ...options, configuration: { settleTimeout: 12 } });
+    expect(session.waitForInvalidation).toHaveBeenCalledOnce();
+    expect(session.render).toHaveBeenCalledTimes(6);
+    expect(encode).toHaveBeenCalledOnce();
+  });
+
+  test("does not grant another timeout on final-frame requests", async () => {
+    const { session, encode } = sessionWith({ pendingBuildingTiles: 1 });
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    session.render.mockReturnValueOnce({}).mockReturnValueOnce({});
+    session.waitForInvalidation.mockImplementation(async () => { clock.mockReturnValue(12001); });
+    const capture = new ImmersiveMapStillRecorder().capture({
+      ...options, configuration: { settleTimeout: 12 },
+    });
+    await expect(capture).rejects.toMatchObject({ code: "resourcesUnavailable" });
+    expect(session.waitForInvalidation).toHaveBeenCalledOnce();
+    expect(encode).not.toHaveBeenCalled();
   });
 
   test("checks for newly requested resources on the frame sent for encoding", async () => {

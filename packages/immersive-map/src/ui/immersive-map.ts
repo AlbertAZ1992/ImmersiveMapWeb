@@ -219,6 +219,7 @@ export interface OffscreenFrameReport {
   readonly pendingLayerMeshes: number;
   readonly pendingSceneModelMeshes: number;
   readonly pendingBuildingTiles: number;
+  readonly unavailableBuildingTiles: number;
   readonly labelFadeActive: boolean;
   readonly pinAnimationActive: boolean;
   readonly extrusionRiseActive: boolean;
@@ -1794,6 +1795,7 @@ export class ImmersiveMapRenderer {
         pendingLayerMeshes: this.layerRuntime.subsystem.pendingCount,
         pendingSceneModelMeshes: this.models.pendingCount + this.roads.pendingCount,
         pendingBuildingTiles: this.buildings.pendingCount,
+        unavailableBuildingTiles: this.buildingTiles.store?.unavailableCount ?? 0,
         labelFadeActive: this.labelPrepare?.hasActiveFadeAnimations ?? false,
         pinAnimationActive: this.pinsRenderer?.hasActiveAnimations ?? false,
         extrusionRiseActive: extrusionRise,

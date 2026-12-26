@@ -88,7 +88,7 @@ export class ImmersiveMapStillRecorder {
   static readonly sceneTimeStep = 0.25;
   /** Settle passes that run whatever the timeout says: two seconds of scene time, past any fade the style can set. */
   static readonly minimumSettlePasses = 8;
-  /** Settle passes at most, so the scene time cannot outrun `finalSceneTime`. */
+  /** At most this many passes advance scene time. Strict captures may wait at a held time. */
   static readonly maximumSettlePasses = 200;
   /** The scene time the returned frame is always drawn at, past `maximumSettlePasses * sceneTimeStep`. */
   static readonly finalSceneTime = 60;
@@ -172,16 +172,33 @@ async function captureSettledStill<Output>(
     if (configuration.width > limit || configuration.height > limit) {
       throw new ImmersiveMapStillCaptureError("invalidConfiguration", `${configuration.width}×${configuration.height} exceeds this GPU's ${limit}px texture limit`);
     }
-    const settled = await settle(session, configuration, signal, options.requireResources);
+    const strict = options.requireResources === true;
+    const deadline = performance.now() + configuration.settleTimeout * 1000;
+    let frame = await settle(session, deadline, signal, strict);
     checkCancelled(signal);
-    if (options.requireResources) requireReady(settled);
-    // The frame read back, drawn at a time that does not depend on how long
-    // settling took, and once more so what the last pass staged is in it.
-    session.sceneTime = ImmersiveMapStillRecorder.finalSceneTime;
-    renderOrThrow(session);
-    const frame = renderOrThrow(session);
-    checkCancelled(signal);
-    if (options.requireResources) requireReady(frame);
+    // Share one wall-clock and frame budget across settling and any final-frame requests.
+    let retries = 0;
+    do {
+      while (strict && pendingResources(frame, true)) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0 || ++retries > maximumResourcePasses) unavailable(frame);
+        // Ignore requests produced by this render itself. Wake on incoming work or poll
+        // slowly, holding the scene clock so a fast loop cannot exhaust the time budget.
+        session.consumeInvalidation();
+        await session.waitForInvalidation(Math.min(50, remaining), signal);
+        checkCancelled(signal);
+        frame = renderOrThrow(session);
+        checkCancelled(signal);
+      }
+      // A mesh loaded after the first final frame must have time to rise before readback.
+      const finalTime = ImmersiveMapStillRecorder.finalSceneTime;
+      session.sceneTime = session.sceneTime >= finalTime && frame.extrusionRiseActive
+        ? session.sceneTime + 2
+        : finalTime;
+      renderOrThrow(session);
+      frame = renderOrThrow(session);
+      checkCancelled(signal);
+    } while (strict && pendingResources(frame, true));
     // Read in the task of the frame's submit, while the canvas holds it.
     try {
       return await read(session.map.canvas);
@@ -197,18 +214,27 @@ async function captureSettledStill<Output>(
 
 type FrameReport = NonNullable<ReturnType<OffscreenExportSession["render"]>>;
 
-function pendingResources(report: FrameReport): boolean {
+// A finite guard even for an unbounded timeout or a constant stream of invalidations.
+const maximumResourcePasses = 600;
+
+function pendingResources(report: FrameReport, strict: boolean): boolean {
   return report.requestedTiles > 0 || report.pendingTerrainTiles > 0 ||
     report.pendingLayerMeshes > 0 || report.pendingSceneModelMeshes > 0 ||
-    report.pendingBuildingTiles > 0;
+    report.pendingBuildingTiles > 0 || (strict && report.unavailableBuildingTiles > 0);
 }
 
-function requireReady(report: FrameReport): void {
-  if (pendingResources(report)) {
-    throw new ImmersiveMapStillCaptureError(
-      "resourcesUnavailable", "Map tiles or meshes are still loading. Retry the capture.",
-    );
-  }
+function unavailable(report: FrameReport): never {
+  const details = [
+    "map=" + report.requestedTiles,
+    "terrain=" + report.pendingTerrainTiles,
+    "layers=" + report.pendingLayerMeshes,
+    "models=" + report.pendingSceneModelMeshes,
+    "buildings=" + report.pendingBuildingTiles,
+    "retrying=" + report.unavailableBuildingTiles,
+  ];
+  throw new ImmersiveMapStillCaptureError(
+    "resourcesUnavailable", "Retry the capture. Outstanding resources: " + details.join(", "),
+  );
 }
 
 /**
@@ -222,18 +248,17 @@ function requireReady(report: FrameReport): void {
  */
 async function settle(
   session: OffscreenExportSession,
-  configuration: ImmersiveMapStillConfiguration,
+  deadline: number,
   signal: AbortSignal | undefined,
-  requireResources = false,
+  requireResources: boolean,
 ): Promise<FrameReport> {
-  const deadline = performance.now() + configuration.settleTimeout * 1000;
   for (let passes = 1; ; passes++) {
     checkCancelled(signal);
     session.sceneTime += ImmersiveMapStillRecorder.sceneTimeStep;
     const report = renderOrThrow(session);
     // The meshes load in a worker and raise no activity: without them here a
     // still would come back without the models it was asked to draw.
-    const hasPendingWork = pendingResources(report);
+    const hasPendingWork = pendingResources(report, requireResources);
     const isSettled = !hasPendingWork && !report.labelFadeActive && !report.pinAnimationActive && !report.extrusionRiseActive && !report.animatedZoomActive;
     if (isSettled || passes >= ImmersiveMapStillRecorder.maximumSettlePasses) return report;
     if (passes >= ImmersiveMapStillRecorder.minimumSettlePasses && performance.now() >= deadline) {

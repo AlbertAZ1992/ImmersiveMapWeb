@@ -269,6 +269,17 @@ export class VersionedTileStore<Contents extends VersionedTileContents> {
     return tiles;
   }
 
+  /** Wanted tiles waiting for a retry with neither a usable copy nor an empty answer. */
+  get unavailableCount(): number {
+    let count = 0;
+    for (const key of this.wantedTiles) {
+      if (this.states.get(key)?.kind !== "failed") continue;
+      if (this.emptyTiles.has(key) || this.cache.has(key) || this.standIns.has(key)) continue;
+      count++;
+    }
+    return count;
+  }
+
   /** Whether the source is known to have nothing in a tile. */
   isKnownEmpty(tile: Tile): boolean {
     return this.emptyTiles.has(tileKey(tile));

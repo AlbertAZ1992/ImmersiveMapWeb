@@ -73,6 +73,7 @@ describe("VersionedTileStore", () => {
     await invalidations(1);
     for (let i = 0; i < 3; i++) expect(store.contents([tileA])).toEqual({ ready: [], pending: [] });
     expect(loads).toBe(1);
+    expect(store.unavailableCount).toBe(0);
   });
 
   it("asks for a tile of a zoom the source lacks once", async () => {
@@ -147,6 +148,10 @@ describe("VersionedTileStore", () => {
     expect(duringPause.ready).toEqual([]);
     // A tile waiting out its pause is not on its way.
     expect(duringPause.pending).toEqual([]);
+    expect(store.unavailableCount).toBe(1);
+    store.contents([]);
+    expect(store.unavailableCount).toBe(0);
+    store.contents([tileA]);
     expect(loads).toBe(1);
     // The end of the pause asks for a frame.
     expect(scheduled.map((s) => s.seconds)).toEqual([VersionedTileStore.retryBaseDelay]);
@@ -154,6 +159,7 @@ describe("VersionedTileStore", () => {
     expect(store.contents([tileA]).pending).toEqual([tileA]);
     await invalidations(2);
     expect(store.contents([tileA]).ready.length).toBe(1);
+    expect(store.unavailableCount).toBe(0);
     expect(loads).toBe(2);
   });
 
