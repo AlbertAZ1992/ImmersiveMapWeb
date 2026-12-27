@@ -53,10 +53,8 @@ function settingsOfThePanel(): ImmersiveMapSettings {
   const [azimuth, elevation] = [Number(input("sunAzimuth").value), Number(input("sunElevation").value)];
   element("sunAzimuthValue").textContent = `${azimuth}°`;
   element("sunElevationValue").textContent = `${elevation}°`;
-  if (input("sun").checked) {
-    const flat = Math.cos(elevation * degrees);
-    settings = settings.sceneLight({ direction: [Math.sin(azimuth * degrees) * flat, Math.cos(azimuth * degrees) * flat, Math.sin(elevation * degrees)] });
-  }
+  const flat = Math.cos(elevation * degrees);
+  settings = settings.sceneLight({ direction: [Math.sin(azimuth * degrees) * flat, Math.cos(azimuth * degrees) * flat, Math.sin(elevation * degrees)] });
   // The models are the style file's.
   if (!input("models").checked) settings = settings.modelArchive(null);
   return settings;
