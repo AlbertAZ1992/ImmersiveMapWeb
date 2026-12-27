@@ -24,29 +24,52 @@ export interface RoadTileShadow {
   readonly indexCount: number;
 }
 
+/** What a road tile holds on the GPU and what the frame reads of it. */
+export interface RoadTileMeshParts {
+  readonly tile: Tile;
+  readonly vertexBuffer: GPUBuffer;
+  readonly indexBuffer: GPUBuffer;
+  readonly indexCount: number;
+  readonly paintBuffer: GPUBuffer;
+  /** The paint table, group 2 of the world pass. */
+  readonly paintGroup: GPUBindGroup;
+  readonly shadow: RoadTileShadow | undefined;
+  /** Metres above the map's plane a stored height of 0 stands at, and of the tile's highest vertex. */
+  readonly baseHeight: number;
+  readonly topHeight: number;
+  readonly sourceETag: string | undefined;
+  /** The ids of the tile's objects that stand in for buildings: a building that names one is not drawn while the tile is. */
+  readonly standInIDs: readonly string[];
+}
+
 export class RoadTileMesh implements VersionedTileContents {
   readonly tile: Tile;
+  readonly vertexBuffer: GPUBuffer;
+  readonly indexBuffer: GPUBuffer;
+  readonly indexCount: number;
+  readonly paintGroup: GPUBindGroup;
+  readonly shadow: RoadTileShadow | undefined;
+  readonly baseHeight: number;
+  readonly topHeight: number;
+  readonly sourceETag: string | undefined;
+  readonly standInIDs: readonly string[];
   readonly costInBytes: number;
+  private readonly buffers: readonly GPUBuffer[];
   private destroyed = false;
 
-  constructor(
-    tile: Tile,
-    readonly vertexBuffer: GPUBuffer,
-    readonly indexBuffer: GPUBuffer,
-    readonly indexCount: number,
-    private readonly paintBuffer: GPUBuffer,
-    /** The paint table, group 2 of the world pass. */
-    readonly paintGroup: GPUBindGroup,
-    readonly shadow: RoadTileShadow | undefined,
-    /** Metres above the map's plane a stored height of 0 stands at, and of the tile's highest vertex. */
-    readonly baseHeight: number,
-    readonly topHeight: number,
-    readonly sourceETag: string | undefined,
-    /** The ids of the tile's objects that stand in for buildings: a building that names one is not drawn while the tile is. */
-    readonly standInIDs: readonly string[],
-  ) {
-    this.tile = tile;
-    this.costInBytes = vertexBuffer.size + indexBuffer.size + paintBuffer.size + (shadow?.vertexBuffer.size ?? 0) + (shadow?.indexBuffer.size ?? 0);
+  constructor(parts: RoadTileMeshParts) {
+    this.tile = parts.tile;
+    this.vertexBuffer = parts.vertexBuffer;
+    this.indexBuffer = parts.indexBuffer;
+    this.indexCount = parts.indexCount;
+    this.paintGroup = parts.paintGroup;
+    this.shadow = parts.shadow;
+    this.baseHeight = parts.baseHeight;
+    this.topHeight = parts.topHeight;
+    this.sourceETag = parts.sourceETag;
+    this.standInIDs = parts.standInIDs;
+    this.buffers = [parts.vertexBuffer, parts.indexBuffer, parts.paintBuffer, ...(parts.shadow === undefined ? [] : [parts.shadow.vertexBuffer, parts.shadow.indexBuffer])];
+    this.costInBytes = this.buffers.reduce((bytes, buffer) => bytes + buffer.size, 0);
   }
 
   get isDestroyed(): boolean {
@@ -56,11 +79,7 @@ export class RoadTileMesh implements VersionedTileContents {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.vertexBuffer.destroy();
-    this.indexBuffer.destroy();
-    this.paintBuffer.destroy();
-    this.shadow?.vertexBuffer.destroy();
-    this.shadow?.indexBuffer.destroy();
+    for (const buffer of this.buffers) buffer.destroy();
   }
 }
 
@@ -88,5 +107,17 @@ export function uploadRoadTile(device: GPUDevice, paintLayout: GPUBindGroupLayou
           indexCount: meta.shadowIndexCount,
         }
       : undefined;
-  return new RoadTileMesh({ x: meta.x, y: meta.y, z: meta.zoom }, vertexBuffer, indexBuffer, meta.indexCount, paintBuffer, paintGroup, shadow, meta.baseHeight, meta.topHeight, decoded.sourceETag, meta.standInIds ?? []);
+  return new RoadTileMesh({
+    tile: { x: meta.x, y: meta.y, z: meta.zoom },
+    vertexBuffer,
+    indexBuffer,
+    indexCount: meta.indexCount,
+    paintBuffer,
+    paintGroup,
+    shadow,
+    baseHeight: meta.baseHeight,
+    topHeight: meta.topHeight,
+    sourceETag: decoded.sourceETag,
+    standInIDs: meta.standInIds,
+  });
 }

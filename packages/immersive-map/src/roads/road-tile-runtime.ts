@@ -19,11 +19,12 @@ import { type VersionedTileRefreshOutcome, VersionedTileStore } from "../tile/lo
 import type { StandingPipelines } from "../tile/pipelines/standing-pipelines.ts";
 import type { TilePipelineContext } from "../tile/pipelines/tile-pipeline.ts";
 import type { StandingFrame } from "../tile/subsystems/standing-frame.ts";
+import { versionedTileSourceKey } from "../tile/loading/versioned/versioned-tile-worker-protocol.ts";
 import { tileKey } from "../tile/tile.ts";
 import { RoadPipelines } from "./road-pipelines.ts";
 import { type RoadTileMesh, uploadRoadTile } from "./road-tile-mesh.ts";
 import { type RoadTileFrameInput, RoadTileRenderSubsystem } from "./road-tile-render-subsystem.ts";
-import { RoadTileSource, roadTileSourceKey, roadTileWorkerConfig } from "./road-tile-source.ts";
+import { RoadTileSource, roadTileWorkerConfig } from "./road-tile-source.ts";
 import type { RoadTileWorkerConfig } from "./road-tile-worker-protocol.ts";
 
 export interface RoadTileRuntimeOptions {
@@ -78,7 +79,7 @@ export class RoadTileRuntime {
   applySettings(settings: ImmersiveMapSettings): void {
     const config = roadTileWorkerConfig(settings, location.href);
     const last = this.config;
-    if (roadTileSourceKey(config) !== roadTileSourceKey(last)) {
+    if (versionedTileSourceKey(config) !== versionedTileSourceKey(last)) {
       this.source?.destroy();
       this.source = undefined;
       this.subsystem.replaceArchive(this.makeStore(settings));

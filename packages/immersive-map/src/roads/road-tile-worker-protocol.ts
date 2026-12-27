@@ -2,29 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * The messages between the main thread and the road tile worker
- * (`road-tile-worker.ts`). A decoded tile crosses as its blocks,
- * transferred, and its metadata as a plain object.
+ * What crosses between the main thread and the road tile worker
+ * (`road-tile-worker.ts`) that is the road tiles' own: a decoded tile
+ * crosses as its blocks, transferred, and its metadata as a plain object.
+ * The messages are every versioned layer's (`versioned-tile-worker-protocol.ts`).
  */
 
-import type { TileAddresses } from "../tile/loading/tile-address-client.ts";
-import type { HeldVersionedTile } from "../tile/loading/versioned/versioned-tile-source.ts";
-import type { Tile } from "../tile/tile.ts";
+import type { VersionedTileWorkerConfig } from "../tile/loading/versioned/versioned-tile-worker-protocol.ts";
 
 /** The database the road tiles are kept in, apart from the other tiles' and their quotas. */
 export const roadTileDatabaseName = "immersive-map-road-tiles";
 
-export interface RoadTileWorkerConfig {
-  /** The tiles by address, or the absolute URL of the archive they are read out of. */
-  readonly source: { readonly addresses: TileAddresses } | { readonly archiveURL: string };
-  readonly requestHeaders: Readonly<Record<string, string>>;
-  /** Names the source on disk (`versionedTileSourceIdentity`). */
-  readonly identity: string;
-  /** The byte quota of the tiles kept on disk, 0 for none. */
-  readonly diskCacheSizeInBytes: number;
-  /** Clear the tiles kept on disk before the first load (`TileCacheSettings.clearDiskCachesOnLaunch`). */
-  readonly clearsDiskCache: boolean;
-}
+/** What the worker reads the road tiles by. */
+export type RoadTileWorkerConfig = VersionedTileWorkerConfig;
 
 /** A decoded tile's metadata, as the Wasm module's `DecodedRoadTile.meta` writes it (the core's `road_tile::gpu`). */
 export interface RoadTileMeta {
@@ -60,22 +50,3 @@ export interface DecodedRoadTile {
   readonly shadowVertices: Uint8Array<ArrayBuffer> | undefined;
   readonly shadowIndices: Uint8Array<ArrayBuffer> | undefined;
 }
-
-export type ToRoadTileWorker =
-  | { readonly type: "init"; readonly config: RoadTileWorkerConfig }
-  /** The source may have changed: the loads after this ask it again, by the headers of this configuration. */
-  | { readonly type: "refresh"; readonly config: RoadTileWorkerConfig }
-  /** `held` for a tile on the GPU already, asked for again. */
-  | { readonly type: "load"; readonly id: number; readonly tile: Tile; readonly held?: HeldVersionedTile | undefined };
-
-export type FromRoadTileWorker =
-  | { readonly type: "ready" }
-  | { readonly type: "init-error"; readonly message: string }
-  /** `isConfirmed` is false for a copy on disk the source could not be asked about. */
-  | { readonly type: "tile"; readonly id: number; readonly tile: DecodedRoadTile; readonly isConfirmed: boolean }
-  /** The tile held is still the source's. */
-  | { readonly type: "unchanged"; readonly id: number }
-  | { readonly type: "missing"; readonly id: number }
-  /** The source holds no tiles of the tile's zoom at all. */
-  | { readonly type: "zoom-missing"; readonly id: number }
-  | { readonly type: "failed"; readonly id: number; readonly kind: "unreadable" | "unavailable"; readonly reason: string; readonly retryAfter?: number | undefined };

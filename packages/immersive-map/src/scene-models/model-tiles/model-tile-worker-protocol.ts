@@ -2,15 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * The messages between the main thread and the model tile worker
- * (`model-tile-worker.ts`). A decoded tile crosses as its blocks,
- * transferred, and its metadata as a plain object.
+ * What crosses between the main thread and the model tile worker
+ * (`model-tile-worker.ts`) that is the model tiles' own: a decoded tile
+ * crosses as its blocks, transferred, and its metadata as a plain object.
+ * The messages are every versioned layer's (`versioned-tile-worker-protocol.ts`).
  */
 
-import type { LocalTile } from "../../tile/loading/local-tiles.ts";
-import type { TileAddresses } from "../../tile/loading/tile-address-client.ts";
-import type { HeldVersionedTile } from "../../tile/loading/versioned/versioned-tile-source.ts";
-import type { Tile } from "../../tile/tile.ts";
+import type { VersionedTileWorkerConfig } from "../../tile/loading/versioned/versioned-tile-worker-protocol.ts";
 
 /** The database the model tiles are kept in, apart from the prepared map tiles' and their quota. */
 export const modelTileDatabaseName = "immersive-map-model-tiles";
@@ -18,16 +16,8 @@ export const modelTileDatabaseName = "immersive-map-model-tiles";
 /** How the worker prepares a tile's textures: the ASTC blocks as stored, or decoded to RGBA8 for a GPU without `texture-compression-astc`. */
 export type ModelTileTextureMode = "astc" | "rgba8";
 
-export interface ModelTileWorkerConfig {
-  /** The tiles by address, or the absolute URL of the archive they are read out of. */
-  readonly source: { readonly addresses: TileAddresses } | { readonly archiveURL: string };
-  readonly requestHeaders: Readonly<Record<string, string>>;
-  /** Names the source on disk (`versionedTileSourceIdentity`). */
-  readonly identity: string;
-  /** The byte quota of the tiles kept on disk, 0 for none. */
-  readonly diskCacheSizeInBytes: number;
-  /** Clear the tiles kept on disk before the first load (`TileCacheSettings.clearDiskCachesOnLaunch`). */
-  readonly clearsDiskCache: boolean;
+/** What the worker reads the model tiles by, and how it prepares their textures. */
+export interface ModelTileWorkerConfig extends VersionedTileWorkerConfig {
   readonly textureMode: ModelTileTextureMode;
 }
 
@@ -104,22 +94,3 @@ export interface DecodedModelTile {
   readonly shadowVertices?: Uint8Array<ArrayBuffer> | undefined;
   readonly shadowIndices?: Uint8Array<ArrayBuffer> | undefined;
 }
-
-export type ToModelTileWorker =
-  | { readonly type: "init"; readonly config: ModelTileWorkerConfig }
-  /** The source may have changed: the loads after this ask it again, by the headers of this configuration. The source itself is the one the worker was started with. */
-  | { readonly type: "refresh"; readonly config: ModelTileWorkerConfig }
-  /** `held` for a tile on the GPU already, asked for again, and `local` for one the app gave, decoded in place of the source's. */
-  | { readonly type: "load"; readonly id: number; readonly tile: Tile; readonly held?: HeldVersionedTile | undefined; readonly local?: LocalTile | undefined };
-
-export type FromModelTileWorker =
-  | { readonly type: "ready" }
-  | { readonly type: "init-error"; readonly message: string }
-  /** `isConfirmed` is false for a copy on disk the source could not be asked about. */
-  | { readonly type: "tile"; readonly id: number; readonly tile: DecodedModelTile; readonly decodeMilliseconds: number; readonly isConfirmed: boolean }
-  /** The tile held is still the source's. */
-  | { readonly type: "unchanged"; readonly id: number }
-  | { readonly type: "missing"; readonly id: number }
-  /** The source holds no tiles of the tile's zoom at all. */
-  | { readonly type: "zoom-missing"; readonly id: number }
-  | { readonly type: "failed"; readonly id: number; readonly kind: "unreadable" | "unavailable"; readonly reason: string; readonly retryAfter?: number | undefined };

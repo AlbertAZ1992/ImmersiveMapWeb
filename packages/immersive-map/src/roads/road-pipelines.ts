@@ -13,6 +13,7 @@
  * (`RoadStyle`).
  */
 
+import { type RoadArchiveSettings, roadMaterialCodes, roadPaintCodes } from "../configuration/road-archive-settings.ts";
 import { clipDistanceVariant } from "../globe/clip-distance-variant.ts";
 import clipDistancesLibrary from "../globe/shaders/clip-distances.wgsl?raw";
 import groundFog from "../ground-fog/shaders/ground-fog.wgsl?raw";
@@ -35,6 +36,20 @@ export const RoadStyleUniform = {
   paintOffset: 16 * 4,
   lightOffset: (16 + 4) * 4,
 } as const;
+
+/**
+ * Writes the frame's colours into `style` (`RoadStyleUniform.floatCount`
+ * floats): the settings' materials and paints by their codes, and `light`,
+ * what the night leaves of the models' walls. A code past the ones there
+ * are draws as the first of its kind.
+ */
+export function writeRoadStyle(style: Float32Array, roads: Pick<RoadArchiveSettings, "materials" | "paints">, light: readonly [number, number, number]): void {
+  const { materialCount, paintCount, paintOffset, lightOffset } = RoadStyleUniform;
+  const color = (rgb: readonly [number, number, number], index: number): void => style.set([rgb[0], rgb[1], rgb[2], 1], index * 4);
+  for (let code = 0; code < materialCount; code++) color(roads.materials[roadMaterialCodes[code] ?? roadMaterialCodes[0]!], code);
+  for (let code = 0; code < paintCount; code++) color(roads.paints[roadPaintCodes[code] ?? roadPaintCodes[0]!], paintOffset / 4 + code);
+  color(light, lightOffset / 4);
+}
 
 /** The place, the height and the object as four shorts, the normal as two bytes, then u and v. */
 const roadTileVertexLayout: GPUVertexBufferLayout = {

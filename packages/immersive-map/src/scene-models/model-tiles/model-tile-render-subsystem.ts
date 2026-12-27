@@ -57,7 +57,7 @@ import { TileSourceStencilPriority } from "../../tile/drawers/depth-rank.ts";
 import type { VersionedTileStore } from "../../tile/loading/versioned/versioned-tile-store.ts";
 import { type VisibleTile, visibleTileKey } from "../../tile/placement/place-tile.ts";
 import { squaresOverlap, type StandingFrame } from "../../tile/subsystems/standing-frame.ts";
-import { type Tile, tileKey } from "../../tile/tile.ts";
+import { tileKey } from "../../tile/tile.ts";
 import { ExtrusionRise } from "../../utils/extrusion-rise.ts";
 import type { FlatRenderState } from "../../presentation/resolved-presentation-state.ts";
 import type { ViewMode } from "../../camera/view-mode.ts";
@@ -68,9 +68,9 @@ import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "../../shadows/shadow-frame-state.ts";
 import { type ModelTileCoverage, modelTilePlacement, wantedModelTiles } from "./model-tile-placement.ts";
-import { planModelTiles } from "./model-tile-planner.ts";
 import { modelCasterRuns, runStride, runTriangleCount, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
 import type { ModelTileTriangleCuller, ShadowCullJob, TriangleCullJob } from "./model-tile-triangle-culler.ts";
+import { planStoredTiles } from "./stored-tile-plan.ts";
 
 /** What the model tiles read of the frame being drawn. */
 export interface ModelTileFrameInput {
@@ -227,34 +227,9 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     const distance = { eye: input.cameraEye, flatRenderState: input.flatRenderState, zoomDrop: settings.distanceZoomDrop };
     const wanted = isRaised ? wantedModelTiles(input.visibleContent, context.planningZoom, distance, this.wantedTiles) : [];
     this.wantedTiles = wanted;
-    const tiles: Tile[] = [];
-    const seenTiles = new Set<string>();
-    for (const w of wanted) {
-      const key = tileKey(w.tile);
-      if (seenTiles.has(key)) continue;
-      seenTiles.add(key);
-      tiles.push(w.tile);
-    }
-    const { ready, pending } = store.contents(tiles);
-    this.pendingCount = pending.length;
-    const meshesByTile = new Map<string, ModelTileMesh>();
-    for (const mesh of ready) meshesByTile.set(tileKey(mesh.tile), mesh);
-    const readyTiles = new Set(meshesByTile.keys());
-    const pendingTiles = new Set(pending.map(tileKey));
-    const plan = planModelTiles(
-      wanted,
-      (tile) => {
-        const key = tileKey(tile);
-        return readyTiles.has(key) ? "ready" : pendingTiles.has(key) ? "pending" : "absent";
-      },
-      (tile) => {
-        const mesh = store.heldContents(tile);
-        if (mesh === undefined) return false;
-        meshesByTile.set(tileKey(tile), mesh);
-        return true;
-      },
-      this.shownTiles,
-    );
+    const plan = planStoredTiles(store, wanted, this.shownTiles);
+    this.pendingCount = plan.pendingCount;
+    const meshesByTile = plan.contents;
     const state = this.sceneModelState;
     // Below their zoom no tile is wanted, so none draws or stands in for a
     // building: the buildings, if they draw there, stay whole.

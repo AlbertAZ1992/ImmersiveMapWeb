@@ -34,7 +34,7 @@
 import { Frustum } from "../camera/frustum.ts";
 import type { ViewMode } from "../camera/view-mode.ts";
 import type { ModelLightingSettings } from "../configuration/model-lighting-settings.ts";
-import { type RoadArchiveSettings, roadMaterialCodes, roadPaintCodes } from "../configuration/road-archive-settings.ts";
+import type { RoadArchiveSettings } from "../configuration/road-archive-settings.ts";
 import { ImmersiveMapProjection } from "../geo/immersive-map-projection.ts";
 import { type Mat4, mat4Multiply } from "../math/matrix.ts";
 import type { Vec3 } from "../math/vec.ts";
@@ -44,7 +44,7 @@ import type { SceneModelFrameState } from "../render/core/scene-model-frame-stat
 import type { FrameContext, RenderSubsystem } from "../render/frame-engine.ts";
 import { ModelTileLightingUniform } from "../scene-models/model-tiles/lighting/model-tile-lighting-uniform.ts";
 import { type ModelTileCoverage, wantedModelTiles } from "../scene-models/model-tiles/model-tile-placement.ts";
-import { planModelTiles } from "../scene-models/model-tiles/model-tile-planner.ts";
+import { planStoredTiles } from "../scene-models/model-tiles/stored-tile-plan.ts";
 import { ShadowCascadeAtlas } from "../shadows/shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "../shadows/shadow-frame-state.ts";
 import { TileSourceStencilPriority } from "../tile/drawers/depth-rank.ts";
@@ -52,7 +52,7 @@ import type { VersionedTileStore } from "../tile/loading/versioned/versioned-til
 import { type VisibleTile, visibleTileKey } from "../tile/placement/place-tile.ts";
 import type { StandingFrame } from "../tile/subsystems/standing-frame.ts";
 import { type Tile, tileKey } from "../tile/tile.ts";
-import { type RoadPipelines, RoadStyleUniform } from "./road-pipelines.ts";
+import { type RoadPipelines, RoadStyleUniform, writeRoadStyle } from "./road-pipelines.ts";
 import { type RoadTileMesh, roadTileGrid } from "./road-tile-mesh.ts";
 import { roadTileZooms } from "./road-tile-zooms.ts";
 
@@ -166,96 +166,59 @@ export class RoadTileRenderSubsystem implements RenderSubsystem {
     this.records = [];
     this.drawn = noTiles;
     this.pendingCount = 0;
-    let casterKey = "";
-    const store = this.store;
-    if (store !== undefined) {
-      const input = this.input();
-      const { roads } = this.settings();
-      const draws = roads.isEnabled && input.renderSurfaceMode === "flat" && context.planningZoom >= roads.minimumZoom;
-      const distance = { eye: input.cameraEye, flatRenderState: input.flatRenderState, zoomDrop: roads.distanceZoomDrop };
-      const wanted = draws ? wantedModelTiles(input.visibleContent, context.planningZoom, distance, this.wantedTiles, roadTileZooms) : [];
-      this.wantedTiles = wanted;
-      const tiles: Tile[] = [];
-      const seen = new Set<string>();
-      for (const w of wanted) {
-        const key = tileKey(w.tile);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        tiles.push(w.tile);
-      }
-      const { ready, pending } = store.contents(tiles);
-      this.pendingCount = pending.length;
-      const meshes = new Map<string, RoadTileMesh>();
-      for (const mesh of ready) meshes.set(tileKey(mesh.tile), mesh);
-      const readyTiles = new Set(meshes.keys());
-      const pendingTiles = new Set(pending.map(tileKey));
-      const plan = planModelTiles(
-        wanted,
-        (tile) => {
-          const key = tileKey(tile);
-          return readyTiles.has(key) ? "ready" : pendingTiles.has(key) ? "pending" : "absent";
-        },
-        (tile) => {
-          const mesh = store.heldContents(tile);
-          if (mesh === undefined) return false;
-          meshes.set(tileKey(tile), mesh);
-          return true;
-        },
-        this.shownTiles,
-        roadTileZooms,
-      );
-      this.shownTiles = plan.drawn;
-      if (plan.drawn.length > 0) {
-        this.frustum.update(input.projectionView);
-        const drawn: VisibleTile[] = [];
-        const drawnKeys = new Set<string>();
-        for (const placeIn of plan.drawn) {
-          const mesh = meshes.get(tileKey(placeIn.tile));
-          // A tile is named once in each copy of the world.
-          const key = visibleTileKey(placeIn);
-          if (mesh === undefined || mesh.isDestroyed || drawnKeys.has(key)) continue;
-          drawnKeys.add(key);
-          drawn.push(placeIn);
-          const { matrix, origin, size, unitsPerMetre } = roadTileMatrix(mesh.tile, placeIn.worldWrap, input.flatRenderState, mesh.baseHeight);
-          // The tile's square and the sixth of it the grid runs past every edge, from its lowest height to its highest.
-          const low = Math.min(mesh.baseHeight, 0) * unitsPerMetre;
-          const high = Math.max(mesh.topHeight, 0) * unitsPerMetre;
-          const reach = size / 6;
-          const inView = this.frustum.isBoxVisibleXYZ(origin[0] - reach, origin[1] - reach, low, origin[0] + size + reach, origin[1] + size + reach, high);
-          this.drawItems.push({ mesh, model: matrix, inView });
-          if (mesh.shadow !== undefined) casterKey += `${this.meshIdentity(mesh)}|${placeIn.worldWrap};`;
-        }
-        this.drawn = drawn;
-        this.nameStandIns();
-      }
-    }
+    const casterKey = this.store === undefined ? "" : this.planDraws(context, this.store);
     if (casterKey !== this.casterKey) {
       this.casterKey = casterKey;
       this.casterSignature += 1;
     }
   }
 
+  /** The frame's draws, of the tiles `store` has of the ones the view wants. Returns what names their casters. */
+  private planDraws(context: FrameContext, store: VersionedTileStore<RoadTileMesh>): string {
+    const input = this.input();
+    const { roads } = this.settings();
+    const draws = roads.isEnabled && input.renderSurfaceMode === "flat" && context.planningZoom >= roads.minimumZoom;
+    const distance = { eye: input.cameraEye, flatRenderState: input.flatRenderState, zoomDrop: roads.distanceZoomDrop };
+    const wanted = draws ? wantedModelTiles(input.visibleContent, context.planningZoom, distance, this.wantedTiles, roadTileZooms) : [];
+    this.wantedTiles = wanted;
+    const plan = planStoredTiles(store, wanted, this.shownTiles, roadTileZooms);
+    this.pendingCount = plan.pendingCount;
+    this.shownTiles = plan.drawn;
+    if (plan.drawn.length === 0) return "";
+
+    this.frustum.update(input.projectionView);
+    let casterKey = "";
+    const drawn: VisibleTile[] = [];
+    const drawnKeys = new Set<string>();
+    for (const placeIn of plan.drawn) {
+      const mesh = plan.contents.get(tileKey(placeIn.tile));
+      // A tile is named once in each copy of the world.
+      const key = visibleTileKey(placeIn);
+      if (mesh === undefined || mesh.isDestroyed || drawnKeys.has(key)) continue;
+      drawnKeys.add(key);
+      drawn.push(placeIn);
+      const { matrix, origin, size, unitsPerMetre } = roadTileMatrix(mesh.tile, placeIn.worldWrap, input.flatRenderState, mesh.baseHeight);
+      // The tile's square and the sixth of it the grid runs past every edge, from its lowest height to its highest.
+      const low = Math.min(mesh.baseHeight, 0) * unitsPerMetre;
+      const high = Math.max(mesh.topHeight, 0) * unitsPerMetre;
+      const reach = size / 6;
+      const inView = this.frustum.isBoxVisibleXYZ(origin[0] - reach, origin[1] - reach, low, origin[0] + size + reach, origin[1] + size + reach, high);
+      this.drawItems.push({ mesh, model: matrix, inView });
+      if (mesh.shadow !== undefined) casterKey += `${this.meshIdentity(mesh)}|${placeIn.worldWrap};`;
+    }
+    this.drawn = drawn;
+    this.nameStandIns();
+    return casterKey;
+  }
+
   /** The frame's colours and the world pass's records. */
   prepareGPU(context: FrameContext): void {
     if (this.drawItems.length === 0) return;
     const { roads, modelLighting, darkness } = this.settings();
-    const style = this.style;
-    style.fill(0);
-    roadMaterialCodes.forEach((name, code) => {
-      const [r, g, b] = roads.materials[name];
-      style.set([r, g, b, 1], code * 4);
-    });
-    // A code past the materials there are draws as the first, the deck's.
-    for (let code = roadMaterialCodes.length; code < RoadStyleUniform.materialCount; code++) style.copyWithin(code * 4, 0, 4);
-    roadPaintCodes.forEach((name, code) => {
-      const [r, g, b] = roads.paints[name];
-      style.set([r, g, b, 1], RoadStyleUniform.paintOffset + code * 4);
-    });
-    for (let code = roadPaintCodes.length; code < RoadStyleUniform.paintCount; code++) style.copyWithin(RoadStyleUniform.paintOffset + code * 4, RoadStyleUniform.paintOffset, RoadStyleUniform.paintOffset + 4);
     // The night darkens the roads as it does the models' walls.
     ModelTileLightingUniform.write(this.lighting, modelLighting, darkness, context.planningZoom);
-    style.set([this.lighting[0]!, this.lighting[1]!, this.lighting[2]!, 1], RoadStyleUniform.lightOffset);
-    this.pipelines.writeStyle(style);
+    writeRoadStyle(this.style, roads, [this.lighting[0]!, this.lighting[1]!, this.lighting[2]!]);
+    this.pipelines.writeStyle(this.style);
     this.records = this.drawItems.map((item) => (item.inView ? this.writeRecord(context, item.model) : -1));
   }
 
