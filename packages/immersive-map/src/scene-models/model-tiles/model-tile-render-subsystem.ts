@@ -386,8 +386,9 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     for (const { mesh, cut, tileToWorld, model } of this.casterItems) {
       if (mesh.isDestroyed) continue;
       const { geometry, shadows: ranges } = modelCasterRuns(cut?.models ?? mesh.models, mat4Multiply(this.composed, culling, tileToWorld), tileToWorld, plan?.hole);
-      // As in the world pass, a tile with no valid table draws whole.
-      if (mesh.models.length === 0) geometry.push(0, Math.floor(mesh.indexCount / 3), 0);
+      // A model without a shadow mesh stands in for a building, which casts
+      // for it by its far faces (`BuildingExtrusionSubsystem.drawCasters`).
+      geometry.length = 0;
       if (geometry.length === 0 && ranges.length === 0) continue;
       const matrix = mat4Multiply(new Float64Array(16), lightProjectionView, model);
       this.casterDraws.push({ mesh, runs: geometry, triangleCount: runTriangleCount(geometry), shadows: ranges, model: matrix, record: this.writeRecord(context, matrix, 0), resolution: shadows.mapResolution });

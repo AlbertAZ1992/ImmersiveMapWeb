@@ -76,6 +76,8 @@ import type { BuildingTile } from "./building-tile.ts";
 import { buildingTileZooms } from "./building-tile-zooms.ts";
 import { HiddenBuildingIndexBuffers, type HiddenBuildingIndices } from "./hidden-building-index-buffers.ts";
 
+/** A tile's own indices, every building of it. */
+const whole: HiddenBuildingIndices = { kind: "whole" };
 /** The caster identity of a tile drawing nothing: every building of it is hidden. */
 const hiddenWhole = {};
 
@@ -426,7 +428,7 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
     pass.setBindGroup(0, this.pipelines.emptyGroup);
     pass.setBindGroup(2, this.pipelines.emptyGroup);
     let boundDraws: GPUBindGroup | undefined;
-    let selectedRelief: boolean | undefined;
+    let selected: GPURenderPipeline | undefined;
     const { flatRenderState } = this.state();
     const ceiling = standingCeiling(flatRenderState.renderMapSize);
     // A pass over a kept slice draws the casters it adds alone, or every
@@ -439,7 +441,6 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
       if (drawn.riseStep <= 0) continue;
       const { tile, placeIn, lifts } = drawn;
       const indices = this.hidden.indices(tile);
-      if (indices.kind === "none") continue;
       if (added !== undefined && !added.has(ShadowMapReuseController.casterKey(this.caster(drawn)))) continue;
       // A caster whose box lies outside the window's square in the light's
       // view casts outside it too: the light projects along its own direction.
@@ -451,15 +452,26 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
       // by the relief may throw farther, down a slope, and always casts.
       if (hole !== undefined && lifts === undefined) quarters = quartersOutsideDisc(ox, oy, size, quarters, byQuarters, hole.x, hole.y, hole.radius);
       if (quarters === 0) continue;
-      if ((lifts !== undefined) !== selectedRelief) {
-        selectedRelief = lifts !== undefined;
-        pass.setPipeline(selectedRelief ? this.pipelines.casterRelief : this.pipelines.caster);
-      }
+      const select = (pipeline: GPURenderPipeline) => {
+        if (pipeline !== selected) pass.setPipeline((selected = pipeline));
+      };
+      const relief = lifts !== undefined;
       pass.setBindGroup(3, lifts ?? this.emptyLifts);
       const record = this.writeRecord(context, drawn, drawn.riseStep, lightProjectionView);
       const draws = context.drawParameters.bindGroup(this.pipelines.drawLayout);
       if (draws !== boundDraws) pass.setBindGroup(1, (boundDraws = draws));
-      this.drawRuns(pass, tile, indices, record.instance, quarters);
+      if (indices.kind !== "none") {
+        select(relief ? this.pipelines.casterRelief : this.pipelines.caster);
+        this.drawRuns(pass, tile, indices, record.instance, quarters);
+      }
+      // The buildings models stand in for cast by their far faces alone, so
+      // no model is in its own building's shadow. The tile's own indices
+      // draw them: a far face of a building that casts whole lies behind
+      // its near ones and changes nothing in the map.
+      if (indices.kind !== "whole") {
+        select(relief ? this.pipelines.casterBackRelief : this.pipelines.casterBack);
+        this.drawRuns(pass, tile, whole, record.instance, quarters);
+      }
     }
   }
 

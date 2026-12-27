@@ -155,7 +155,7 @@ export class StandingPipelines {
   /** A tile's lifts over the relief and the frame's lift uniform (the extruded pipelines' group 3, `kExtrudedRelief`). */
   readonly liftsLayout: GPUBindGroupLayout;
   private built:
-    | { building: GPURenderPipeline; buildingRelief: GPURenderPipeline; caster: GPURenderPipeline; casterRelief: GPURenderPipeline; tree: GPURenderPipeline; treeTwoSided: GPURenderPipeline; treeShadow: GPURenderPipeline; treeSprite: GPURenderPipeline }
+    | { building: GPURenderPipeline; buildingRelief: GPURenderPipeline; caster: GPURenderPipeline; casterRelief: GPURenderPipeline; casterBack: GPURenderPipeline; casterBackRelief: GPURenderPipeline; tree: GPURenderPipeline; treeTwoSided: GPURenderPipeline; treeShadow: GPURenderPipeline; treeSprite: GPURenderPipeline }
     | undefined;
 
   constructor(
@@ -235,6 +235,15 @@ export class StandingPipelines {
     return this.pipelines().casterRelief;
   }
 
+  /** The casters' faces turned away from the light alone: what a building casts while a model stands in for it. */
+  get casterBack(): GPURenderPipeline {
+    return this.pipelines().casterBack;
+  }
+
+  get casterBackRelief(): GPURenderPipeline {
+    return this.pipelines().casterBackRelief;
+  }
+
   get tree(): GPURenderPipeline {
     return this.pipelines().tree;
   }
@@ -258,10 +267,10 @@ export class StandingPipelines {
     if (this.built) return;
     const d = this.descriptors();
     const { device } = this.context;
-    const [building, buildingRelief, caster, casterRelief, tree, treeTwoSided, treeShadow, treeSprite] = await Promise.all(
-      [d.building, d.buildingRelief, d.caster, d.casterRelief, d.tree, d.treeTwoSided, d.treeShadow, d.treeSprite].map((x) => device.createRenderPipelineAsync(x)),
+    const [building, buildingRelief, caster, casterRelief, casterBack, casterBackRelief, tree, treeTwoSided, treeShadow, treeSprite] = await Promise.all(
+      [d.building, d.buildingRelief, d.caster, d.casterRelief, d.casterBack, d.casterBackRelief, d.tree, d.treeTwoSided, d.treeShadow, d.treeSprite].map((x) => device.createRenderPipelineAsync(x)),
     );
-    this.built ??= { building: building!, buildingRelief: buildingRelief!, caster: caster!, casterRelief: casterRelief!, tree: tree!, treeTwoSided: treeTwoSided!, treeShadow: treeShadow!, treeSprite: treeSprite! };
+    this.built ??= { building: building!, buildingRelief: buildingRelief!, caster: caster!, casterRelief: casterRelief!, casterBack: casterBack!, casterBackRelief: casterBackRelief!, tree: tree!, treeTwoSided: treeTwoSided!, treeShadow: treeShadow!, treeSprite: treeSprite! };
   }
 
   private pipelines(): NonNullable<StandingPipelines["built"]> {
@@ -273,6 +282,8 @@ export class StandingPipelines {
         buildingRelief: device.createRenderPipeline(d.buildingRelief),
         caster: device.createRenderPipeline(d.caster),
         casterRelief: device.createRenderPipeline(d.casterRelief),
+        casterBack: device.createRenderPipeline(d.casterBack),
+        casterBackRelief: device.createRenderPipeline(d.casterBackRelief),
         tree: device.createRenderPipeline(d.tree),
         treeTwoSided: device.createRenderPipeline(d.treeTwoSided),
         treeShadow: device.createRenderPipeline(d.treeShadow),
@@ -282,7 +293,7 @@ export class StandingPipelines {
     return this.built;
   }
 
-  private descriptors(): Record<"building" | "buildingRelief" | "caster" | "casterRelief" | "tree" | "treeTwoSided" | "treeShadow" | "treeSprite", GPURenderPipelineDescriptor> {
+  private descriptors(): Record<"building" | "buildingRelief" | "caster" | "casterRelief" | "casterBack" | "casterBackRelief" | "tree" | "treeTwoSided" | "treeShadow" | "treeSprite", GPURenderPipelineDescriptor> {
     const { device, colorFormat, depthStencilFormat, sampleCount } = this.context;
     const prefix = [shadowLibrary, groundFog, standingFrame].join("\n");
     const extrudedCode = prefix + "\n" + extruded;
@@ -306,11 +317,17 @@ export class StandingPipelines {
     });
     // Both faces, depth only: drawing both partly covers the wall quads
     // missing on tile boundaries. No depth bias: the receivers carry it.
-    const caster = (relief: boolean): GPURenderPipelineDescriptor => ({
-      label: `tile extruded caster${relief ? " relief" : ""}`,
+    // A building a model stands in for casts by the faces turned away from
+    // the light alone (`back`): the map then holds the far side of its box,
+    // the model inside the box stands before it and is not in its own
+    // building's shadow, and the ground and the neighbours behind are. The
+    // light's camera keeps the handedness of the eye's, so the front face is
+    // the world pass's.
+    const caster = (relief: boolean, back = false): GPURenderPipelineDescriptor => ({
+      label: `tile extruded caster${back ? " back" : ""}${relief ? " relief" : ""}`,
       layout: casterLayout,
       vertex: { module: extrudedModule, ...stageEntry(extrudedCode, "tileExtrudedShadowVertex", { kExtrudedRelief: relief ? 1 : 0 }), buffers: [extrudedCasterVertexLayout] },
-      primitive: { topology: "triangle-list", cullMode: "none" },
+      primitive: back ? { topology: "triangle-list", frontFace: "cw", cullMode: "front" } : { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: ShadowCascadeAtlas.depthFormat, depthWriteEnabled: true, depthCompare: "less-equal" },
     });
     // The model's triangles are wound counter-clockwise seen from outside.
@@ -329,6 +346,8 @@ export class StandingPipelines {
       buildingRelief: building(true),
       caster: caster(false),
       casterRelief: caster(true),
+      casterBack: caster(false, true),
+      casterBackRelief: caster(true, true),
       tree: tree(false),
       treeTwoSided: tree(true),
       // A quad a tree, four vertices from the tile's instances alone.
