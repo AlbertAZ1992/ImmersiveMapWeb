@@ -13,8 +13,13 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFile
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runnerImport } from "vite";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "packages/immersive-map/src");
+const { module: { extrudedWallVariant } } = await runnerImport(join(root, "buildings/wall-shading.ts"), { configFile: false });
+const { module: { groundShadowVariant } } = await runnerImport(join(root, "shadows/ground-shadow-lighting.ts"), { configFile: false });
+const { module: { daylightGlassVariant } } = await runnerImport(join(root, "scene-models/model-tiles/lighting/daylight-glass.ts"), { configFile: false });
+const { module: { shadowCullSource } } = await runnerImport(join(root, "scene-models/model-tiles/model-tile-shadow-cull.ts"), { configFile: false });
 // The naga CLI: the one NAGA names, else cargo's, else the one on PATH.
 const cargoNaga = join(process.env.HOME ?? "", ".cargo/bin/naga");
 const naga = process.env.NAGA || (existsSync(cargoNaga) ? cargoNaga : "naga");
@@ -35,7 +40,12 @@ function walk(dir) {
 
 let failed = 0;
 for (const file of walk(root)) {
-  const source = readFileSync(file, "utf8");
+  const raw = readFileSync(file, "utf8");
+  let source = raw;
+  if (file === join(root, "tile/shaders/tile-extruded.wgsl")) source = extrudedWallVariant(raw);
+  if (file === join(root, "shadows/shaders/ground-shadow-mask.wgsl")) source = groundShadowVariant(raw);
+  if (file === join(root, "scene-models/shaders/model-tile.wgsl")) source = daylightGlassVariant(raw);
+  if (file === join(root, "scene-models/shaders/model-tile-cull.wgsl")) source += shadowCullSource;
   const requires = /^\/\/ requires: (.+)$/m.exec(source)?.[1]?.trim().split(/\s+/) ?? [];
   // A file other shaders include is checked with its includer.
   if (/^\/\/ library$/m.test(source)) continue;

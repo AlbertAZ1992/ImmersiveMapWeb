@@ -21,15 +21,22 @@
  */
 
 import type { Mat4 } from "../../math/matrix.ts";
+import type { ShadowCasterHole } from "../../shadows/shadow-map-reuse-controller.ts";
 
-/** A model of a tile as the frame culls it: its triangles and its box in tile space. */
-export interface ModelTileCullModel {
+/** A range of whole triangles in either of the tile's index buffers. */
+export interface ModelTileRange {
   readonly firstIndex: number;
   readonly indexCount: number;
   /** The vertex the model's indices count from: 0 in a tile whose indices count from its own first. */
   readonly firstVertex: number;
+}
+
+/** A model of a tile as the frame culls it: its triangles and its box in tile space. */
+export interface ModelTileCullModel extends ModelTileRange {
   readonly boundsMinimum: readonly [number, number, number];
   readonly boundsMaximum: readonly [number, number, number];
+  /** The model casts by this range alone where its tile supplies one. */
+  readonly shadow?: ModelTileRange;
 }
 
 /**
@@ -141,15 +148,49 @@ export function visibleModelRuns(
   return runs;
 }
 
-/** The runs of every triangle of the models, in view or not, as `visibleModelRuns` writes them: what a caster draws of a tile. */
-export function modelRuns(models: readonly Pick<ModelTileCullModel, "firstIndex" | "indexCount" | "firstVertex">[]): number[] {
-  const runs: number[] = [];
-  for (const model of models) if (model.indexCount >= 3) appendRun(runs, model);
-  return runs;
+/**
+ * Shadow casters are culled against the light's orthographic window, including
+ * on a partial redraw. A model outside the eye's view may shadow a neighbour.
+ * Depth is clamped by modelTileShadowVertex, so only x and y can reject a box.
+ * Each model contributes to exactly one of the two index buffers.
+ */
+export function modelCasterRuns(models: readonly ModelTileCullModel[], tileToClip: Mat4, tileToWorld: Mat4, hole?: ShadowCasterHole): { geometry: number[]; shadows: number[] } {
+  const geometry: number[] = [];
+  const shadows: number[] = [];
+  for (const model of models) {
+    const lo = model.boundsMinimum;
+    const hi = model.boundsMaximum;
+    const x = (hi[0] + lo[0]) * 0.5;
+    const y = (hi[1] + lo[1]) * 0.5;
+    const z = (hi[2] + lo[2]) * 0.5;
+    const rx = (hi[0] - lo[0]) * 0.5;
+    const ry = (hi[1] - lo[1]) * 0.5;
+    const rz = (hi[2] - lo[2]) * 0.5;
+    // A tower may be taller than the window's assumed caster height.
+    // Its shadow can reach the far window even with its base in the hole.
+    if (hole !== undefined && hi[2] * tileToWorld[10]! + tileToWorld[14]! <= hole.maxCasterHeight) {
+      // The placement only translates and uniformly scales the tile.
+      const dx = Math.abs(tileToWorld[12]! + x * tileToWorld[0]! - hole.x) + rx * tileToWorld[0]!;
+      const dy = Math.abs(tileToWorld[13]! + y * tileToWorld[5]! - hole.y) + ry * tileToWorld[5]!;
+      if (dx * dx + dy * dy <= hole.radius * hole.radius) continue;
+    }
+    if (outsideWindow(tileToClip, 0, x, y, z, rx, ry, rz) || outsideWindow(tileToClip, 1, x, y, z, rx, ry, rz)) continue;
+    if (model.shadow) appendRun(shadows, model.shadow);
+    else if (model.indexCount >= 3) appendRun(geometry, model);
+  }
+  return { geometry, shadows };
+}
+
+/** Support of the box along one row of the light matrix, with room for float32 rounding. */
+function outsideWindow(m: Mat4, axis: number, x: number, y: number, z: number, rx: number, ry: number, rz: number): boolean {
+  const a = m[axis]!, b = m[axis + 4]!, c = m[axis + 8]!;
+  const center = a * x + b * y + c * z + m[axis + 12]!;
+  const radius = Math.abs(a) * rx + Math.abs(b) * ry + Math.abs(c) * rz;
+  return Math.abs(center) > 1.00001 + radius;
 }
 
 /** Adds a model's triangles, to the last run when they follow it and count from the same vertex. */
-function appendRun(runs: number[], model: Pick<ModelTileCullModel, "firstIndex" | "indexCount" | "firstVertex">): void {
+function appendRun(runs: number[], model: ModelTileRange): void {
   const first = Math.floor(model.firstIndex / 3);
   const count = Math.floor(model.indexCount / 3);
   const last = runs.length - runStride;

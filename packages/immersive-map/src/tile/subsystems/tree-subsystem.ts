@@ -210,9 +210,9 @@ export class TreeSubsystem implements RenderSubsystem {
     });
     this.device.queue.writeBuffer(this.tileBuffer, 0, floats, 0, this.items.length * slotFloats);
     const light = this.light().direction;
-    const length = Math.hypot(light[0], light[1], light[2]) || 1;
-    const towardsLight = [light[0] / length, light[1] / length, light[2] / length] as const;
-    for (const pictures of new Set(this.items.map((item) => item.pictures))) pictures?.prepare(towardsLight);
+    // Only the silhouette uses the shadow camera. The canopy keeps the real sun.
+    const direction = this.frame.shadows.resolvedFrameState?.projectionDirection ?? [0, 0, 1];
+    for (const pictures of new Set(this.items.map((item) => item.pictures))) pictures?.prepare(direction);
     writeTreeFrameUniform(this.frameStaging, light);
     this.device.queue.writeBuffer(this.frame.treeFrameBuffer, 0, this.frameStaging);
   }

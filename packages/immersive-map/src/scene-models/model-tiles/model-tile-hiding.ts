@@ -12,7 +12,6 @@
  * and in the shadow map.
  */
 
-import { modelRuns } from "./model-tile-culling.ts";
 import type { ModelTileMesh, ModelTileModel } from "./model-tile-mesh.ts";
 
 /** The one seam between the model tiles and whoever holds the hidden ids, the map. The frame reads it once. */
@@ -42,14 +41,12 @@ export class HiddenModelTileModels implements HiddenModelTileModelsSource {
 
 /**
  * What is left of a tile some of whose models are hidden. The object is the
- * tile's identity as a caster (`ShadowCasterKeyPlacement.resident`): the same
+ * tile's identity as a caster (`shadowCasterSignature`): the same
  * one while the same models are left, so the shadow map renders again when
  * they change and only then.
  */
 export interface ModelTileCut {
   readonly models: readonly ModelTileModel[];
-  /** Every triangle left, as `modelRuns` writes them. */
-  readonly runs: readonly number[];
 }
 
 /** The cuts of the tiles drawn, kept while the hidden ids stay. */
@@ -71,7 +68,7 @@ export class ModelTileCuts {
     const models = mesh.models.filter((model) => !ids.has(model.id));
     const last = known?.cut;
     const isSame = last !== undefined && last.models.length === models.length && last.models.every((model, i) => model === models[i]);
-    const cut = models.length === mesh.models.length ? undefined : isSame ? last : { models, runs: modelRuns(models) };
+    const cut = models.length === mesh.models.length ? undefined : isSame ? last : { models };
     this.cuts.set(mesh, { ids, cut });
     return cut;
   }

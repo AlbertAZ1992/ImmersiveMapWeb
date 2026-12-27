@@ -39,7 +39,7 @@ function makeProjectionView(eye: Vec3): Mat4 {
   return mat4Multiply(new Float64Array(16), projection, view);
 }
 
-function resolve(controller: ShadowMapReuseController, options: { eye?: Vec3; pan?: Vec2; scene?: SceneSettings } = {}): ShadowFrameState | undefined {
+function resolve(controller: ShadowMapReuseController, options: { eye?: Vec3; pan?: Vec2; scene?: SceneSettings; pixels?: number } = {}): ShadowFrameState | undefined {
   const eye = options.eye ?? baseEye;
   return controller.resolveFrameState({
     renderSurfaceMode: "flat",
@@ -50,6 +50,7 @@ function resolve(controller: ShadowMapReuseController, options: { eye?: Vec3; pa
     renderMapSize,
     zoom,
     scene: options.scene ?? scene,
+    drawableLongEdge: options.pixels ?? 4096,
   });
 }
 
@@ -136,6 +137,26 @@ describe("ShadowMapReuseController", () => {
     const n = Math.hypot(...d);
     expect(resolve(controller, { scene: { ...scene, light: { direction: [d[0] / n, d[1] / n, d[2] / n] } } })).toBeDefined();
     expect(plan(controller, keys)).toBe(true);
+  });
+
+  test("resizing across a resolution step or changing the sun refits both windows together", () => {
+    const controller = new ShadowMapReuseController();
+    const keys = keysOf([{}]);
+    const run = (pixels: number, expected: number, redraw: boolean, current = scene) => {
+      const state = resolve(controller, { pixels, scene: current })!;
+      expect(state.mapResolution).toBe(expected);
+      expect(state.farLightProjectionView).toBeDefined();
+      for (const slot of ["near", "far"] as const) {
+        expect(state.shadowUniform[slot].texelSizeUV[0]).toBeCloseTo(1 / expected, 8);
+        expect(plan(controller, keys, { slot })).toBe(redraw);
+      }
+    };
+    run(1844, 2048, true);
+    run(1940, 2048, false);
+    run(2049, 3072, true);
+    run(3456, 4096, true);
+    run(1024, 2048, true);
+    run(1024, 2048, true, { ...scene, light: { direction: [-0.99, 0.11, 0.077] } });
   });
 
   test("the rules of the caster set", () => {
@@ -265,6 +286,21 @@ describe("ShadowMapReuseController, the far window's deferred refit", () => {
 });
 
 describe("ShadowMapReuseController, a caster change put off", () => {
+  test("a model replacing a building, changing or leaving never waits a frame", () => {
+    const controller = new ShadowMapReuseController();
+    const casterKeys = keysOf([{}]);
+    expect(resolve(controller)).toBeDefined();
+    for (const slot of ["near", "far"] as const) {
+      const frame = (signature: number) => controller.planShadowRender({ casterKeys, hasModelCasters: false, heightScales: [1, signature], textureIdentity: 1, slot, mayDeferCasterChange: true });
+      for (const signature of [0, 1, 2, 0]) {
+        expect(frame(signature)).toBe(true);
+        expect(controller.isRenderDeferred(slot)).toBe(false);
+        expect(controller.passPlan(slot)?.added).toBeUndefined();
+        expect(frame(signature)).toBe(false);
+      }
+    }
+  });
+
   test("a window that only saw its casters change may render a frame late, never two running", () => {
     const controller = new ShadowMapReuseController();
     expect(resolve(controller)).toBeDefined();

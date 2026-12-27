@@ -15,6 +15,8 @@ export interface ShadowCasterHole {
   readonly x: number;
   readonly y: number;
   readonly radius: number;
+  /** The height in world units allowed for when the radius was reduced by the longest shadow. */
+  readonly maxCasterHeight: number;
 }
 
 /**
@@ -84,11 +86,10 @@ export interface ShadowCasterPlace {
  *
  * A window also goes stale when the terrain under it changes: a terrain
  * tile arriving or welded, the rise, the datum the ground is drawn from
- * (`GroundReliefShadowSignature`). The models of the model tiles cast by the
- * buildings they stand in for, and the ones that stand in for none by shadow
- * meshes of their own, which no key names: a change of those draws the whole
- * slice again (the second of `heightScales`). A building tile with buildings
- * left out for the models the app has hidden casts under a key of its own
+ * (`GroundReliefShadowSignature`). A model can reach beyond its tile, so
+ * changes to the model casters redraw the whole slice (the second of
+ * `heightScales`). A building tile with buildings
+ * left out for drawn models casts under a key of its own
  * (its working index buffer), so it joins the set's changes. The Swift window
  * keeps the hidden models as a field of its own and draws the whole map again
  * on any change.
@@ -164,9 +165,9 @@ export class ShadowMapReuseController {
       // frame, drawn meanwhile by the fit its slice was rendered for, so a
       // frame never pays for two caster passes over the same casters. The far
       // window lies past the near one's fade, where a frame of a slightly
-      // short window does not show. Never twice running. Not in Swift
-      //.
-      if (slot === "far" && nearRefitted && cached !== undefined && !this.farDeferred) {
+      // short window does not show. Only defer a fit whose slice is
+      // still usable. A resized atlas is empty in both windows.
+      if (slot === "far" && nearRefitted && cached !== undefined && !this.farDeferred && R.compatibleFit(cached, inputs)) {
         farDeferred = true;
         continue;
       }
@@ -233,7 +234,10 @@ export class ShadowMapReuseController {
       return false;
     }
     const onlyCasters = !window.hasModelCasters && !holeBroken && previous !== undefined && !previous.hasModelCasters && previous.fitGeneration === next.fitGeneration && previous.textureIdentity === next.textureIdentity;
-    if (window.mayDeferCasterChange === true && onlyCasters && !this.casterRenderDeferred.has(window.slot)) {
+    // A newly shown model must not spend a frame sampling its former
+    // building's shadow. A model removed from the scene leaves no ghost.
+    const sameModels = previous?.heightScales[1] === next.heightScales[1];
+    if (window.mayDeferCasterChange === true && onlyCasters && sameModels && !this.casterRenderDeferred.has(window.slot)) {
       this.casterRenderDeferred.add(window.slot);
       return false;
     }
@@ -281,7 +285,7 @@ export class ShadowMapReuseController {
     const longestShadow = (inputs.far.spec.maxCasterHeight * Math.hypot(light[0], light[1])) / light[2];
     const radius = ShadowFrameStateResolver.fadeDistances(inputs.near.spec.radius).start * ShadowMapReuseController.farCasterHoleShare - longestShadow;
     if (!(radius > 0) || !Number.isFinite(radius)) return undefined;
-    return { x: inputs.cameraEye[0] - inputs.panShift[0], y: inputs.cameraEye[1] - inputs.panShift[1], radius };
+    return { x: inputs.cameraEye[0] - inputs.panShift[0], y: inputs.cameraEye[1] - inputs.panShift[1], radius, maxCasterHeight: inputs.far.spec.maxCasterHeight };
   }
 
   /** Whether the receivers of this frame read the near window alone over the whole of a pan-anchored hole. */
@@ -297,7 +301,7 @@ export class ShadowMapReuseController {
   private holeInFrame(hole: ShadowCasterHole | undefined): ShadowCasterHole | undefined {
     const inputs = this.inputs;
     if (hole === undefined || inputs === undefined) return undefined;
-    return { x: hole.x + inputs.panShift[0], y: hole.y + inputs.panShift[1], radius: hole.radius };
+    return { ...hole, x: hole.x + inputs.panShift[0], y: hole.y + inputs.panShift[1] };
   }
 
   /** Forgets every fit and every rendered window. */

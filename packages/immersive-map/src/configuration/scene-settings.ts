@@ -36,9 +36,9 @@ export interface StarfieldSettings {
 }
 
 /**
- * The static sun of the flat presentation: its direction defines where
- * buildings and scene models cast their shadow-map shadows (there is no
- * analytic surface shading: faces darken only via the shadow map).
+ * The static sun of the flat presentation. Web keeps its direction for
+ * materials and its azimuth for shadows. At low elevations cast shadows
+ * extend at most one caster height across level ground.
  */
 export interface SceneLightSettings {
   /**
@@ -69,7 +69,11 @@ export interface ShadowSettings {
    * the change.
    */
   readonly strength: ImmersiveMapZoomCurve;
-  /** Square shadow map side in pixels. Clamped to `256...4096` at render time. */
+  /**
+   * Maximum square shadow map side in pixels, clamped to `256...4096`.
+   * Web limits it to the drawable's longer side rounded up to a multiple
+   * of 1024, with a budget of at least 2048. Smaller requests stay smaller.
+   */
   readonly mapResolution: number;
   /**
    * Coverage radius of the shadow map's near window, in metres on the ground

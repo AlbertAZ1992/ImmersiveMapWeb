@@ -11,7 +11,7 @@ import type { Vec2, Vec3 } from "../math/vec.ts";
 import type { ShadowCascadeSlot } from "./shadow-cascade-atlas.ts";
 import type { ShadowFrameState } from "./shadow-frame-state.ts";
 import { type ShadowCascadeUniform, ShadowCascadeUniform as CascadeUniform, type ShadowUniform } from "./shadow-uniform.ts";
-import { clamp } from "../math/scalar.ts";
+import { clamp, smoothstep } from "../math/scalar.ts";
 
 /**
  * Fits the directional light's camera and produces the frame's
@@ -78,6 +78,9 @@ export interface ShadowCascadeInputs {
 
 /** Everything the fit and the materialization derive from the frame, resolved once. */
 export interface ShadowFitInputs {
+  /** The actual sun for facade shading, independent of the shadow projection. */
+  readonly sunDirection: Vec3;
+  /** The direction shared by caster culling, both shadow windows and their depth bias. */
   readonly lightDirection: Vec3;
   readonly lightView: Mat4;
   readonly cameraEye: Vec3;
@@ -106,6 +109,8 @@ export interface ShadowCascadeExtremes {
 
 /** What a frame's shadows are resolved from. */
 export interface ShadowFrameInput {
+  /** Physical pixels of the longer side, when fitting to a drawable. */
+  readonly drawableLongEdge?: number;
   readonly renderSurfaceMode: ViewMode;
   /** The CPU camera matrix (not the GPU-adjusted one). */
   readonly projectionView: Mat4;
@@ -145,7 +150,7 @@ function sameDirection(a: Vec3, b: Vec3): boolean {
 }
 
 export const ShadowFrameStateResolver = {
-  /** Below this light elevation (z of the normalized direction) shadows are dropped. */
+  /** At or below this light elevation (z of the normalized direction) shadows are dropped. */
   minimumLightDirectionZ: 0.05,
   /** The range `ShadowSettings.maxCasterHeightMeters` is clamped to. */
   maxCasterHeightRange: Object.freeze([10, 500] as const),
@@ -189,6 +194,34 @@ export const ShadowFrameStateResolver = {
     return farRadius * ShadowFrameStateResolver.fadeStartShare >= nearRadius;
   },
 
+  /**
+   * Keep the sun's azimuth and the daylight projection. A grazing sun
+   * would project a tower across entire neighbourhoods. Ease horizontal
+   * reach from 3/4 of the height towards one height, with matching slope
+   * at the join. This changes the shadow camera once for the whole frame.
+   */
+  projectionDirection(sun: Vec3): Vec3 {
+    const horizontal = Math.hypot(sun[0], sun[1]);
+    const knee = 0.75;
+    const excess = horizontal - knee * sun[2];
+    if (excess <= 0) return sun;
+    const bounded = knee + excess / (sun[2] + excess / (1 - knee));
+    const z = 1 / Math.hypot(1, bounded);
+    const scale = (bounded * z) / horizontal;
+    return [sun[0] * scale, sun[1] * scale, z];
+  },
+
+  /**
+   * Shadow texels much smaller than a pixel buy little on a soft edge.
+   * Leave at least a 2K budget for rooftops and inclined views. Bucket by
+   * 1K so resizing a canvas does not reallocate the atlas on every frame.
+   */
+  mapResolution(requested: number, drawableLongEdge = 4096): number {
+    const [min, max] = ShadowFrameStateResolver.mapResolutionRange;
+    const budget = clamp(Math.ceil(drawableLongEdge / 1024) * 1024, 2048, max);
+    return clamp(Math.trunc(requested), min, budget);
+  },
+
   /** The frame's inputs, `undefined` when it has no shadows. */
   resolveInputs(input: ShadowFrameInput): ShadowFitInputs | undefined {
     const R = ShadowFrameStateResolver;
@@ -200,8 +233,13 @@ export const ShadowFrameStateResolver = {
     const lengthSquared = requested[0] * requested[0] + requested[1] * requested[1] + requested[2] * requested[2];
     if (!(lengthSquared > 1e-8)) return undefined;
     const length = Math.sqrt(lengthSquared);
-    const lightDirection: Vec3 = [requested[0] / length, requested[1] / length, requested[2] / length];
-    if (!lightDirection.every(Number.isFinite) || lightDirection[2] < R.minimumLightDirectionZ) return undefined;
+    const sunDirection: Vec3 = [requested[0] / length, requested[1] / length, requested[2] / length];
+    if (!sunDirection.every(Number.isFinite) || sunDirection[2] <= R.minimumLightDirectionZ) return undefined;
+    const lightDirection = R.projectionDirection(sunDirection);
+    // The tint itself darkens a surface. Ease both it and the opacity so
+    // there is no blue outline left when the sun goes below the horizon.
+    const elevation = sunDirection[2];
+    const contrast = smoothstep(R.minimumLightDirectionZ, 0.08, elevation) * (0.6 + 0.4 * smoothstep(0.08, 0.8, elevation));
 
     const eye = input.cameraEye;
     const cameraDistance = Math.hypot(eye[0], eye[1], eye[2]);
@@ -211,7 +249,7 @@ export const ShadowFrameStateResolver = {
     const unitsPerMeter = ImmersiveMapProjection.worldUnitsPerMeter(latitude, input.renderMapSize);
     if (!(unitsPerMeter > 0) || !Number.isFinite(unitsPerMeter)) return undefined;
 
-    const mapResolution = clamp(Math.trunc(shadows.mapResolution), R.mapResolutionRange[0], R.mapResolutionRange[1]);
+    const mapResolution = R.mapResolution(shadows.mapResolution, input.drawableLongEdge);
 
     // Anchored at the world origin: the basis and the translation depend on
     // the light alone, so light-space coordinates of fixed content stay
@@ -238,7 +276,9 @@ export const ShadowFrameStateResolver = {
     const heights = input.groundHeights;
     const groundHeights: readonly [number, number] = heights === undefined ? [0, 0] : [Math.min(heights[0], 0), Math.max(heights[1], 0)];
     const tint = colorCurveValue(shadows.tint, input.zoom);
+    const channel = (value: number) => 1 - contrast * (1 - clamp(value, 0, 1));
     return {
+      sunDirection,
       lightDirection,
       lightView,
       cameraEye: eye,
@@ -250,8 +290,8 @@ export const ShadowFrameStateResolver = {
       normalOffsetTexels: clamp(shadows.normalOffsetTexels, R.normalOffsetTexelsRange[0], R.normalOffsetTexelsRange[1]),
       softness: clamp(zoomCurveValue(shadows.softness, input.zoom), R.softnessRange[0], R.softnessRange[1]),
       panShift,
-      strength,
-      tint: [clamp(tint[0], 0, 1), clamp(tint[1], 0, 1), clamp(tint[2], 0, 1)],
+      strength: strength * contrast,
+      tint: [channel(tint[0]), channel(tint[1]), channel(tint[2])],
     };
   },
 
@@ -437,6 +477,11 @@ export const ShadowFrameStateResolver = {
     };
   },
 
+  /** An older window can still be sampled for a frame only with the same atlas and projection. */
+  compatibleFit(fit: ShadowAnchoredFit, inputs: ShadowFitInputs): boolean {
+    return fit.mapResolution === inputs.mapResolution && sameDirection(fit.lightDirection, inputs.lightDirection);
+  },
+
   /**
    * Whether a cached fit still serves the frame: the same light and
    * resolution, the receiver volume inside the fitted window (with the
@@ -446,7 +491,7 @@ export const ShadowFrameStateResolver = {
   fitCovers(fit: ShadowAnchoredFit, inputs: ShadowFitInputs, slot: ShadowCascadeSlot, radiusMargin: number): boolean {
     const R = ShadowFrameStateResolver;
     const cascade = cascadeOf(inputs, slot);
-    if (cascade === undefined || !sameDirection(fit.lightDirection, inputs.lightDirection) || fit.mapResolution !== inputs.mapResolution) return false;
+    if (cascade === undefined || !R.compatibleFit(fit, inputs)) return false;
     const pan = panProjections(inputs.lightView, inputs.panShift);
     const resolution = fit.mapResolution;
     const spec = cascade.spec;
@@ -497,19 +542,26 @@ export const ShadowFrameStateResolver = {
       far: far?.uniform ?? CascadeUniform.disabled,
       eye: inputs.cameraEye,
       strength: inputs.strength,
-      lightDirection: inputs.lightDirection,
+      lightDirection: inputs.sunDirection,
       tint: inputs.tint,
       // The footprints are clamped to circles around the camera, the only
       // window edges a viewer can reach: the fades are measured from there.
       fadeCenter: [inputs.cameraEye[0], inputs.cameraEye[1]],
     };
-    return { lightProjectionView: near.lightProjectionView, farLightProjectionView: far?.lightProjectionView, shadowUniform, mapResolution: nearFit.mapResolution };
+    return {
+      lightProjectionView: near.lightProjectionView,
+      farLightProjectionView: far?.lightProjectionView,
+      shadowUniform,
+      projectionDirection: inputs.lightDirection,
+      unitsPerMeter: inputs.unitsPerMeter,
+      mapResolution: nearFit.mapResolution,
+    };
   },
 
   /** One window materialized: its light matrix for the caster pass and its sampling parameters. */
   materializeWindow(fit: ShadowAnchoredFit, inputs: ShadowFitInputs, cascade: ShadowCascadeInputs): MaterializedShadowWindow | undefined {
     const R = ShadowFrameStateResolver;
-    if (!sameDirection(fit.lightDirection, inputs.lightDirection) || fit.mapResolution !== inputs.mapResolution) return undefined;
+    if (!R.compatibleFit(fit, inputs)) return undefined;
     const pan = panProjections(inputs.lightView, inputs.panShift);
     const resolution = fit.mapResolution;
     const window = fit.window;

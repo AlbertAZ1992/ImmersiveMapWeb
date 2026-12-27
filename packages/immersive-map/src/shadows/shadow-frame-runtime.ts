@@ -169,7 +169,8 @@ export class ShadowFrameRuntime {
     if (passPlans.size > 0) this.gated = { ...state, casterPasses: passPlans };
 
     const mask = this.resources.ensureGroundShadowMask(frame.drawWidth, frame.drawHeight);
-    if (!writeGroundShadowMaskUniform(this.maskStaging, frame.projectionView, mask.width, mask.height)) return { casterPasses, groundShadowMask: undefined };
+    const unitsPerMeter = frame.terrain === undefined ? state.unitsPerMeter : 0;
+    if (!writeGroundShadowMaskUniform(this.maskStaging, frame.projectionView, mask.width, mask.height, unitsPerMeter)) return { casterPasses, groundShadowMask: undefined };
     queue.writeBuffer(this.resources.maskUniformBuffer, 0, this.maskStaging);
     return { casterPasses, groundShadowMask: mask.view };
   }

@@ -6,7 +6,9 @@
 
 import { describe, expect, test } from "vitest";
 import type { ModelLight, ModelLightingSettings } from "../../../configuration/model-lighting-settings.ts";
+import { ImmersiveMapProjection } from "../../../geo/immersive-map-projection.ts";
 import { daySettings, nightSettings } from "../../../testing/day-settings.ts";
+import { ModelTileFrameLighting } from "./daylight-glass.ts";
 import { ModelTileDarkness } from "./model-tile-darkness.ts";
 import { ModelTileLightingUniform } from "./model-tile-lighting-uniform.ts";
 
@@ -32,6 +34,32 @@ function expectClose(actual: readonly number[], expected: readonly number[]): vo
 }
 
 describe("the models' lighting", () => {
+  test("the Web block keeps the shared lighting and adds the live sun, daylight and sky", () => {
+    const data = new Float32Array(ModelTileFrameLighting.byteLength / 4).fill(7);
+    const offset = ModelTileLightingUniform.byteLength / 4;
+    const scene = { ...daySettings.scene, light: { direction: [0, -3, 4] as const } };
+    const flat = { pan: [0, 0] as const, renderMapSize: ImmersiveMapProjection.earthCircumferenceMeters };
+    ModelTileFrameLighting.write(data, scene, 0.25, 16, flat);
+    expect([...data.slice(0, offset)]).toEqual(uniform(0.25).flat());
+    expectClose([...data.slice(offset)], [0, -0.6, 0.8, 0.75, 0.4, 0.66, 1, 1, 0.97, 0.97, 0.98, 0]);
+    // The app can set darkness without changing the sky or the style.
+    ModelTileFrameLighting.write(data, scene, 1, 16, flat);
+    expect(data[offset + 3]).toBe(0);
+    ModelTileFrameLighting.write(data, { ...scene, light: { direction: [0, 0, 0] } }, 0, 16, flat);
+    expect([...data.slice(offset, offset + 4)]).toEqual([0, 0, 0, 1]);
+  });
+
+  test("the same storey of a model is shaded at the same height across zooms and latitudes", () => {
+    const data = new Float32Array(ModelTileFrameLighting.byteLength / 4);
+    const metersPerUnit = ModelTileLightingUniform.byteLength / 4 + 7;
+    const pan = ImmersiveMapProjection.flatPan(ImmersiveMapProjection.worldMercator(Math.PI / 3, 0));
+    const renderMapSize = ImmersiveMapProjection.earthCircumferenceMeters;
+    ModelTileFrameLighting.write(data, daySettings.scene, 0, 15, { pan, renderMapSize });
+    expect(60 * data[metersPerUnit]!).toBeCloseTo(30);
+    ModelTileFrameLighting.write(data, daySettings.scene, 0, 16, { pan, renderMapSize: renderMapSize * 2 });
+    expect(120 * data[metersPerUnit]!).toBeCloseTo(30);
+  });
+
   test("the day leaves the models as they are", () => {
     expect(uniform(0)).toEqual([[1, 1, 1, 0], ...Array.from({ length: 24 }, () => [0, 0, 0, 0])]);
   });

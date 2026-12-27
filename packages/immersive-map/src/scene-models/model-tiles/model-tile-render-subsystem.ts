@@ -27,13 +27,10 @@
  *
  * Updates after the scene models' subsystem, which starts the frame's
  * model state over, and after the buildings', whose height the models
- * coming in over them take. A model casts no shadow by the mesh it is drawn
- * by: the buildings it stands in for cast it, as plain boxes a fraction as
- * heavy. A model that stands in for no building (a monument, a bridge, a
- * pier) casts by the shadow mesh its tile carries for it
- * (`ModelTileShadow`), a few triangles drawn depth-only into the shadow map,
- * once it stands. The map keeps its slices while these casters are the same
- * ones (`shadowCasterSignature`).
+ * coming in over them take. Once a tile stands, its models cast from the
+ * same geometry, using only the positions. A model with a separate shadow
+ * mesh in the tile casts by that mesh alone. The map keeps its slices while
+ * the casters stay the same (`shadowCasterSignature`).
  *
  * Not in Swift, for the GPU budget (a tile of the Kremlin is over a million
  * triangles): the world pass draws only the
@@ -45,14 +42,12 @@
  * The models the app has hidden (`ModelTileCuts`) are left out: the tile
  * draws what is left of it, and its buildings stay left out for all of its
  * models, the hidden ones too, since the app stands a model of its own there.
- * The buildings of a hidden model cast nothing either
- * (`SceneModelFrameState.hiddenDrawnModelIDs`). A tile a refresh of the store
- * swaps is the same tile of the ground and does not rise again, and neither
- * does one it filled that was known empty.
+ * A tile replaced on refresh does not rise again. A tile the store knew
+ * was empty before the refresh also stands at once.
  */
 
 import { Frustum } from "../../camera/frustum.ts";
-import type { ModelLightingSettings } from "../../configuration/model-lighting-settings.ts";
+import type { SceneSettings } from "../../configuration/scene-settings.ts";
 import { type Mat4, mat4Multiply } from "../../math/matrix.ts";
 import type { Vec3 } from "../../math/vec.ts";
 import type { RenderLayer } from "../../render/core/render-layer.ts";
@@ -67,15 +62,15 @@ import { ExtrusionRise } from "../../utils/extrusion-rise.ts";
 import type { FlatRenderState } from "../../presentation/resolved-presentation-state.ts";
 import type { ViewMode } from "../../camera/view-mode.ts";
 import type { ModelPipelines } from "../pipelines/model-pipelines.ts";
-import { ModelTileLightingUniform } from "./lighting/model-tile-lighting-uniform.ts";
+import { ModelTileFrameLighting } from "./lighting/daylight-glass.ts";
 import { type ModelTileCut, ModelTileCuts } from "./model-tile-hiding.ts";
 import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "../../shadows/shadow-frame-state.ts";
 import { type ModelTileCoverage, modelTilePlacement, wantedModelTiles } from "./model-tile-placement.ts";
 import { planModelTiles } from "./model-tile-planner.ts";
-import { runStride, runTriangleCount, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
-import type { ModelTileTriangleCuller, TriangleCullJob } from "./model-tile-triangle-culler.ts";
+import { modelCasterRuns, runStride, runTriangleCount, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
+import type { ModelTileTriangleCuller, ShadowCullJob, TriangleCullJob } from "./model-tile-triangle-culler.ts";
 
 /** What the model tiles read of the frame being drawn. */
 export interface ModelTileFrameInput {
@@ -102,8 +97,8 @@ export interface ModelTileDrawSettings {
   readonly riseSeconds: number;
   /** `modelDepthBias` at a camera zoom. */
   depthBias(zoom: number): number;
-  /** What the models look like at each darkness (`SceneSettings.modelLighting`). */
-  readonly modelLighting: ModelLightingSettings;
+  /** The models' lighting, the sun and the colours of the sky. */
+  readonly scene: Pick<SceneSettings, "modelLighting" | "light" | "fog">;
   /** How dark it is: the app's darkness, or the style's. */
   readonly darkness: number;
 }
@@ -131,41 +126,28 @@ interface DrawItem {
   triangleCount: number;
 }
 
-/** A standing tile whose models cast shadows of their own: its shadow meshes under the tile's matrix, the hidden models' left out. */
+/** The tile's bounds are in tile space, its vertices relative to the box. */
 interface CasterItem {
   readonly mesh: ModelTileMesh;
+  readonly cut: ModelTileCut | undefined;
+  readonly tileToWorld: Mat4;
   readonly model: Mat4;
-  /** The index ranges drawn, first and count two by two. */
-  readonly runs: readonly number[];
 }
 
-/**
- * The index ranges of a tile's shadow meshes without the models of `hidden`,
- * neighbours merged, first and count two by two, and the ids left out.
- */
-export function shadowRuns(models: readonly { readonly id: string; readonly firstIndex: number; readonly indexCount: number }[], hidden: ReadonlySet<string>): { runs: number[]; left: string[] } {
-  const runs: number[] = [];
-  const left: string[] = [];
-  for (const model of models) {
-    if (hidden.has(model.id)) {
-      left.push(model.id);
-      continue;
-    }
-    const last = runs.length - 2;
-    if (last >= 0 && runs[last]! + runs[last + 1]! === model.firstIndex) runs[last + 1]! += model.indexCount;
-    else runs.push(model.firstIndex, model.indexCount);
-  }
-  return { runs, left };
+interface CasterDraw extends ShadowCullJob {
+  readonly shadows: readonly number[];
 }
 
 export class ModelTileRenderSubsystem implements RenderSubsystem {
   readonly name = "ModelTiles";
   readonly layers: readonly RenderLayer[] = ["sceneModels", "shadowCasters", "farShadowCasters"];
   private casterItems: CasterItem[] = [];
+  /** Just the shadow window being rendered. */
+  private readonly casterDraws: CasterDraw[] = [];
   /** What the casters of the last frame were, and the number that names them (`shadowCasterSignature`). */
-  private casterKey = "";
+  private casterKeys = new Set<string>();
   private casterSignature = 0;
-  private readonly meshIdentities = new WeakMap<ModelTileMesh, number>();
+  private readonly meshIdentities = new WeakMap<ModelTileMesh | ModelTileCut, number>();
   private nextMeshIdentity = 1;
   private readonly rise = new ExtrusionRise<VisibleTile>(visibleTileKey);
   private drawItems: DrawItem[] = [];
@@ -178,7 +160,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
   /** The frame's depth bias, the settings' at the camera's zoom (read each frame, so a change applies live): the draws and the culling take the same. */
   private depthBias = 0;
   /** The frame's hour as the shader takes it, written in `prepareGPU`. */
-  private readonly lighting = new Float32Array(ModelTileLightingUniform.byteLength / 4);
+  private readonly lighting = new Float32Array(ModelTileFrameLighting.byteLength / 4);
   /** How many model tiles the last frame waited for (`FrameEvent.pendingSceneModelMeshes` adds them). */
   pendingCount = 0;
   /** The tiles the last frame drew, which stay on screen while the tiles in their place load (`planModelTiles`). */
@@ -221,20 +203,18 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
   }
 
   update(context: FrameContext): void {
-    this.updateDraws(context);
-    const key = this.casterItems.length === 0 ? "" : this.nextCasterKey;
-    if (key !== this.casterKey) {
-      this.casterKey = key;
+    const keys = new Set<string>();
+    this.updateDraws(context, keys);
+    if (keys.size !== this.casterKeys.size || [...keys].some((key) => !this.casterKeys.has(key))) {
+      this.casterKeys = keys;
       this.casterSignature += 1;
     }
   }
 
-  private nextCasterKey = "";
-
-  private updateDraws(context: FrameContext): void {
+  private updateDraws(context: FrameContext, casterKeys: Set<string>): void {
     this.drawItems = [];
     this.casterItems = [];
-    this.nextCasterKey = "";
+    this.casterDraws.length = 0;
     this.records = [];
     this.pendingCount = 0;
     const store = this.store;
@@ -306,7 +286,6 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     this.cuts.update(hiddenModelIDs);
     // Drawn, in view or not: their buildings go.
     state.drawnModelIDs = this.modelIDs(drawn.flatMap((tile) => meshesByTile.get(tileKey(tile.tile)) ?? []));
-    state.hiddenDrawnModelIDs = hiddenModelIDs.size === 0 ? noModelIDs : new Set([...hiddenModelIDs].filter((id) => state.drawnModelIDs.has(id)));
     for (const placeIn of drawn) {
       const mesh = meshesByTile.get(tileKey(placeIn.tile));
       if (mesh === undefined) continue;
@@ -329,12 +308,9 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
       if (cut?.models.length === 0) continue;
       const item: DrawItem = { mesh, model, isRising, cut, runs: [], drawsCulled: false, triangleCount: 0 };
       // A standing tile's models cast, in the camera's view or not: a shadow falls where its model is not.
-      if (mesh.shadow !== undefined && !isRising) {
-        const { runs, left } = shadowRuns(mesh.shadow.models, hiddenModelIDs);
-        if (runs.length > 0) {
-          this.casterItems.push({ mesh, model, runs });
-          this.nextCasterKey += `${this.meshIdentity(mesh)}|${worldWrap}|${left.join(",")};`;
-        }
+      if (!isRising && mesh.indexCount > 0) {
+        this.casterItems.push({ mesh, cut, tileToWorld: placement.modelMatrix, model });
+        casterKeys.add(`${this.meshIdentity(cut ?? mesh)}|${worldWrap}`);
       }
       if (this.frustum.isSphereVisible(center, radius)) this.addDrawItem(item, input.projectionView, context, grid, culledMeshes);
     }
@@ -382,8 +358,8 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
   /** The models' hour, the world pass's records, written now so the culled draws name theirs, and the triangle culling. */
   prepareGPU(context: FrameContext, encoder: GPUCommandEncoder, timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites }): void {
     if (this.drawItems.length > 0) {
-      const { modelLighting, darkness } = this.settings();
-      ModelTileLightingUniform.write(this.lighting, modelLighting, darkness, context.planningZoom);
+      const { scene, darkness } = this.settings();
+      ModelTileFrameLighting.write(this.lighting, scene, darkness, context.planningZoom, this.input().flatRenderState);
       this.pipelines.writeModelTileLighting(this.lighting);
     }
     this.records = this.drawItems.map((item) => this.writeRecord(context, item.model, this.depthBias));
@@ -402,10 +378,10 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
 
   encode(layer: RenderLayer, pass: GPURenderPassEncoder, context: FrameContext): void {
     if (layer === "sceneModels") this.drawModels(pass, context);
-    else this.drawCasters(layer, pass, context);
+    else this.drawCasters(pass, context);
   }
 
-  private meshIdentity(mesh: ModelTileMesh): number {
+  private meshIdentity(mesh: ModelTileMesh | ModelTileCut): number {
     let identity = this.meshIdentities.get(mesh);
     if (identity === undefined) {
       identity = this.nextMeshIdentity++;
@@ -421,7 +397,8 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
    * in it already (a change of them clears the slice), and a pass that
    * draws a region again draws them over it.
    */
-  private drawCasters(layer: RenderLayer, pass: GPURenderPassEncoder, context: FrameContext): void {
+  prepareShadowGPU(layer: RenderLayer, context: FrameContext, encoder: GPUCommandEncoder, timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites }): void {
+    this.casterDraws.length = 0;
     if (this.casterItems.length === 0) return;
     const slot = ShadowCascadeAtlas.slotOfCasterLayer(layer);
     const shadows = this.frame.shadows.frameState;
@@ -430,16 +407,39 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     if (lightProjectionView === undefined) return;
     const plan = ShadowFrameState.casterPass(shadows, slot);
     if (plan?.added !== undefined && plan.region === undefined) return;
-    pass.setPipeline(this.pipelines.pipelines.modelTileCaster);
+    const culling = plan?.region?.cullingProjectionView ?? lightProjectionView;
+    for (const { mesh, cut, tileToWorld, model } of this.casterItems) {
+      if (mesh.isDestroyed) continue;
+      const { geometry, shadows: ranges } = modelCasterRuns(cut?.models ?? mesh.models, mat4Multiply(this.composed, culling, tileToWorld), tileToWorld, plan?.hole);
+      // As in the world pass, a tile with no valid table draws whole.
+      if (mesh.models.length === 0) geometry.push(0, Math.floor(mesh.indexCount / 3), 0);
+      if (geometry.length === 0 && ranges.length === 0) continue;
+      const matrix = mat4Multiply(new Float64Array(16), lightProjectionView, model);
+      this.casterDraws.push({ mesh, runs: geometry, triangleCount: runTriangleCount(geometry), shadows: ranges, model: matrix, record: this.writeRecord(context, matrix, 0), resolution: shadows.mapResolution });
+    }
+    this.culler?.encodeCasters(encoder, this.casterDraws, timestamps);
+  }
+
+  private drawCasters(pass: GPURenderPassEncoder, context: FrameContext): void {
+    if (this.casterDraws.length === 0) return;
+    const pipelines = this.pipelines.pipelines;
+    let pipeline: GPURenderPipeline | undefined;
     pass.setBindGroup(0, this.pipelines.emptyGroup);
     pass.setBindGroup(1, context.drawParameters.bindGroup(this.pipelines.standingDrawLayout));
-    for (const item of this.casterItems) {
-      const shadow = item.mesh.shadow;
-      if (shadow === undefined || item.mesh.isDestroyed) continue;
-      const record = this.writeRecord(context, mat4Multiply(this.composed, lightProjectionView, item.model), 0);
-      pass.setVertexBuffer(0, shadow.vertexBuffer);
-      pass.setIndexBuffer(shadow.indexBuffer, "uint32");
-      for (let run = 0; run < item.runs.length; run += 2) pass.drawIndexed(item.runs[run + 1]!, 1, item.runs[run]!, 0, record);
+    const draw = (next: GPURenderPipeline, vertices: GPUBuffer, indices: GPUBuffer, format: GPUIndexFormat, runs: readonly number[], record: number, culled?: ShadowCullJob["culled"]) => {
+      if (next !== pipeline) pass.setPipeline((pipeline = next));
+      pass.setVertexBuffer(0, vertices);
+      if (culled) {
+        pass.setIndexBuffer(culled.indices, "uint32");
+        pass.drawIndexedIndirect(culled.args, 0);
+        return;
+      }
+      pass.setIndexBuffer(indices, format);
+      for (let i = 0; i < runs.length; i += runStride) pass.drawIndexed(runs[i + 1]! * 3, 1, runs[i]! * 3, runs[i + 2]!, record);
+    };
+    for (const { mesh, runs, shadows, record, culled } of this.casterDraws) {
+      if (runs.length) draw(mesh.isCompact ? pipelines.compactModelTileCaster : pipelines.texturedModelTileCaster, mesh.vertexBuffer, mesh.indexBuffer, mesh.indexFormat, runs, record, culled);
+      if (shadows.length && mesh.shadow) draw(pipelines.modelTileCaster, mesh.shadow.vertexBuffer, mesh.shadow.indexBuffer, "uint32", shadows, record);
     }
   }
 
@@ -503,6 +503,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     this.uploader = uploader;
     this.drawItems = [];
     this.casterItems = [];
+    this.casterDraws.length = 0;
     this.rise.reset();
   }
 

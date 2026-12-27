@@ -81,7 +81,7 @@ function treeTile(device: GPUDevice, count: number): GpuTile {
 }
 
 /** Draws a tile's trees. `spriteScreenHeight` is 0 unless given, which keeps every tree its model. */
-function drawTrees(tile: Tile, options: { landed?: readonly TreeKind[]; zoom?: number; isEnabled?: boolean; spriteScreenHeight?: number } = {}) {
+function drawTrees(tile: Tile, options: { landed?: readonly TreeKind[]; zoom?: number; isEnabled?: boolean; spriteScreenHeight?: number; projectionDirection?: readonly [number, number, number] } = {}) {
   const { landed = treeKinds, zoom = 17, isEnabled = true, spriteScreenHeight = 0 } = options;
   const { device, writes } = makeFakeDevice();
   const meshes = new Map<TreeKind, TreeModelMesh>(landed.map((kind) => [kind, { contents: TreeModelContents.read(models[kind].slice().buffer), buffer: device.createBuffer({ label: kind, size: 4, usage: 0 }), bytes: models[kind], brush: TreeBrush.plain(), brushTexture: device.createTexture({ label: kind, size: [1, 1], format: "r8unorm", usage: 0 }) }]));
@@ -91,7 +91,11 @@ function drawTrees(tile: Tile, options: { landed?: readonly TreeKind[]; zoom?: n
   const projectionView = new Float64Array([1 / size, 0, 0, 0, 0, 1 / size, 0, 0, 0, 0, 0, 0, -(x + size / 2) / size, -(y + size / 2) / size, 0.5, 1]);
   const state: StandingFrameState = { visibleTiles: [], tileZoomLevel: 0, centerWorldMercator: [0.5, 0.5], groundPlacements: [], treePlacements: [placement], renderSurfaceMode: "flat", flatRenderState: { pan: [0, 0], renderMapSize: 1 }, cameraEye: [0, 0, 1], timeSeconds: 0, projectionView };
   const theme = daySettings.data.mapStyle.theme;
-  const frame = { bindGroup: () => ({}), treeFrameBuffer: { label: "frame" } } as unknown as StandingFrame;
+  const frame = {
+    bindGroup: () => ({}),
+    treeFrameBuffer: { label: "frame" },
+    shadows: { resolvedFrameState: options.projectionDirection && { projectionDirection: options.projectionDirection } },
+  } as unknown as StandingFrame;
   const trees = new TreeSubsystem(
     device,
     pipelines,
@@ -113,7 +117,7 @@ function drawTrees(tile: Tile, options: { landed?: readonly TreeKind[]; zoom?: n
     return { draws, plainDraws };
   });
   const uniforms = writes.find((w) => w.buffer.label === "tree tiles")?.data;
-  return { world: passes[0]!.draws, sprites: passes[0]!.plainDraws, shadows: passes[1]!.plainDraws, shadowModels: passes[1]!.draws, roads: [...passes[2]!.draws, ...passes[2]!.plainDraws], uniforms, meshes };
+  return { world: passes[0]!.draws, sprites: passes[0]!.plainDraws, shadows: passes[1]!.plainDraws, shadowModels: passes[1]!.draws, roads: [...passes[2]!.draws, ...passes[2]!.plainDraws], uniforms, meshes, writes };
 }
 
 describe("TreeSubsystem", () => {
@@ -147,6 +151,17 @@ describe("TreeSubsystem", () => {
     expect(shadows).toEqual(world.map((draw) => ({ pipeline: "tree shadows", vertexCount: 4, instanceCount: draw.instanceCount, firstInstance: 0, dynamicOffset: draw.dynamicOffset, stencilReference: 0 })));
     expect(shadowModels).toEqual([]);
     expect(roads).toEqual([]);
+  });
+
+  test("the shadow follows the building projection while the crown stays lit by the scene sun", () => {
+    const { writes } = drawTrees(moscow, { projectionDirection: [-Math.SQRT1_2, 0, Math.SQRT1_2] });
+    const kind = new Float32Array(writes.find((w) => w.buffer.label === "tree kind")!.data);
+    // In trees.wgsl a 45-degree ray puts the tip one tree height east of the trunk.
+    expect(kind[8]).toBeCloseTo(1); // shadowAxis.x
+    expect(kind[13]).toBeCloseTo(kind[1]!); // shadowExtent.y and spriteShape.y
+    const frame = new Float32Array(writes.find((w) => w.buffer.label === "frame")!.data);
+    const sun = daySettings.data.scene.light.direction;
+    sun.forEach((component, i) => expect(frame[i]).toBeCloseTo(component / Math.hypot(...sun)));
   });
 
   test("the trees too low on the screen are a quad each, and still lay their shadows", () => {

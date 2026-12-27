@@ -25,6 +25,8 @@ export class ShadowGpuResources {
   readonly maskUniformBuffer: GPUBuffer;
   /** The tent's compares (less-equal: lit where the reference is not past the stored depth). */
   readonly comparisonSampler: GPUSampler;
+  /** Only the ground mask reads raw depths, for contact and falloff. */
+  readonly depthSampler: GPUSampler;
   /** The mask's bilinear upsampling. */
   readonly maskSampler: GPUSampler;
   private shadowMap: GPUTexture;
@@ -43,6 +45,7 @@ export class ShadowGpuResources {
   constructor(private readonly device: GPUDevice) {
     this.shadowUniformBuffer = device.createBuffer({ label: "shadow", size: ShadowUniformLayout.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.maskUniformBuffer = device.createBuffer({ label: "ground shadow mask", size: GroundShadowMaskUniformLayout.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.depthSampler = device.createSampler({ label: "shadow depths" });
     this.comparisonSampler = device.createSampler({
       label: "shadow compare",
       compare: "less-equal",

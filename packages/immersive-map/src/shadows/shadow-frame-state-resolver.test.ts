@@ -116,6 +116,14 @@ describe("gates", () => {
     expect(resolve({ scene: withLight([0, 0, 0]) })).toBeUndefined();
   });
 
+  test("a small drawable saves atlas memory without increasing a smaller requested resolution", () => {
+    expect(R.mapResolution(4096, 900)).toBe(2048);
+    expect(R.mapResolution(4096, 2048)).toBe(2048);
+    expect(R.mapResolution(4096, 2560)).toBe(3072);
+    expect(R.mapResolution(4096, 5120)).toBe(4096);
+    expect(R.mapResolution(1024, 1844)).toBe(1024);
+  });
+
   test("the strength and the resolution are clamped", () => {
     const state = must(resolve({ scene: withShadows({ strength: zoomCurve(3), mapResolution: 100_000 }) }));
     expect(state.shadowUniform.strength).toBe(1);
@@ -125,6 +133,69 @@ describe("gates", () => {
 });
 
 describe("the window's fit", () => {
+  test("the shadow projection preserves azimuth and eases to a reach of one height", () => {
+    let lastReach = 0;
+    for (const slope of [0, 0.1, 0.72, 0.75, 0.75001, 1, 2, 5, 13, 19]) {
+      const z = 1 / Math.hypot(1, slope);
+      const sun: Vec3 = [-0.8 * slope * z, 0.6 * slope * z, z];
+      const light = R.projectionDirection(sun);
+      expect(length3(light)).toBeCloseTo(1, 10);
+      const reach = Math.hypot(light[0], light[1]) / light[2];
+      expect(reach).toBeGreaterThanOrEqual(lastReach);
+      expect(reach).toBeLessThanOrEqual(1);
+      if (slope <= 0.75) expect(reach).toBeCloseTo(slope, 10);
+      else expect(reach).toBeLessThan(slope);
+      expect(light[0] * sun[1] - light[1] * sun[0]).toBeCloseTo(0, 10);
+      expect(light[0] * sun[0] + light[1] * sun[1]).toBeGreaterThanOrEqual(0);
+      lastReach = reach;
+    }
+  });
+
+  test("a low sun keeps its real elevation for materials and gives both windows the same short shadow", () => {
+    const eye = makeEye(0.85, 0.65, 0.9);
+    const scene = withLight([-0.99, 0.11, 0.077], withShadows({ nearCoverageMeters: zoomCurve(1800), farCoverageMeters: zoomCurve(9500) }));
+    for (const latitude of [0, Math.PI / 3]) {
+      for (const z of [14, 16]) {
+        const centerWorldMercator = ImmersiveMapProjection.worldMercator(latitude, 0);
+        const size = renderMapSize * 2 ** (z - zoom);
+        const state = must(R.resolve({
+          renderSurfaceMode: "flat", projectionView: makeProjectionView(eye), cameraEye: eye,
+          centerWorldMercator, flatRenderPan: ImmersiveMapProjection.flatPan(centerWorldMercator),
+          renderMapSize: size, zoom: z, scene,
+        }));
+        expect(state.unitsPerMeter).toBeCloseTo(ImmersiveMapProjection.worldUnitsPerMeter(latitude, size), 10);
+        const { near, far, lightDirection } = state.shadowUniform;
+        expect(lightDirection[2]).toBeCloseTo(0.077 / length3(scene.light.direction), 10);
+        const light = state.projectionDirection;
+        const height = state.unitsPerMeter * 200;
+        const tip: Vec3 = [-light[0] * height / light[2], -light[1] * height / light[2], 0];
+        expect(length3(tip)).toBeLessThanOrEqual(height);
+        for (const window of [near, far]) {
+          expect(ShadowCascadeUniform.isEnabled(window)).toBe(true);
+          const ground = project(window.worldToShadowTexture, tip);
+          const roof = project(window.worldToShadowTexture, [0, 0, height]);
+          expect(ground[0]).toBeCloseTo(roof[0], 9);
+          expect(ground[1]).toBeCloseTo(roof[1], 9);
+          expect(ground[2]).toBeGreaterThan(roof[2]);
+        }
+      }
+    }
+  });
+
+  test("the shade and its tint fade smoothly at the horizon, with full contrast in daylight", () => {
+    const at = (z: number) => must(resolve({ scene: withLight([Math.sqrt(1 - z * z), 0, z]) })).shadowUniform;
+    const horizon = at(0.0501);
+    const sunset = at(0.077);
+    const daylight = must(resolve()).shadowUniform;
+    expect(horizon.strength).toBeLessThan(0.001);
+    expect(horizon.tint[0]).toBeGreaterThan(0.999);
+    expect(sunset.strength).toBeGreaterThan(horizon.strength);
+    expect(sunset.strength).toBeLessThan(daylight.strength);
+    expect(sunset.tint[0]).toBeGreaterThan(daylight.tint[0]);
+    expect(daylight.strength).toBe(shadowStrength(defaultScene.shadows, zoom));
+    expect(daylight.tint).toEqual([0.88, 0.92, 1]);
+  });
+
   test("the visible ground and its casters stay inside the window", () => {
     const random = splitMix64(0x5ad011fen);
     const range = (a: number, b: number) => a + (b - a) * random();
@@ -149,8 +220,9 @@ describe("the window's fit", () => {
           expect(ndc[2]).toBeGreaterThanOrEqual(-tolerance);
           expect(ndc[2]).toBeLessThanOrEqual(1 + tolerance);
         }
-        const lift = spec.maxCasterHeight / light[2];
-        const caster: Vec3 = [point[0] + light[0] * lift, point[1] + light[1] * lift, light[2] * lift];
+        const direction = state.projectionDirection;
+        const lift = spec.maxCasterHeight / direction[2];
+        const caster: Vec3 = [point[0] + direction[0] * lift, point[1] + direction[1] * lift, direction[2] * lift];
         expect(project(state.lightProjectionView, caster)[2]).toBeGreaterThanOrEqual(-tolerance);
       }
     }

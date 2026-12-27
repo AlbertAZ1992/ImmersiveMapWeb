@@ -31,7 +31,7 @@ import shadowLibrary from "../../shadows/shaders/shadow.wgsl?raw";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import standingFrame from "../../tile/shaders/standing-frame.wgsl?raw";
 import { TileSourceStencilPriority } from "../../tile/drawers/depth-rank.ts";
-import { ModelTileLightingUniform } from "../model-tiles/lighting/model-tile-lighting-uniform.ts";
+import { daylightGlassVariant, ModelTileFrameLighting } from "../model-tiles/lighting/daylight-glass.ts";
 import type { StandingPipelines } from "../../tile/pipelines/standing-pipelines.ts";
 import type { TilePipelineContext } from "../../tile/pipelines/tile-pipeline.ts";
 import modelTileSource from "../shaders/model-tile.wgsl?raw";
@@ -66,12 +66,6 @@ const modelTileVertexLayout: GPUVertexBufferLayout = {
     { shaderLocation: 3, offset: 12, format: "snorm8" },
     { shaderLocation: 4, offset: 13, format: "uint8" },
   ],
-};
-
-/** A vertex of a model tile's shadow meshes (`ModelTileShadow`): the position as the first three of four shorts, and nothing else. */
-const modelTileShadowVertexLayout: GPUVertexBufferLayout = {
-  arrayStride: 8,
-  attributes: [{ shaderLocation: 0, offset: 0, format: "unorm16x4" }],
 };
 
 /**
@@ -142,8 +136,10 @@ type Built = {
   sceneModelFootprintRaise: GPURenderPipeline;
   sceneModelFootprintLower: GPURenderPipeline;
   sceneModelCaster: GPURenderPipeline;
-  /** The shadow meshes of the model tiles, depth alone from the light's camera, with no fragment stage. */
+  /** Depth only, from a dedicated shadow mesh or the tile's original vertices. */
   modelTileCaster: GPURenderPipeline;
+  texturedModelTileCaster: GPURenderPipeline;
+  compactModelTileCaster: GPURenderPipeline;
 };
 
 export class ModelPipelines {
@@ -180,9 +176,9 @@ export class ModelPipelines {
     });
     this.modelTileLightingLayout = device.createBindGroupLayout({
       label: "model tile lighting",
-      entries: [{ binding: 0, visibility: fragment, buffer: { minBindingSize: ModelTileLightingUniform.byteLength } }],
+      entries: [{ binding: 0, visibility: fragment, buffer: { minBindingSize: ModelTileFrameLighting.byteLength } }],
     });
-    this.modelTileLightingBuffer = device.createBuffer({ label: "model tile lighting", size: ModelTileLightingUniform.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.modelTileLightingBuffer = device.createBuffer({ label: "model tile lighting", size: ModelTileFrameLighting.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.modelTileLightingGroup = device.createBindGroup({ label: "model tile lighting", layout: this.modelTileLightingLayout, entries: [{ binding: 0, resource: { buffer: this.modelTileLightingBuffer } }] });
     this.sceneModelTextureLayout = device.createBindGroupLayout({
       label: "scene model texture",
@@ -207,7 +203,7 @@ export class ModelPipelines {
     this.sceneModelSampler = device.createSampler({ label: "scene model textures", minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
   }
 
-  /** Writes the frame's lighting of the model tiles (`ModelTileLightingUniform.write`). */
+  /** Writes the frame's lighting of the model tiles (`ModelTileFrameLighting.write`). */
   writeModelTileLighting(lighting: Float32Array<ArrayBuffer>): void {
     this.context.device.queue.writeBuffer(this.modelTileLightingBuffer, 0, lighting);
   }
@@ -249,7 +245,7 @@ export class ModelPipelines {
     const { device, colorFormat, depthStencilFormat, sampleCount } = this.context;
     const prefix = [clipDistancesLibrary, shadowLibrary, groundFog, standingFrame].join("\n");
     const variant = (source: string) => clipDistanceVariant(prefix + "\n" + source, this.clipDistances);
-    const tileCode = variant(modelTileSource);
+    const tileCode = variant(daylightGlassVariant(modelTileSource));
     const sceneCode = variant(sceneModelSource);
     const tileModule = device.createShaderModule({ label: "model tile", code: tileCode });
     const sceneModule = device.createShaderModule({ label: "scene model", code: sceneCode });
@@ -272,6 +268,15 @@ export class ModelPipelines {
       primitive: opaque,
       depthStencil: surfaceMask(depthStencilFormat),
       multisample,
+    });
+    // All three vertex layouts start with the same three normalized shorts.
+    // Only the stride changes. The shadow pass reads no materials or textures.
+    const tileCaster = (arrayStride: number): GPURenderPipelineDescriptor => ({
+      label: `model tile caster (${arrayStride} bytes)`,
+      layout: tileCasterLayout,
+      vertex: { module: tileModule, entryPoint: "modelTileShadowVertex", buffers: [{ arrayStride, attributes: [{ shaderLocation: 0, offset: 0, format: "unorm16x4" }] }] },
+      primitive: both,
+      depthStencil: casterDepth,
     });
     const sceneModel = (label: string, clips: boolean, depthStencil: GPUDepthStencilState): GPURenderPipelineDescriptor => ({
       label,
@@ -308,13 +313,9 @@ export class ModelPipelines {
         primitive: both,
         depthStencil: casterDepth,
       },
-      modelTileCaster: {
-        label: "model tile caster",
-        layout: tileCasterLayout,
-        vertex: { module: tileModule, entryPoint: "modelTileShadowVertex", buffers: [modelTileShadowVertexLayout] },
-        primitive: both,
-        depthStencil: casterDepth,
-      },
+      modelTileCaster: tileCaster(8),
+      texturedModelTileCaster: tileCaster(MODEL_TILE_VERTEX_STRIDE),
+      compactModelTileCaster: tileCaster(COMPACT_MODEL_TILE_VERTEX_STRIDE),
     };
   }
 }

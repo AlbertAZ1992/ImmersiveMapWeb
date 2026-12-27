@@ -62,6 +62,8 @@ export interface RenderSubsystem {
    * (and the profile) counts it.
    */
   prepareGPU?(context: FrameContext, encoder: GPUCommandEncoder, timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites }): void;
+  /** Just before a shadow window renders, so its casters can reuse scratch already read by the previous window. */
+  prepareShadowGPU?(layer: RenderLayer, context: FrameContext, encoder: GPUCommandEncoder, timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites }): void;
   encode(layer: RenderLayer, pass: GPURenderPassEncoder, context: FrameContext): void;
   /**
    * After `update`: what the subsystem's content enables in the frame's
@@ -273,6 +275,7 @@ export class FrameEngine {
 
     // The shadow map first, then the ground's mask of it: the world samples both.
     for (const caster of casterPasses) {
+      for (const s of this.subsystems) s.prepareShadowGPU?.(caster.layer, context, encoder, computeTimestampWrites);
       const pass = encoder.beginRenderPass({
         label: caster.layer,
         colorAttachments: [],

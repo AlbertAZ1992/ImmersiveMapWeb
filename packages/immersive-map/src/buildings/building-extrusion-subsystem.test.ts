@@ -26,6 +26,7 @@ import { makeFakeDevice, makeFakePass } from "../testing/fake-gpu.ts";
 import type { TileParser } from "../wasm/worker_wasm/worker_wasm.js";
 import { BuildingExtrusionSubsystem } from "./building-extrusion-subsystem.ts";
 import { BuildingTile } from "./building-tile.ts";
+import { EXTRUDED_VERTEX_STRIDE } from "./building-tile-format.ts";
 
 let parser: TileParser;
 beforeAll(async () => {
@@ -58,11 +59,16 @@ function makeScene(tiles: readonly Tile[], options: Partial<ExtrusionSettings> =
   let extrusion: ExtrusionSettings = { ...daySettings.data.scene.extrusion, ...options };
   let source: VersionedTileStore<BuildingTile> | undefined = store;
   let state!: StandingFrameState;
-  const frame = { bindGroup: () => ({}), shadows: { frameState: undefined } } as unknown as StandingFrame;
+  const shadowState = {
+    get lightProjectionView() { return state.projectionView; },
+    get farLightProjectionView() { return state.projectionView; },
+  };
+  const frame = { bindGroup: () => ({}), shadows: { frameState: shadowState } } as unknown as StandingFrame;
   const subsystem = new BuildingExtrusionSubsystem(device, pipelines, frame, () => extrusion, () => state, () => source, models);
   const context = { planningZoom: 0, drawParameters: new DrawParameters(device, "test") } as unknown as FrameContext;
   return {
     subsystem,
+    drawParameters: context.drawParameters,
     models,
     buffers,
     loaded,
@@ -79,22 +85,38 @@ function makeScene(tiles: readonly Tile[], options: Partial<ExtrusionSettings> =
       state = { visibleTiles, tileZoomLevel: tile.z, centerWorldMercator: [0.6, 0.3], groundPlacements: [], treePlacements: [], renderSurfaceMode, flatRenderState: { pan, renderMapSize: 1 }, cameraEye: [0, 0, size], timeSeconds, projectionView };
       subsystem.update({ ...context, planningZoom });
     },
-    draw() {
+    draw(layer: "buildingExtrusion" | "shadowCasters" | "farShadowCasters" = "buildingExtrusion") {
       const { pass, draws } = makeFakePass();
       const encoder = { beginComputePass: () => ({ setPipeline: () => undefined, setBindGroup: () => undefined, dispatchWorkgroups: () => undefined, end: () => undefined }) };
       subsystem.prepareGPU(context, encoder as unknown as GPUCommandEncoder);
-      subsystem.encode("buildingExtrusion", pass, context);
+      subsystem.encode(layer, pass, context);
       return draws;
     },
   };
 }
 
 describe("BuildingExtrusionSubsystem", () => {
+  test.each([tile13, tile14, tile15])("the 90 m roof is 90 m above the wall's foot at z$z", (tile) => {
+    const scene = makeScene([tile]);
+    scene.update(lookingAt(tile), tile.z, 0);
+    scene.draw();
+    // Read the worker's 14.2 fixed-point z and the two values sent to the
+    // shader. A metre of height has a different packing at each tile zoom.
+    const { buffer, geometry } = scene.loaded.get(tileKey(tile))!;
+    const vertices = new DataView(buffer.getMappedRange(), geometry.vertexOffset, geometry.vertexByteCount);
+    let roof = 0;
+    for (let offset = 4; offset < vertices.byteLength; offset += EXTRUDED_VERTEX_STRIDE) {
+      roof = Math.max(roof, vertices.getInt16(offset, true) / 4);
+    }
+    const draw = scene.drawParameters.f32;
+    expect(roof * draw[10]! / draw[16]!).toBeCloseTo(90);
+  });
+
   test.each([
     [13, tile13],
     [14, tile14],
     [15.5, tile15],
-  ] as const)("at zoom %d the buildings stand and cast, go in the frame their model draws, and cast on until the app hides it", (zoom, tile) => {
+  ] as const)("at zoom %d a building leaves the world and both shadow windows in the same frame as its replacement", (zoom, tile) => {
     const scene = makeScene([tile]);
     scene.update(lookingAt(tile), zoom, 0);
     const whole = scene.draw();
@@ -106,24 +128,31 @@ describe("BuildingExtrusionSubsystem", () => {
     scene.update(lookingAt(tile), zoom, 1);
     // The model tiles update after the buildings, in the same frame.
     scene.models.drawnModelIDs = new Set(["tower"]);
-    expect(scene.subsystem.casters[0]!.resident, "the same caster, for its model").toBe(caster!.resident);
+    const replaced = scene.subsystem.casters[0]!.resident;
+    expect(replaced, "invalidate the shadow of the old box").not.toBe(caster!.resident);
     const without = scene.draw();
     expect(without).toHaveLength(1);
     expect(without[0]!.indexCount).toBeLessThan(whole[0]!.indexCount);
-    scene.models.hiddenDrawnModelIDs = new Set(["tower"]);
-    expect(scene.subsystem.casters[0]!.resident, "another caster").not.toBe(caster!.resident);
+    for (const layer of ["shadowCasters", "farShadowCasters"] as const) {
+      const shadows = scene.draw(layer);
+      expect(shadows).toHaveLength(1);
+      expect(shadows[0]!.indexBuffer).toBe(without[0]!.indexBuffer);
+      expect(shadows[0]!.indexCount).toBe(without[0]!.indexCount);
+    }
+    expect(scene.subsystem.casters[0]!.resident).toBe(replaced);
 
     scene.update(lookingAt(tile), zoom, 2);
     scene.models.drawnModelIDs = new Set();
-    scene.models.hiddenDrawnModelIDs = new Set();
     expect(scene.subsystem.casters[0]!.resident).toBe(caster!.resident);
     expect(scene.draw()[0]!.indexCount, "the model gone, the building is back").toBe(whole[0]!.indexCount);
+    expect(scene.draw("shadowCasters")[0]!.indexBuffer).toBe(whole[0]!.indexBuffer);
   });
 
   test("short of the setting's zoom they lie flat and cast nothing", () => {
     const scene = makeScene([tile14], { buildingsMinimumZoom: 15, riseSeconds: 0.6 });
     scene.update(lookingAt(tile14), 14.5, 0);
     expect(scene.draw()).toHaveLength(1);
+    expect(scene.drawParameters.f32[16]).toBe(0);
     expect(scene.subsystem.casters).toEqual([]);
     expect(scene.subsystem.standing).toEqual([]);
     expect(scene.subsystem.isRising).toBe(false);

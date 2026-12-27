@@ -16,6 +16,7 @@ import type { RenderSubsystem } from "../render/frame-engine.ts";
 import shadowLibrary from "./shaders/shadow.wgsl?raw";
 import maskSource from "./shaders/ground-shadow-mask.wgsl?raw";
 import { GroundShadowMask } from "./ground-shadow-mask.ts";
+import { groundShadowVariant } from "./ground-shadow-lighting.ts";
 import type { ShadowGpuResources } from "./shadow-gpu-resources.ts";
 
 export class GroundShadowMaskSubsystem implements RenderSubsystem {
@@ -36,9 +37,10 @@ export class GroundShadowMaskSubsystem implements RenderSubsystem {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d-array" } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "non-filtering" } },
       ],
     });
-    const module = device.createShaderModule({ label: "ground shadow mask", code: shadowLibrary + "\n" + maskSource });
+    const module = device.createShaderModule({ label: "ground shadow mask", code: shadowLibrary + "\n" + groundShadowVariant(maskSource) });
     this.pipeline = device.createRenderPipeline({
       label: "ground shadow mask",
       layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
@@ -70,6 +72,7 @@ export class GroundShadowMaskSubsystem implements RenderSubsystem {
             { binding: 1, resource: { buffer: r.shadowUniformBuffer } },
             { binding: 2, resource: r.shadowMapView },
             { binding: 3, resource: r.comparisonSampler },
+            { binding: 4, resource: r.depthSampler },
           ],
         }),
       };

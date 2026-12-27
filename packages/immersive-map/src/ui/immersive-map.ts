@@ -1679,6 +1679,7 @@ export class ImmersiveMapRenderer {
     // The light's windows before the subsystems update, the gate after
     // them (the buildings say what casts), as the Swift engine resolves them.
     this.shadows.resolveFrame({
+      drawableLongEdge: Math.max(width, height),
       renderSurfaceMode: presentation.renderSurfaceMode,
       projectionView,
       cameraEye: cameraFrame.cameraEye,

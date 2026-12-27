@@ -34,7 +34,8 @@ export const GroundShadowMask = {
  * struct GroundShadowMaskUniform {
  *   inverseProjectionView: mat4x4f, // 0
  *   viewportSize: vec2f,            // 64
- *   padding: vec2f,                 // 72
+ *   unitsPerMeter: f32,             // 72
+ *   padding: f32,                   // 76
  * }                                 // 80
  * ```
  */
@@ -42,6 +43,7 @@ export const GroundShadowMaskUniformLayout = {
   byteLength: 80,
   inverseProjectionView: 0,
   viewportSize: 64,
+  unitsPerMeter: 72,
 } as const;
 
 const inverseScratch: Mat4 = new Float64Array(16);
@@ -52,12 +54,12 @@ const inverseScratch: Mat4 = new Float64Array(16);
  * mask's size in pixels. False when the matrix has no inverse: the frame
  * then has no mask.
  */
-export function writeGroundShadowMaskUniform(target: Float32Array, projectionView: Mat4, viewportWidth: number, viewportHeight: number): boolean {
+export function writeGroundShadowMaskUniform(target: Float32Array, projectionView: Mat4, viewportWidth: number, viewportHeight: number, unitsPerMeter: number): boolean {
   if (!mat4Invert(inverseScratch, projectionView)) return false;
   for (let i = 0; i < 16; i++) target[i] = inverseScratch[i]!;
   target[16] = viewportWidth;
   target[17] = viewportHeight;
-  target[18] = 0;
+  target[18] = unitsPerMeter;
   target[19] = 0;
   return true;
 }

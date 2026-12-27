@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { Mat4 } from "../math/matrix.ts";
+import type { Vec3 } from "../math/vec.ts";
 import type { ShadowCasterPassPlan } from "./shadow-map-reuse-controller.ts";
 import type { ShadowCascadeSlot } from "./shadow-cascade-atlas.ts";
 import type { ShadowUniform } from "./shadow-uniform.ts";
@@ -18,6 +19,10 @@ export interface ShadowFrameState {
   /** The same for the far window, `undefined` when the frame has none. */
   readonly farLightProjectionView: Mat4 | undefined;
   readonly shadowUniform: ShadowUniform;
+  /** The same shortened projection for the trees' silhouettes as for the shadow map. */
+  readonly projectionDirection: Vec3;
+  /** World length of a metre on the ground at this frame's latitude. */
+  readonly unitsPerMeter: number;
   /** Square side of every slice of the shadow map in pixels. */
   readonly mapResolution: number;
   /**
