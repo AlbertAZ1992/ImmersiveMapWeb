@@ -34,11 +34,6 @@
  * hidden (`SceneModelFrameState.hiddenDrawnModelIDs`). The map keeps its
  * slices while the casters stay the same (`shadowCasterSignature`).
  *
- * Not in Swift, for the GPU budget (a tile of the Kremlin is over a million
- * triangles): the world pass draws only the
- * models of a tile in view whose outline holds a sample
- * (`visibleModelRuns`), which changes no pixel.
- *
  * The models the app has hidden (`ModelTileCuts`) are left out: the tile
  * draws what is left of it, and its buildings stay left out for all of its
  * models, the hidden ones too, since the app stands a model of its own there.
@@ -68,7 +63,7 @@ import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "../../shadows/shadow-frame-state.ts";
 import { type ModelTileCoverage, modelTilePlacement, wantedModelTiles } from "./model-tile-placement.ts";
-import { modelShadowRuns, runStride, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
+import { modelRuns, modelShadowRuns, runStride } from "./model-tile-culling.ts";
 import { planStoredTiles } from "./stored-tile-plan.ts";
 
 /** What the model tiles read of the frame being drawn. */
@@ -118,7 +113,7 @@ interface DrawItem {
   readonly isRising: boolean;
   /** What is left of the tile when the app has hidden some of its models. */
   readonly cut: ModelTileCut | undefined;
-  /** The world pass's triangles: runs (`runStride`) of the models in view and large enough (`visibleModelRuns`). */
+  /** The world pass's triangles: runs (`runStride`) of the models left of the tile (`modelRuns`). */
   runs: readonly number[];
 }
 
@@ -177,7 +172,6 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     private readonly settings: () => ModelTileDrawSettings,
     private readonly input: () => ModelTileFrameInput,
     private readonly sceneModelState: SceneModelFrameState,
-    private readonly sampleCount: number,
     /** The ids of the models the app has hidden, read each frame. */
     private readonly hiddenModelIDs: () => ReadonlySet<string> = () => noModelIDs,
   ) {}
@@ -248,7 +242,6 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
 
     this.frustum.update(input.projectionView);
     const center: [number, number, number] = [0, 0, 0];
-    const grid = sampleGrid(this.sampleCount);
     this.depthBias = settings.depthBias(context.planningZoom);
     const hiddenModelIDs = this.hiddenModelIDs();
     this.cuts.update(hiddenModelIDs);
@@ -283,7 +276,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
         this.casterItems.push({ mesh, cut, tileToWorld: placement.modelMatrix, model });
         casterKeys.add(`${this.meshIdentity(cut ?? mesh)}|${worldWrap}`);
       }
-      if (this.frustum.isSphereVisible(center, radius)) this.addDrawItem(item, input.projectionView, context, grid);
+      if (this.frustum.isSphereVisible(center, radius)) this.addDrawItem(item);
     }
     state.hasDrawnModels ||= this.drawItems.length > 0;
   }
@@ -300,15 +293,10 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     return this.namedModels.ids;
   }
 
-  /** A tile in the world pass: the runs of its models in view and large enough, every triangle of a tile with no model table. */
-  private addDrawItem(item: DrawItem, projectionView: Mat4, context: FrameContext, grid: SampleGrid): void {
+  /** A tile in the world pass: every model left of it, every triangle of a tile with no model table. */
+  private addDrawItem(item: DrawItem): void {
     const { mesh } = item;
-    if (mesh.models.length === 0) {
-      item.runs = [0, Math.floor(mesh.indexCount / 3), 0];
-    } else {
-      mat4Multiply(this.composed, projectionView, item.model);
-      item.runs = visibleModelRuns(item.cut?.models ?? mesh.models, mesh.boundsMinimum, mesh.boundsMaximum, this.composed, context.drawWidth, context.drawHeight, grid);
-    }
+    item.runs = mesh.models.length === 0 ? [0, Math.floor(mesh.indexCount / 3), 0] : modelRuns(item.cut?.models ?? mesh.models);
     if (item.runs.length === 0) return;
     this.drawItems.push(item);
   }

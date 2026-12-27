@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { modelShadowRuns, type ModelTileCullModel, runTriangleCount, sampleGrid, spanHoldsSample, visibleModelRuns } from "./model-tile-culling.ts";
+import { modelRuns, modelShadowRuns, type ModelTileCullModel, runTriangleCount } from "./model-tile-culling.ts";
 import { cullModels } from "./model-tile-mesh.ts";
 
 /**
@@ -15,70 +15,21 @@ function storedToClip(): Float64Array {
 }
 
 const box = (min: [number, number, number], max: [number, number, number], firstIndex: number, indexCount: number, firstVertex = 0): ModelTileCullModel => ({ firstIndex, indexCount, firstVertex, boundsMinimum: min, boundsMaximum: max });
-const tileMin: [number, number, number] = [0, 0, 0];
-const tileMax: [number, number, number] = [4096, 4096, 100];
-
-describe("spanHoldsSample", () => {
-  it("finds the pixel centres a span holds", () => {
-    const one = sampleGrid(1);
-    expect(spanHoldsSample(0.6, 1.4, one)).toBe(false);
-    expect(spanHoldsSample(0.4, 0.6, one)).toBe(true);
-    expect(spanHoldsSample(1.5, 1.5, one)).toBe(true);
-    expect(spanHoldsSample(-0.6, -0.4, one)).toBe(true);
-  });
-
-  it("finds the samples of the 4x pattern a quarter of a pixel apart", () => {
-    const four = sampleGrid(4);
-    expect(spanHoldsSample(0.6, 0.7, four)).toBe(true);
-    expect(spanHoldsSample(0.4, 0.6, four)).toBe(false);
-    expect(spanHoldsSample(0.13, 0.36, four)).toBe(false);
-    expect(spanHoldsSample(0.1, 0.13, four)).toBe(true);
-  });
-});
-
-describe("visibleModelRuns", () => {
-  const matrix = storedToClip();
-  // 100 tile units a pixel.
-  const size = 4096 / 100;
-
-  it("keeps the models in view, merging neighbours into one run", () => {
+describe("modelRuns", () => {
+  it("draws every model, merging neighbours into one run", () => {
     const models = [box([100, 100, 0], [1000, 1000, 50], 0, 30), box([1000, 1000, 0], [2000, 2000, 50], 30, 60), box([3000, 3000, 0], [4000, 4000, 50], 90, 9)];
-    const runs = visibleModelRuns(models, tileMin, tileMax, matrix, size, size, sampleGrid(1));
+    const runs = modelRuns(models);
     expect(runs).toEqual([0, 33, 0]);
     expect(runTriangleCount(runs)).toBe(33);
   });
 
   it("keeps neighbours apart whose indices count from vertices of their own", () => {
     const models = [box([100, 100, 0], [1000, 1000, 50], 0, 30, 0), box([1000, 1000, 0], [2000, 2000, 50], 30, 60, 17)];
-    const runs = visibleModelRuns(models, tileMin, tileMax, matrix, size, size, sampleGrid(1));
-    expect(runs).toEqual([0, 10, 0, 10, 20, 17]);
-    expect(runTriangleCount(runs)).toBe(30);
+    expect(modelRuns(models)).toEqual([0, 10, 0, 10, 20, 17]);
   });
 
-  it("leaves out a model outside the view and splits the runs around it", () => {
-    // The left half of the tile left of the drawable.
-    const shifted = matrix.slice();
-    shifted[12] = -2;
-    const models = [box([100, 100, 0], [500, 500, 50], 0, 3), box([2500, 100, 0], [3000, 500, 50], 3, 3), box([3500, 100, 0], [4000, 500, 50], 6, 3)];
-    expect(visibleModelRuns(models, tileMin, tileMax, shifted, size, size, sampleGrid(1))).toEqual([1, 2, 0]);
-    const gap = [box([2500, 100, 0], [3000, 500, 50], 0, 3), box([100, 100, 0], [500, 500, 50], 3, 3), box([3500, 100, 0], [4000, 500, 50], 6, 3)];
-    expect(visibleModelRuns(gap, tileMin, tileMax, shifted, size, size, sampleGrid(1))).toEqual([0, 1, 0, 2, 1, 0]);
-  });
-
-  it("keeps a model a tenth of a pixel wide over a pixel centre and leaves out one between centres", () => {
-    // 10.45 to 10.55 pixels on both axes: the centre at 10.5 is inside.
-    expect(visibleModelRuns([box([1045, 1045, 0], [1055, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(1))).toEqual([0, 1, 0]);
-    // 10.6 to 10.9 pixels across: no centre within the margin, whatever its height on the screen.
-    expect(visibleModelRuns([box([1060, 1045, 0], [1090, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(1))).toEqual([]);
-    // The same model on a 4x drawable covers the sample at 10.625.
-    expect(visibleModelRuns([box([1060, 1045, 0], [1090, 1055, 1], 0, 3)], tileMin, tileMax, matrix, size, size, sampleGrid(4))).toEqual([0, 1, 0]);
-  });
-
-  it("keeps a model reaching behind the eye", () => {
-    // w goes negative toward the top of the box.
-    const behind = matrix.slice();
-    behind[11] = -2;
-    expect(visibleModelRuns([box([100, 100, 0], [4000, 4000, 100], 0, 3)], tileMin, tileMax, behind, size, size, sampleGrid(1))).toEqual([0, 1, 0]);
+  it("splits the runs around the models left out of what it is given", () => {
+    expect(modelRuns([box([100, 100, 0], [500, 500, 50], 0, 3), box([3500, 100, 0], [4000, 500, 50], 6, 3)])).toEqual([0, 1, 0, 2, 1, 0]);
   });
 });
 

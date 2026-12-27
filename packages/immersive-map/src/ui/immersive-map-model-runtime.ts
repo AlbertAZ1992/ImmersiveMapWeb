@@ -121,7 +121,6 @@ export class ImmersiveMapModelRuntime {
       },
       options.modelTileFrame,
       this.state,
-      options.pipeline.sampleCount,
       ...(hiddenModels === undefined ? [] : [() => hiddenModels.modelIDs]),
     );
   }

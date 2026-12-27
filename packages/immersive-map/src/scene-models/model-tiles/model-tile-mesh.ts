@@ -64,7 +64,7 @@ export class ModelTileMesh implements VersionedTileContents {
   readonly boundsMaximum: readonly [number, number, number];
   /**
    * The tile's models, each a range of whole triangles of the index buffer
-   * with its box (`visibleModelRuns`), or none when the table does not cut
+   * with its box (`modelRuns`), or none when the table does not cut
    * the index buffer into whole triangles: the tile then draws whole.
    */
   readonly models: readonly ModelTileModel[];

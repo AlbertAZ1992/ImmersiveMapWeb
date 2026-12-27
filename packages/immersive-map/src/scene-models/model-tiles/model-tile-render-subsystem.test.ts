@@ -98,7 +98,6 @@ function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { tiles?: re
       standingBuildings: [],
     }),
     state,
-    1,
     () => hidden.modelIDs,
   );
   const context = { planningZoom: 14, drawWidth: 800, drawHeight: 800, drawParameters: new DrawParameters(device, "test") } as unknown as FrameContext;
@@ -205,7 +204,6 @@ describe("the models that stand in for no building", () => {
     const signature = scene.subsystem.shadowCasterSignature;
     scene.projectionView[12] = 12;
     await scene.frame(4);
-    expect(scene.counts("sceneModels")).toEqual([]);
     expect(scene.counts("shadowCasters")).toEqual([["caster", 0, 15]]);
     expect(scene.subsystem.shadowCasterSignature).toBe(signature);
   });
