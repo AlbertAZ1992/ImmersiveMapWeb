@@ -12,12 +12,26 @@ const WORKER_WASM_URL = new URL("../wasm/worker_wasm/worker_wasm_bg.wasm", impor
 
 let cachedModule: Promise<WebAssembly.Module | undefined> | undefined;
 
+function resolveHttpUrl(url: URL | string): URL | undefined {
+  const raw = typeof url === "string" ? url : typeof url.href === "string" ? url.href : String(url);
+  try {
+    const resolved =
+      typeof globalThis.location?.href === "string"
+        ? new URL(raw, globalThis.location.href)
+        : new URL(raw);
+    return resolved.protocol === "http:" || resolved.protocol === "https:" ? resolved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function compileWorkerWasm(
-  url: URL = WORKER_WASM_URL,
+  url: URL | string = WORKER_WASM_URL,
   fetcher: typeof fetch = fetch,
 ): Promise<WebAssembly.Module> {
-  const response = await fetcher(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status} loading ${url.pathname}`);
+  const resolved = resolveHttpUrl(url) ?? (typeof url === "string" ? new URL(url) : url);
+  const response = await fetcher(resolved);
+  if (!response.ok) throw new Error(`HTTP ${response.status} loading ${resolved.pathname}`);
   const contentType = response.headers.get("content-type") ?? "";
   if (typeof WebAssembly.compileStreaming === "function" && contentType.includes("application/wasm")) {
     return WebAssembly.compileStreaming(response);
@@ -34,15 +48,16 @@ export async function compileWorkerWasm(
  * letting each worker fall back to loading by URL and allowing later retries.
  */
 export function sharedWorkerWasmModule(
-  url: URL = WORKER_WASM_URL,
+  url: URL | string = WORKER_WASM_URL,
   fetcher?: typeof fetch,
 ): Promise<WebAssembly.Module | undefined> | undefined {
   if (typeof WebAssembly === "undefined" || typeof WebAssembly.compile !== "function") return undefined;
-  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  const resolved = resolveHttpUrl(url);
+  if (resolved === undefined) return undefined;
   const runFetch = fetcher ?? (typeof fetch === "function" ? fetch : undefined);
   if (runFetch === undefined) return undefined;
   if (cachedModule !== undefined) return cachedModule;
-  const pending = compileWorkerWasm(url, runFetch).catch(() => {
+  const pending = compileWorkerWasm(resolved, runFetch).catch(() => {
     if (cachedModule === pending) cachedModule = undefined;
     return undefined;
   });

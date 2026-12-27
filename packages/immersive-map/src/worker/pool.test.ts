@@ -200,4 +200,20 @@ describe("WorkerTilePipeline", () => {
     expect(mod).toBeInstanceOf(WebAssembly.Module);
     expect(attempts).toBe(2);
   });
+
+  test("sharedWorkerWasmModule resolves relative bundler URL wrappers against location.href", async () => {
+    const emptyWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    vi.stubGlobal("location", { href: "https://everycitymap.com/studio/shanghai" });
+    // Simulates Turbopack's RelativeURL wrapper which has no `.protocol` property.
+    const relativeWrapper = { toString: () => "/_next/static/media/worker_wasm_bg.wasm" } as unknown as URL;
+    const requested: string[] = [];
+    const fetcher = (async (input: RequestInfo | URL) => {
+      requested.push(String(input));
+      return new Response(emptyWasm, { status: 200, headers: { "content-type": "application/octet-stream" } });
+    }) as typeof fetch;
+
+    const mod = await sharedWorkerWasmModule(relativeWrapper, fetcher);
+    expect(mod).toBeInstanceOf(WebAssembly.Module);
+    expect(requested).toEqual(["https://everycitymap.com/_next/static/media/worker_wasm_bg.wasm"]);
+  });
 });
