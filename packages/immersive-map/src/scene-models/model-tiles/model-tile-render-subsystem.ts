@@ -27,10 +27,12 @@
  *
  * Updates after the scene models' subsystem, which starts the frame's
  * model state over, and after the buildings', whose height the models
- * coming in over them take. Once a tile stands, its models cast from the
- * same geometry, using only the positions. A model with a separate shadow
- * mesh in the tile casts by that mesh alone. The map keeps its slices while
- * the casters stay the same (`shadowCasterSignature`).
+ * coming in over them take. Once a tile stands, the models of it that stand
+ * in for no building cast by the shadow meshes the tile carries for them.
+ * The others cast nothing: their buildings cast for them
+ * (`BuildingExtrusionSubsystem`), and not the ones of a model the app has
+ * hidden (`SceneModelFrameState.hiddenDrawnModelIDs`). The map keeps its
+ * slices while the casters stay the same (`shadowCasterSignature`).
  *
  * Not in Swift, for the GPU budget (a tile of the Kremlin is over a million
  * triangles): the world pass draws only the
@@ -68,8 +70,8 @@ import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "../../shadows/shadow-frame-state.ts";
 import { type ModelTileCoverage, modelTilePlacement, wantedModelTiles } from "./model-tile-placement.ts";
-import { modelCasterRuns, runStride, runTriangleCount, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
-import type { ModelTileTriangleCuller, ShadowCullJob, TriangleCullJob } from "./model-tile-triangle-culler.ts";
+import { modelShadowRuns, runStride, runTriangleCount, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
+import type { ModelTileTriangleCuller, TriangleCullJob } from "./model-tile-triangle-culler.ts";
 import { planStoredTiles } from "./stored-tile-plan.ts";
 
 /** What the model tiles read of the frame being drawn. */
@@ -134,8 +136,11 @@ interface CasterItem {
   readonly model: Mat4;
 }
 
-interface CasterDraw extends ShadowCullJob {
-  readonly shadows: readonly number[];
+/** A tile's shadow meshes in the window being rendered: their runs under the draw's record. */
+interface CasterDraw {
+  readonly shadow: NonNullable<ModelTileMesh["shadow"]>;
+  readonly runs: readonly number[];
+  readonly record: number;
 }
 
 export class ModelTileRenderSubsystem implements RenderSubsystem {
@@ -261,6 +266,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     this.cuts.update(hiddenModelIDs);
     // Drawn, in view or not: their buildings go.
     state.drawnModelIDs = this.modelIDs(drawn.flatMap((tile) => meshesByTile.get(tileKey(tile.tile)) ?? []));
+    state.hiddenDrawnModelIDs = hiddenModelIDs.size === 0 ? noModelIDs : new Set([...hiddenModelIDs].filter((id) => state.drawnModelIDs.has(id)));
     for (const placeIn of drawn) {
       const mesh = meshesByTile.get(tileKey(placeIn.tile));
       if (mesh === undefined) continue;
@@ -282,8 +288,10 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
       const cut = this.cuts.cut(mesh);
       if (cut?.models.length === 0) continue;
       const item: DrawItem = { mesh, model, isRising, cut, runs: [], drawsCulled: false, triangleCount: 0 };
-      // A standing tile's models cast, in the camera's view or not: a shadow falls where its model is not.
-      if (!isRising && mesh.indexCount > 0) {
+      // A standing tile's shadow meshes cast, in the camera's view or not: a
+      // shadow falls where its model is not. The models without one stand in
+      // for buildings, which cast for them (`BuildingExtrusionSubsystem`).
+      if (!isRising && mesh.shadow !== undefined && (cut?.models ?? mesh.models).some((m) => m.shadow !== undefined)) {
         this.casterItems.push({ mesh, cut, tileToWorld: placement.modelMatrix, model });
         casterKeys.add(`${this.meshIdentity(cut ?? mesh)}|${worldWrap}`);
       }
@@ -372,7 +380,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
    * in it already (a change of them clears the slice), and a pass that
    * draws a region again draws them over it.
    */
-  prepareShadowGPU(layer: RenderLayer, context: FrameContext, encoder: GPUCommandEncoder, timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites }): void {
+  prepareShadowGPU(layer: RenderLayer, context: FrameContext): void {
     this.casterDraws.length = 0;
     if (this.casterItems.length === 0) return;
     const slot = ShadowCascadeAtlas.slotOfCasterLayer(layer);
@@ -384,38 +392,23 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     if (plan?.added !== undefined && plan.region === undefined) return;
     const culling = plan?.region?.cullingProjectionView ?? lightProjectionView;
     for (const { mesh, cut, tileToWorld, model } of this.casterItems) {
-      if (mesh.isDestroyed) continue;
-      const { geometry, shadows: ranges } = modelCasterRuns(cut?.models ?? mesh.models, mat4Multiply(this.composed, culling, tileToWorld), tileToWorld, plan?.hole);
-      // A model without a shadow mesh stands in for a building, which casts
-      // for it by its far faces (`BuildingExtrusionSubsystem.drawCasters`).
-      geometry.length = 0;
-      if (geometry.length === 0 && ranges.length === 0) continue;
+      if (mesh.isDestroyed || mesh.shadow === undefined) continue;
+      const runs = modelShadowRuns(cut?.models ?? mesh.models, mat4Multiply(this.composed, culling, tileToWorld), tileToWorld, plan?.hole);
+      if (runs.length === 0) continue;
       const matrix = mat4Multiply(new Float64Array(16), lightProjectionView, model);
-      this.casterDraws.push({ mesh, runs: geometry, triangleCount: runTriangleCount(geometry), shadows: ranges, model: matrix, record: this.writeRecord(context, matrix, 0), resolution: shadows.mapResolution });
+      this.casterDraws.push({ shadow: mesh.shadow, runs, record: this.writeRecord(context, matrix, 0) });
     }
-    this.culler?.encodeCasters(encoder, this.casterDraws, timestamps);
   }
 
   private drawCasters(pass: GPURenderPassEncoder, context: FrameContext): void {
     if (this.casterDraws.length === 0) return;
-    const pipelines = this.pipelines.pipelines;
-    let pipeline: GPURenderPipeline | undefined;
+    pass.setPipeline(this.pipelines.pipelines.modelTileCaster);
     pass.setBindGroup(0, this.pipelines.emptyGroup);
     pass.setBindGroup(1, context.drawParameters.bindGroup(this.pipelines.standingDrawLayout));
-    const draw = (next: GPURenderPipeline, vertices: GPUBuffer, indices: GPUBuffer, format: GPUIndexFormat, runs: readonly number[], record: number, culled?: ShadowCullJob["culled"]) => {
-      if (next !== pipeline) pass.setPipeline((pipeline = next));
-      pass.setVertexBuffer(0, vertices);
-      if (culled) {
-        pass.setIndexBuffer(culled.indices, "uint32");
-        pass.drawIndexedIndirect(culled.args, 0);
-        return;
-      }
-      pass.setIndexBuffer(indices, format);
+    for (const { shadow, runs, record } of this.casterDraws) {
+      pass.setVertexBuffer(0, shadow.vertexBuffer);
+      pass.setIndexBuffer(shadow.indexBuffer, "uint32");
       for (let i = 0; i < runs.length; i += runStride) pass.drawIndexed(runs[i + 1]! * 3, 1, runs[i]! * 3, runs[i + 2]!, record);
-    };
-    for (const { mesh, runs, shadows, record, culled } of this.casterDraws) {
-      if (runs.length) draw(mesh.isCompact ? pipelines.compactModelTileCaster : pipelines.texturedModelTileCaster, mesh.vertexBuffer, mesh.indexBuffer, mesh.indexFormat, runs, record, culled);
-      if (shadows.length && mesh.shadow) draw(pipelines.modelTileCaster, mesh.shadow.vertexBuffer, mesh.shadow.indexBuffer, "uint32", shadows, record);
     }
   }
 

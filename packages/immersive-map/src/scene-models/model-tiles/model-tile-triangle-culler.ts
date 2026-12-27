@@ -15,15 +15,13 @@
  * The draw's record goes as the indirect draw's first instance, which
  * needs `indirect-first-instance`, and the kept triangles are ranked by
  * subgroup ballots, which need `subgroups`: without both the tiles draw
- * their runs. A shadow window can reuse the pack's scratch for a large
- * tile's indices. Only the light sees which triangles cast a shadow.
+ * their runs.
  */
 
 import cullSource from "../shaders/model-tile-cull.wgsl?raw";
 import type { Mat4 } from "../../math/matrix.ts";
-import { runStride, type SampleGrid, sampleGrid, sampleMarginPixels } from "./model-tile-culling.ts";
+import { runStride, type SampleGrid, sampleMarginPixels } from "./model-tile-culling.ts";
 import type { ModelTileMesh } from "./model-tile-mesh.ts";
-import { shadowCullSource } from "./model-tile-shadow-cull.ts";
 
 /** Triangles a workgroup of the cull and the pack takes (`workgroupSize` in the shader). */
 const chunkTriangles = 256;
@@ -31,10 +29,7 @@ const maximumWorkgroupsPerDimension = 65_535;
 /** Bytes of `CullParameters` in the shader. */
 const parameterBytes = 112;
 
-/** Small tiles are cheaper to draw directly than dispatch a compute pass for. */
-const minimumCasterTriangles = 65_536;
-const shadowGrid = sampleGrid(1);
-type CullPipeline = "cull" | "cullCompact" | "scan" | "pack" | "shadow" | "shadowCompact";
+type CullPipeline = "cull" | "cullCompact" | "scan" | "pack";
 
 /** What a tile's culling keeps between frames: its parameters, its runs, its indirect draw and the group binding them. */
 interface MeshCulling {
@@ -63,21 +58,12 @@ export interface TriangleCullJob {
   readonly record: number;
 }
 
-/** A light's orthographic matrix already includes the model. The two
- * windows can draw different runs, independent of the camera's culling. */
-export interface ShadowCullJob extends Pick<TriangleCullJob, "mesh" | "model" | "runs" | "triangleCount" | "record"> {
-  readonly resolution: number;
-  culled?: { indices: GPUBuffer; args: GPUBuffer };
-}
-
 export class ModelTileTriangleCuller {
   private shader: { readonly module: GPUShaderModule; readonly layout: GPUPipelineLayout } | undefined;
   /** Built as they are first used. The cull reads the two kinds of tile by a pipeline each. */
   private readonly pipelines = new Map<CullPipeline, GPUComputePipeline>();
   private readonly layout: GPUBindGroupLayout;
   private readonly meshes = new Map<ModelTileMesh, MeshCulling>();
-  private readonly casterInputs: MeshCulling[] = [];
-  private casterInputCount = 0;
   /** Shared by the jobs, which run one after another: a workgroup's kept triangles, its count and its offset. */
   private scratch: { triangles: GPUBuffer; counts: GPUBuffer; offsets: GPUBuffer; triangleCapacity: number; generation: number } | undefined;
   private readonly staging = new ArrayBuffer(parameterBytes);
@@ -121,7 +107,6 @@ export class ModelTileTriangleCuller {
     timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites },
   ): void {
     this.forgetDestroyed();
-    this.casterInputCount = 0;
     if (jobs.length === 0) return;
     const { device } = this;
     const maximum = Math.max(...jobs.map((job) => job.triangleCount));
@@ -148,50 +133,6 @@ export class ModelTileTriangleCuller {
       pass.dispatchWorkgroups(1);
       pass.setPipeline(this.pipeline("pack"));
       pass.dispatchWorkgroups(columns, rows);
-    }
-    pass?.end();
-  }
-
-  /**
-   * Once packTriangles has run, each shadow window in turn can write its
-   * index lists to the camera's scratch. Never grow it for a shadow. Small
-   * jobs and those that would not fit draw the original runs. Only the job
-   * inputs must be distinct across windows: queue writes precede all passes.
-   */
-  encodeCasters(
-    encoder: GPUCommandEncoder,
-    jobs: readonly ShadowCullJob[],
-    timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites },
-  ): void {
-    const { device, scratch } = this;
-    if (!scratch) return;
-    let pass: GPUComputePassEncoder | undefined;
-    let firstIndex = 0;
-    for (const job of jobs) {
-      if (job.triangleCount < minimumCasterTriangles || firstIndex + job.triangleCount * 3 > scratch.triangleCapacity * 3) continue;
-      pass ??= encoder.beginComputePass({ label: "model tile shadow cull", ...timestamps("modelTileShadowCull") });
-      const i = this.casterInputCount++;
-      const bytes = job.runs.length / runStride * 16;
-      let input = this.casterInputs[i];
-      if (input === undefined || input.runs.size < bytes) {
-        if (input) this.release(input);
-        input = this.casterInputs[i] = this.makeInput(bytes);
-      }
-      const [columns, rows] = this.writeJob(input, job, job.resolution, job.resolution, shadowGrid, 0);
-      device.queue.writeBuffer(input.drawArguments, 0, new Uint32Array([0, 1, firstIndex, 0, job.record]));
-      const pipeline = this.pipeline(job.mesh.isCompact ? "shadowCompact" : "shadow");
-      pass.setPipeline(pipeline);
-      const buffers = [input.parameters, job.mesh.vertexBuffer, job.mesh.indexBuffer, input.runs, scratch.triangles];
-      pass.setBindGroup(0, device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-          ...buffers.map((buffer, index) => ({ binding: index + 1, resource: { buffer } })),
-          { binding: 10, resource: { buffer: input.drawArguments } },
-        ],
-      }));
-      pass.dispatchWorkgroups(columns, rows);
-      job.culled = { indices: scratch.triangles, args: input.drawArguments };
-      firstIndex += job.triangleCount * 3;
     }
     pass?.end();
   }
@@ -226,8 +167,6 @@ export class ModelTileTriangleCuller {
 
   destroy(): void {
     for (const culling of this.meshes.values()) this.release(culling);
-    for (const input of this.casterInputs) this.release(input);
-    this.casterInputs.length = 0;
     this.meshes.clear();
     if (this.scratch !== undefined) {
       this.scratch.triangles.destroy();
@@ -315,17 +254,16 @@ export class ModelTileTriangleCuller {
     if (pipeline === undefined) {
       const { device } = this;
       this.shader ??= {
-        module: device.createShaderModule({ label: "model tile cull", code: `enable subgroups;\n${cullSource}\n${shadowCullSource}` }),
+        module: device.createShaderModule({ label: "model tile cull", code: `enable subgroups;\n${cullSource}` }),
         layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
       };
       const { module, layout } = this.shader;
-      const shadow = kind === "shadow" || kind === "shadowCompact";
-      const compact = kind === "cullCompact" || kind === "shadowCompact";
+      const compact = kind === "cullCompact";
       let compute: GPUProgrammableStage;
       if (kind === "scan") compute = { module, entryPoint: "scanCounts" };
       else if (kind === "pack") compute = { module, entryPoint: "packTriangles" };
-      else compute = { module, entryPoint: shadow ? "cullCasters" : "cullTriangles", constants: { kCompactTile: compact ? 1 : 0 } };
-      pipeline = device.createComputePipeline({ label: `model tile ${kind}`, layout: shadow ? "auto" : layout, compute });
+      else compute = { module, entryPoint: "cullTriangles", constants: { kCompactTile: compact ? 1 : 0 } };
+      pipeline = device.createComputePipeline({ label: `model tile ${kind}`, layout, compute });
       this.pipelines.set(kind, pipeline);
     }
     return pipeline;

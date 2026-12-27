@@ -149,15 +149,17 @@ export function visibleModelRuns(
 }
 
 /**
- * Shadow casters are culled against the light's orthographic window, including
+ * The shadow meshes of the models that cast in a window of the light, as
+ * runs. Casters are culled against the light's orthographic window, including
  * on a partial redraw. A model outside the eye's view may shadow a neighbour.
  * Depth is clamped by modelTileShadowVertex, so only x and y can reject a box.
- * Each model contributes to exactly one of the two index buffers.
+ * A model without a shadow mesh stands in for a building, which casts for it
+ * (`BuildingExtrusionSubsystem`), so it casts nothing here.
  */
-export function modelCasterRuns(models: readonly ModelTileCullModel[], tileToClip: Mat4, tileToWorld: Mat4, hole?: ShadowCasterHole): { geometry: number[]; shadows: number[] } {
-  const geometry: number[] = [];
+export function modelShadowRuns(models: readonly ModelTileCullModel[], tileToClip: Mat4, tileToWorld: Mat4, hole?: ShadowCasterHole): number[] {
   const shadows: number[] = [];
   for (const model of models) {
+    if (!model.shadow) continue;
     const lo = model.boundsMinimum;
     const hi = model.boundsMaximum;
     const x = (hi[0] + lo[0]) * 0.5;
@@ -175,10 +177,9 @@ export function modelCasterRuns(models: readonly ModelTileCullModel[], tileToCli
       if (dx * dx + dy * dy <= hole.radius * hole.radius) continue;
     }
     if (outsideWindow(tileToClip, 0, x, y, z, rx, ry, rz) || outsideWindow(tileToClip, 1, x, y, z, rx, ry, rz)) continue;
-    if (model.shadow) appendRun(shadows, model.shadow);
-    else if (model.indexCount >= 3) appendRun(geometry, model);
+    appendRun(shadows, model.shadow);
   }
-  return { geometry, shadows };
+  return shadows;
 }
 
 /** Support of the box along one row of the light matrix, with room for float32 rounding. */

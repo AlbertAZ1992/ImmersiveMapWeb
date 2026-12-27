@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { modelCasterRuns, type ModelTileCullModel, runTriangleCount, sampleGrid, spanHoldsSample, visibleModelRuns } from "./model-tile-culling.ts";
+import { modelShadowRuns, type ModelTileCullModel, runTriangleCount, sampleGrid, spanHoldsSample, visibleModelRuns } from "./model-tile-culling.ts";
 import { cullModels } from "./model-tile-mesh.ts";
 import { cullKey, keysEqual } from "./model-tile-triangle-culler.ts";
 
@@ -83,28 +83,34 @@ describe("visibleModelRuns", () => {
   });
 });
 
-describe("modelCasterRuns", () => {
+/** A model that casts by a shadow mesh of its own, the mesh's range the model's. */
+const caster = (...of: Parameters<typeof box>): ModelTileCullModel => {
+  const model = box(...of);
+  return { ...model, shadow: { firstIndex: model.firstIndex, indexCount: model.indexCount, firstVertex: model.firstVertex } };
+};
+
+describe("modelShadowRuns", () => {
   it("clips to the light in x and y alone, including the height of a leaning projection", () => {
     const light = storedToClip();
     const models = [
-      box([0.1, 0.1, -12], [0.3, 0.3, -10], 0, 6),
-      box([1.1, 0.1, 0], [1.3, 0.2, 1], 6, 9),
-      box([0.1, -0.2, 0], [0.3, -0.1, 1], 15, 3),
-      box([0.2, 0.3, 30], [0.4, 0.4, 40], 18, 6, 10),
+      caster([0.1, 0.1, -12], [0.3, 0.3, -10], 0, 6),
+      caster([1.1, 0.1, 0], [1.3, 0.2, 1], 6, 9),
+      caster([0.1, -0.2, 0], [0.3, -0.1, 1], 15, 3),
+      caster([0.2, 0.3, 30], [0.4, 0.4, 40], 18, 6, 10),
     ];
-    expect(modelCasterRuns(models, light, light).geometry).toEqual([0, 2, 0, 6, 2, 10]);
+    expect(modelShadowRuns(models, light, light)).toEqual([0, 2, 0, 6, 2, 10]);
     light[8] = -0.25;
-    expect(modelCasterRuns(models, light, light).geometry).toEqual([2, 3, 0]);
+    expect(modelShadowRuns(models, light, light)).toEqual([2, 3, 0]);
   });
 
   it("skips only boxes wholly inside the far window's hole in world space", () => {
     const matrix = storedToClip();
     const models = [
-      box([0.45, 0.45, 0], [0.55, 0.55, 1], 0, 3),
-      box([0.5, 0.5, 0], [0.58, 0.58, 1], 3, 6),
-      box([0.45, 0.45, 0], [0.55, 0.55, 2], 9, 3, 10),
+      caster([0.45, 0.45, 0], [0.55, 0.55, 1], 0, 3),
+      caster([0.5, 0.5, 0], [0.58, 0.58, 1], 3, 6),
+      caster([0.45, 0.45, 0], [0.55, 0.55, 2], 9, 3, 10),
     ];
-    expect(modelCasterRuns(models, matrix, matrix, { x: 0, y: 0, radius: 0.2, maxCasterHeight: 1 }).geometry).toEqual([1, 2, 0, 3, 1, 10]);
+    expect(modelShadowRuns(models, matrix, matrix, { x: 0, y: 0, radius: 0.2, maxCasterHeight: 1 })).toEqual([1, 2, 0, 3, 1, 10]);
   });
 });
 
@@ -120,14 +126,14 @@ describe("cullModels", () => {
     expect(cullModels({ indexCount: 9, models: [model(0, 12)] })).toEqual([]);
   });
 
-  it("casts each piece once, falling back to its own triangles for a missing or invalid shadow range", () => {
+  it("casts a piece by its shadow range, and one with a missing or invalid range not at all", () => {
     const pieces = [
       { ...model(0, 6), firstShadowIndex: 0, shadowIndexCount: 3 },
       { ...model(6, 3), id: "way/0", firstVertex: 5 },
       { ...model(9, 6), firstShadowIndex: 3, shadowIndexCount: 6, firstVertex: 9 },
     ];
     const models = cullModels({ indexCount: 15, models: pieces }, 3);
-    expect(modelCasterRuns(models, storedToClip(), storedToClip())).toEqual({ geometry: [2, 1, 5, 3, 2, 9], shadows: [0, 1, 0] });
+    expect(modelShadowRuns(models, storedToClip(), storedToClip())).toEqual([0, 1, 0]);
   });
 });
 

@@ -107,42 +107,6 @@ test("the model tiles draw on the ground of their own zoom", async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
-test("the Kremlin casts the same shadows with and without GPU triangle culling", async ({ page }) => {
-  const errors = collectErrors(page);
-  await page.goto(`/?archive=${ARCHIVE}&modelArchive=${MODELS}&lon=37.6175&lat=55.752&zoom=14.9&bearing=30&pitch=56&globe=0&hud=0`);
-  await page.waitForFunction(() => (window as any).map?.setSettings !== undefined);
-  await page.evaluate(() => (window as any).map.setSettings((s: any) => s.labels({ isEnabled: false })));
-  await settledModelFrame(page, 0);
-  // Refit both windows from the same settled view for each draw. Counting
-  // the indirect draws keeps two identical fallbacks from passing the test.
-  const supported = await page.evaluate(() => {
-    const map = (window as any).map;
-    const { shadows, models } = map.renderer;
-    const culler = models.modelTiles.culler;
-    if (!culler) return false;
-    const encode = culler.encodeCasters.bind(culler);
-    (window as any).culledWindows = 0;
-    culler.encodeCasters = (encoder: unknown, jobs: any[], timestamps: unknown) => {
-      encode(encoder, jobs, timestamps);
-      if (jobs.some((job) => job.culled)) (window as any).culledWindows++;
-    };
-    shadows.reset();
-    map.requestFrame();
-    return true;
-  });
-  test.skip(!supported, "needs subgroups and indirect-first-instance");
-  const culled = await picture(page);
-  expect(await page.evaluate(() => (window as any).culledWindows)).toBeGreaterThan(0);
-  await page.evaluate(() => {
-    const map = (window as any).map;
-    map.renderer.models.modelTiles.culler.encodeCasters = () => {};
-    map.renderer.shadows.reset();
-    map.requestFrame();
-  });
-  expect((await picture(page)).equals(culled)).toBe(true);
-  expect(errors).toEqual([]);
-});
-
 test("the app's models draw on the globe and through its unroll with no error", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto(`/?archive=${ARCHIVE}&lon=37.6175&lat=55.752&zoom=6.5&models=1&hud=0`);

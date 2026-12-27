@@ -13,10 +13,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFile
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runnerImport } from "vite";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "packages/immersive-map/src");
-const { module: { shadowCullSource } } = await runnerImport(join(root, "scene-models/model-tiles/model-tile-shadow-cull.ts"), { configFile: false });
 // The naga CLI: the one NAGA names, else cargo's, else the one on PATH.
 const cargoNaga = join(process.env.HOME ?? "", ".cargo/bin/naga");
 const naga = process.env.NAGA || (existsSync(cargoNaga) ? cargoNaga : "naga");
@@ -38,8 +36,7 @@ function walk(dir) {
 let failed = 0;
 for (const file of walk(root)) {
   const raw = readFileSync(file, "utf8");
-  let source = raw;
-  if (file === join(root, "scene-models/shaders/model-tile-cull.wgsl")) source += shadowCullSource;
+  const source = raw;
   const requires = /^\/\/ requires: (.+)$/m.exec(source)?.[1]?.trim().split(/\s+/) ?? [];
   // A file other shaders include is checked with its includer.
   if (/^\/\/ library$/m.test(source)) continue;

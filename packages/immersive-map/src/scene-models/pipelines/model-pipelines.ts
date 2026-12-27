@@ -138,8 +138,6 @@ type Built = {
   sceneModelCaster: GPURenderPipeline;
   /** Depth only, from a dedicated shadow mesh or the tile's original vertices. */
   modelTileCaster: GPURenderPipeline;
-  texturedModelTileCaster: GPURenderPipeline;
-  compactModelTileCaster: GPURenderPipeline;
 };
 
 export class ModelPipelines {
@@ -269,15 +267,15 @@ export class ModelPipelines {
       depthStencil: surfaceMask(depthStencilFormat),
       multisample,
     });
-    // All three vertex layouts start with the same three normalized shorts.
-    // Only the stride changes. The shadow pass reads no materials or textures.
-    const tileCaster = (arrayStride: number): GPURenderPipelineDescriptor => ({
-      label: `model tile caster (${arrayStride} bytes)`,
+    // A shadow mesh is positions alone, eight bytes a vertex. Only the models
+    // that stand in for no building have one: a building casts for the others.
+    const tileCaster: GPURenderPipelineDescriptor = {
+      label: "model tile caster",
       layout: tileCasterLayout,
-      vertex: { module: tileModule, entryPoint: "modelTileShadowVertex", buffers: [{ arrayStride, attributes: [{ shaderLocation: 0, offset: 0, format: "unorm16x4" }] }] },
+      vertex: { module: tileModule, entryPoint: "modelTileShadowVertex", buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "unorm16x4" }] }] },
       primitive: both,
       depthStencil: casterDepth,
-    });
+    };
     const sceneModel = (label: string, clips: boolean, depthStencil: GPUDepthStencilState): GPURenderPipelineDescriptor => ({
       label,
       layout: sceneLayout,
@@ -313,9 +311,7 @@ export class ModelPipelines {
         primitive: both,
         depthStencil: casterDepth,
       },
-      modelTileCaster: tileCaster(8),
-      texturedModelTileCaster: tileCaster(MODEL_TILE_VERTEX_STRIDE),
-      compactModelTileCaster: tileCaster(COMPACT_MODEL_TILE_VERTEX_STRIDE),
+      modelTileCaster: tileCaster,
     };
   }
 }

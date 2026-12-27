@@ -116,7 +116,7 @@ describe("BuildingExtrusionSubsystem", () => {
     [13, tile13],
     [14, tile14],
     [15.5, tile15],
-  ] as const)("at zoom %d a building leaves the world and both shadow windows in the same frame as its replacement", (zoom, tile) => {
+  ] as const)("at zoom %d a building leaves the world in the same frame as its replacement, and casts for it by its far faces", (zoom, tile) => {
     const scene = makeScene([tile]);
     scene.update(lookingAt(tile), zoom, 0);
     const whole = scene.draw();
@@ -135,10 +135,24 @@ describe("BuildingExtrusionSubsystem", () => {
     expect(without[0]!.indexCount).toBeLessThan(whole[0]!.indexCount);
     for (const layer of ["shadowCasters", "farShadowCasters"] as const) {
       const shadows = scene.draw(layer);
-      expect(shadows).toHaveLength(1);
+      // The buildings that cast whole, then every building of the tile by its far faces.
+      expect(shadows).toHaveLength(2);
       expect(shadows[0]!.indexBuffer).toBe(without[0]!.indexBuffer);
       expect(shadows[0]!.indexCount).toBe(without[0]!.indexCount);
+      expect(shadows[1]!.indexBuffer).toBe(whole[0]!.indexBuffer);
+      expect(shadows[1]!.indexCount).toBe(whole[0]!.indexCount);
+      expect(shadows[1]!.pipeline).not.toBe(shadows[0]!.pipeline);
     }
+    expect(scene.subsystem.casters[0]!.resident).toBe(replaced);
+
+    // A model the app has hidden: its building casts nothing.
+    scene.models.hiddenDrawnModelIDs = new Set(["tower"]);
+    const hiddenCaster = scene.subsystem.casters[0]!.resident;
+    expect(hiddenCaster, "the shadow map is drawn again").not.toBe(replaced);
+    const hidden = scene.draw("shadowCasters");
+    expect(hidden).toHaveLength(2);
+    expect(hidden[1]!.indexCount).toBe(without[0]!.indexCount);
+    scene.models.hiddenDrawnModelIDs = new Set();
     expect(scene.subsystem.casters[0]!.resident).toBe(replaced);
 
     scene.update(lookingAt(tile), zoom, 2);

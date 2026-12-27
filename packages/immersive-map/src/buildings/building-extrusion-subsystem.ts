@@ -15,9 +15,12 @@
  * buildings draws none.
  *
  * The buildings a drawn model stands in for
- * (`SceneModelFrameState.drawnModelIDs`) are left out of both the world
- * and shadow passes of the same frame. Otherwise a hidden box may reach
- * through the model's sloping walls and shadow them. The tile still draws in one
+ * (`SceneModelFrameState.drawnModelIDs`) are left out of the world pass of
+ * the same frame, and cast for the models by their faces turned away from
+ * the light alone: the shadow map then holds the far side of such a
+ * building, its model stands before it and is not in its shadow, and the
+ * ground and the neighbours behind are. The ones of a model the app has
+ * hidden (`hiddenDrawnModelIDs`) cast nothing. The tile still draws in one
  * call a run, from a working index buffer without them
  * (`HiddenBuildingIndexBuffers`, filled by a compute pass in `prepareGPU`).
  * Until its model draws a building stands as any other, so there is never a
@@ -76,8 +79,6 @@ import type { BuildingTile } from "./building-tile.ts";
 import { buildingTileZooms } from "./building-tile-zooms.ts";
 import { HiddenBuildingIndexBuffers, type HiddenBuildingIndices } from "./hidden-building-index-buffers.ts";
 
-/** A tile's own indices, every building of it. */
-const whole: HiddenBuildingIndices = { kind: "whole" };
 /** The caster identity of a tile drawing nothing: every building of it is hidden. */
 const hiddenWhole = {};
 
@@ -128,8 +129,12 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
   private tiles = 0;
   private pending = 0;
   private readonly copier: BuildingIndexCopier;
-  /** The same cut in the world and in both windows of the shadow map. */
+  /** The indices without the buildings of the drawn models: the world pass, and the casters that cast by both faces. */
   private readonly hidden: HiddenBuildingIndexBuffers<BuildingTile>;
+  /** The indices without the buildings of the models the app has hidden alone: what casts by its far faces. */
+  private readonly casterHidden: HiddenBuildingIndexBuffers<BuildingTile>;
+  /** One caster identity for each pair of the two buffers' answers. */
+  private readonly casterIdentities = new WeakMap<object, WeakMap<object, object>>();
   private readonly reliefLifts = new BuildingReliefLifts<BuildingTile>();
   /** Each tile's lifts on the GPU, by the lifts they were made from. */
   private liftGroups = new Map<BuildingLifts, { buffer: GPUBuffer; group: GPUBindGroup }>();
@@ -157,9 +162,12 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
     private readonly models: SceneModelFrameState,
   ) {
     this.copier = new BuildingIndexCopier(device);
-    this.hidden = new HiddenBuildingIndexBuffers<BuildingTile>(({ buffer, geometry }, layout) =>
-      this.copier.make({ arena: buffer, firstIndex: geometry.firstIndex, indexFormat: geometry.indexFormat }, layout),
-    );
+    const makeBuffers = () =>
+      new HiddenBuildingIndexBuffers<BuildingTile>(({ buffer, geometry }, layout) =>
+        this.copier.make({ arena: buffer, firstIndex: geometry.firstIndex, indexFormat: geometry.indexFormat }, layout),
+      );
+    this.hidden = makeBuffers();
+    this.casterHidden = makeBuffers();
     this.liftUniform = device.createBuffer({ label: "building lift", size: BUILDING_LIFT_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.emptyLiftBuffer = device.createBuffer({ label: "building lifts empty", size: 4, usage: GPUBufferUsage.STORAGE });
     this.emptyLifts = this.liftGroup(this.emptyLiftBuffer);
@@ -171,7 +179,7 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
    * a tile with buildings left out for a model is another caster.
    */
   get casters(): ShadowCasterKeyPlacement[] {
-    this.hidden.update(this.models.drawnModelIDs);
+    this.updateHidden();
     return this.drawn.filter((d) => !d.isFlat).map((d) => this.caster(d));
   }
 
@@ -302,15 +310,30 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
 
   /** What a tile's buildings cast as: a tile with buildings left out is another caster, its shadows change with them. */
   private caster({ tile, placeIn, quarters, riseStep }: DrawnTile): ShadowCasterKeyPlacement {
-    const indices = this.hidden.indices(tile);
-    const resident = indices.kind === "whole" ? tile : indices.kind === "working" ? indices.buffer : hiddenWhole;
+    const identity = (indices: HiddenBuildingIndices): object => (indices.kind === "whole" ? tile : indices.kind === "working" ? indices.buffer : hiddenWhole);
+    const front = identity(this.hidden.indices(tile));
+    const back = identity(this.casterHidden.indices(tile));
+    // With no model hidden by the app the far faces are the tile's own, and the cut names the caster.
+    if (back === tile) return { resident: front, placeIn, quarters, riseStep };
+    let byBack = this.casterIdentities.get(front);
+    if (byBack === undefined) this.casterIdentities.set(front, (byBack = new WeakMap()));
+    let resident = byBack.get(back);
+    if (resident === undefined) byBack.set(back, (resident = {}));
     return { resident, placeIn, quarters, riseStep };
+  }
+
+  private updateHidden(): void {
+    this.hidden.update(this.models.drawnModelIDs);
+    this.casterHidden.update(this.models.hiddenDrawnModelIDs);
   }
 
   /** The working index buffers the frame draws from, made and filled before its passes. */
   prepareGPU(_context: FrameContext, encoder: GPUCommandEncoder): void {
-    this.hidden.update(this.models.drawnModelIDs);
-    for (const { tile } of this.drawn) this.hidden.indices(tile);
+    this.updateHidden();
+    for (const { tile } of this.drawn) {
+      this.hidden.indices(tile);
+      this.casterHidden.indices(tile);
+    }
     this.copier.encode(encoder);
   }
 
@@ -355,6 +378,7 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
   destroy(): void {
     this.roofs.free();
     this.hidden.destroy();
+    this.casterHidden.destroy();
     this.copier.destroy();
     for (const entry of this.liftGroups.values()) entry.buffer.destroy();
     this.liftGroups.clear();
@@ -420,7 +444,8 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
   }
 
   /**
-   * The same geometry depth-only from the light's camera, both faces.
+   * The same geometry depth-only from the light's camera, both faces, and
+   * the far faces alone of the buildings models stand in for.
    * A pass over a kept slice draws the casters
    * it adds alone, and the quarters inside the pass's hole are left out.
    */
@@ -465,12 +490,14 @@ export class BuildingExtrusionSubsystem implements RenderSubsystem {
         this.drawRuns(pass, tile, indices, record.instance, quarters);
       }
       // The buildings models stand in for cast by their far faces alone, so
-      // no model is in its own building's shadow. The tile's own indices
-      // draw them: a far face of a building that casts whole lies behind
-      // its near ones and changes nothing in the map.
-      if (indices.kind !== "whole") {
+      // no model is in its own building's shadow. They draw with the tile's
+      // other buildings, without the ones of a model the app has hidden: a
+      // far face of a building that casts whole lies behind its near ones
+      // and changes nothing in the map.
+      const back = this.casterHidden.indices(tile);
+      if (indices.kind !== "whole" && back.kind !== "none") {
         select(relief ? this.pipelines.casterBackRelief : this.pipelines.casterBack);
-        this.drawRuns(pass, tile, whole, record.instance, quarters);
+        this.drawRuns(pass, tile, back, record.instance, quarters);
       }
     }
   }

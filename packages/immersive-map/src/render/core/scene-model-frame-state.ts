@@ -22,11 +22,18 @@ export class SceneModelFrameState {
   /** At least one of those casters can move between frames (the app's scene models): the shadow map renders again every frame while one is in it. */
   hasMovingShadowCasters = false;
   /**
-   * The models and road objects standing in for buildings this frame.
-   * Their buildings leave both the world and the shadow map together,
-   * including when the app hides a model to show its own in its place.
+   * The models and road objects standing in for buildings this frame. A
+   * building that names one is left out of the world pass of the same frame
+   * and casts for it, by its faces turned away from the light alone, so the
+   * model is not in its own building's shadow. A model is here only once it
+   * is loaded and shown, so there is never a frame with neither.
    */
   drawnModelIDs: ReadonlySet<string> = new Set();
+  /**
+   * The ones of `drawnModelIDs` the app has hidden: their buildings cast no
+   * shadow either, since the app stands a model of its own there.
+   */
+  hiddenDrawnModelIDs: ReadonlySet<string> = new Set();
   /** At least one model draws in the world pass this frame. */
   hasDrawnModels = false;
   /** Whether a model tile is still rising out of the ground. */
@@ -38,6 +45,7 @@ export class SceneModelFrameState {
     this.hasShadowCasters = false;
     this.hasMovingShadowCasters = false;
     this.drawnModelIDs = new Set();
+    this.hiddenDrawnModelIDs = new Set();
     this.hasDrawnModels = false;
     this.isRising = false;
   }

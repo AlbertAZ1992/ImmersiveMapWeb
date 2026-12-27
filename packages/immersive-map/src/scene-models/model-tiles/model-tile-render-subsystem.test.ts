@@ -38,7 +38,7 @@ const table = [
 /** The same three in a tile of version 7, each counting its indices from its own first vertex. */
 const compactTable = table.map((model, i) => ({ ...model, firstVertex: i * 10 }));
 
-/** A house casting by its own geometry and two objects with separate 2- and 3-triangle shadow meshes. */
+/** A house, whose building casts for it, and two objects with separate 2- and 3-triangle shadow meshes. */
 const objectTable = [
   { id: "way/1", firstIndex: 0, indexCount: 6, firstVertex: 0 },
   { id: "bridge", firstIndex: 6, indexCount: 9, firstVertex: 10, firstShadowIndex: 0, shadowIndexCount: 6 },
@@ -71,12 +71,12 @@ function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { culled?: b
   const state = new SceneModelFrameState();
   let time = 0;
   let jobs: readonly TriangleCullJob[] = [];
-  const culler = { encode: (_encoder: unknown, next: readonly TriangleCullJob[]) => void (jobs = next), encodeCasters: () => undefined, drawArguments: () => ({}), destroy: () => undefined } as unknown as ModelTileTriangleCuller;
+  const culler = { encode: (_encoder: unknown, next: readonly TriangleCullJob[]) => void (jobs = next), drawArguments: () => ({}), destroy: () => undefined } as unknown as ModelTileTriangleCuller;
   const named = (label: string) => ({ label });
   const pipelines = {
     pipelines: {
       modelTile: named("tile"), modelTileClipped: named("rising"), compactModelTile: named("compact tile"), compactModelTileClipped: named("compact rising"),
-      modelTileCaster: named("caster"), texturedModelTileCaster: named("textured depth"), compactModelTileCaster: named("compact depth"),
+      modelTileCaster: named("caster"),
     },
     writeModelTileLighting: () => undefined,
   } as unknown as ModelPipelines;
@@ -108,7 +108,7 @@ function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { culled?: b
   const context = { planningZoom: 14, drawWidth: 800, drawHeight: 800, drawParameters: new DrawParameters(device, "test") } as unknown as FrameContext;
   const counts = (layer: "sceneModels" | "shadowCasters" | "farShadowCasters") => {
     const { pass, draws } = makeFakePass();
-    if (layer !== "sceneModels") subsystem.prepareShadowGPU(layer, context, {} as GPUCommandEncoder, () => ({}));
+    if (layer !== "sceneModels") subsystem.prepareShadowGPU(layer, context);
     subsystem.encode(layer, pass, context);
     return draws.map((draw) => [draw.pipeline, draw.firstIndex, draw.indexCount]);
   };
@@ -148,7 +148,7 @@ async function standing(options: { culled?: boolean; tiles?: readonly VisibleTil
 describe("the models that stand in for no building", () => {
   const objects: VersionedTileLoad<ModelTileMesh> = (at) => Promise.resolve({ kind: "contents", contents: makeMesh(at, objectTable) });
 
-  test("cast once by their shadow meshes while the house uses its drawing mesh", async () => {
+  test("cast once by their shadow meshes while the house casts nothing of its own", async () => {
     const scene = makeScene(objects);
     await scene.frame(0);
     await scene.frame(1);
@@ -157,8 +157,8 @@ describe("the models that stand in for no building", () => {
     await scene.frame(3);
     expect(scene.counts("sceneModels")).toEqual([["compact tile", 0, 6], ["compact tile", 6, 9], ["compact tile", 15, 12]]);
     // The two shadow meshes follow one another: one draw.
-    expect(scene.counts("shadowCasters")).toEqual([["compact depth", 0, 6], ["caster", 0, 15]]);
-    expect(scene.counts("farShadowCasters")).toEqual([["compact depth", 0, 6], ["caster", 0, 15]]);
+    expect(scene.counts("shadowCasters")).toEqual([["caster", 0, 15]]);
+    expect(scene.counts("farShadowCasters")).toEqual([["caster", 0, 15]]);
     const standing = scene.subsystem.shadowCasterSignature;
     expect(standing).not.toBe(0);
     await scene.frame(4);
@@ -171,16 +171,16 @@ describe("the models that stand in for no building", () => {
     const whole = scene.subsystem.shadowCasterSignature;
     scene.hidden.setModelIDs(["bridge"]);
     await scene.frame(4);
-    expect(scene.counts("shadowCasters")).toEqual([["compact depth", 0, 6], ["caster", 6, 9]]);
+    expect(scene.counts("shadowCasters")).toEqual([["caster", 6, 9]]);
     const cut = scene.subsystem.shadowCasterSignature;
     expect(cut).not.toBe(whole);
     scene.hidden.setModelIDs(["bridge", "pier"]);
     await scene.frame(5);
-    expect(scene.counts("shadowCasters")).toEqual([["compact depth", 0, 6]]);
-    expect(scene.subsystem.shadowCasterSignature).not.toBe(cut);
+    expect(scene.counts("shadowCasters")).toEqual([]);
+    expect(scene.subsystem.shadowCasterSignature, "nothing casts").toBe(0);
     scene.hidden.setModelIDs([]);
     await scene.frame(6);
-    expect(scene.counts("shadowCasters")).toEqual([["compact depth", 0, 6], ["caster", 0, 15]]);
+    expect(scene.counts("shadowCasters")).toEqual([["caster", 0, 15]]);
     expect([0, whole, cut]).not.toContain(scene.subsystem.shadowCasterSignature);
   });
 
@@ -189,28 +189,29 @@ describe("the models that stand in for no building", () => {
     for (const at of [0, 1, 3]) await scene.frame(at);
     scene.setFarPass({ added: new Set(["a building tile"]), removed: [], hole: undefined });
     expect(scene.counts("farShadowCasters")).toEqual([]);
-    expect(scene.counts("shadowCasters")).toEqual([["compact depth", 0, 6], ["caster", 0, 15]]);
+    expect(scene.counts("shadowCasters")).toEqual([["caster", 0, 15]]);
     scene.setFarPass({ added: new Set(), removed: ["a building tile"], hole: undefined, region: { scissor: [0, 0, 8, 8], cullingProjectionView: new Float64Array(16) } });
-    expect(scene.counts("farShadowCasters")).toEqual([["compact depth", 0, 6], ["caster", 0, 15]]);
+    expect(scene.counts("farShadowCasters")).toEqual([["caster", 0, 15]]);
     const outside = new Float64Array(16);
     outside[12] = 2;
     scene.setFarPass({ added: new Set(), removed: ["a building tile"], hole: undefined, region: { scissor: [0, 0, 8, 8], cullingProjectionView: outside } });
     expect(scene.counts("farShadowCasters")).toEqual([]);
   });
 
-  test("a textured tile with no separate shadow mesh casts with its geometry", async () => {
+  test("a tile with no shadow mesh casts nothing: its buildings cast for its models", async () => {
     const scene = await standing();
-    expect(scene.counts("shadowCasters")).toEqual([["textured depth", 0, 27]]);
-    expect(scene.subsystem.shadowCasterSignature).not.toBe(0);
+    expect(scene.counts("shadowCasters")).toEqual([]);
+    expect(scene.subsystem.shadowCasterSignature).toBe(0);
   });
 
-  test("a building outside the eye's view still casts into the light's window", async () => {
-    const scene = await standing({ culled: true });
+  test("an object outside the eye's view still casts into the light's window", async () => {
+    const scene = makeScene(objects, { culled: true });
+    for (const at of [0, 1, 3]) await scene.frame(at);
     const signature = scene.subsystem.shadowCasterSignature;
     scene.projectionView[12] = 12;
     await scene.frame(4);
     expect(scene.jobs()).toEqual([]);
-    expect(scene.counts("shadowCasters")).toEqual([["textured depth", 0, 27]]);
+    expect(scene.counts("shadowCasters")).toEqual([["caster", 0, 15]]);
     expect(scene.subsystem.shadowCasterSignature).toBe(signature);
   });
 });
@@ -220,23 +221,18 @@ describe("models hidden by their ids", () => {
     const scene = await standing();
     const whole = [["tile", 0, 27]];
     expect(scene.counts("sceneModels")).toEqual(whole);
-    const wholeSignature = scene.subsystem.shadowCasterSignature;
 
     scene.hidden.setModelIDs(["way/2", "way/404"]);
     await scene.frame(4);
     expect(scene.counts("sceneModels")).toEqual([["tile", 0, 6], ["tile", 15, 12]]);
     expect([...scene.state.drawnModelIDs], "its building stays out").toEqual(["way/1", "way/2"]);
-    expect(scene.counts("shadowCasters")).toEqual([["textured depth", 0, 6], ["textured depth", 15, 12]]);
-    const changed = scene.subsystem.shadowCasterSignature;
-    expect(changed).not.toBe(wholeSignature);
-    scene.hidden.setModelIDs(["way/2"]);
-    await scene.frame(4.5);
-    expect(scene.subsystem.shadowCasterSignature, "an unrelated hidden id leaves the cached slice intact").toBe(changed);
+    expect([...scene.state.hiddenDrawnModelIDs], "and casts nothing").toEqual(["way/2"]);
+    expect(scene.counts("shadowCasters")).toEqual([]);
 
     scene.hidden.setModelIDs([]);
     await scene.frame(5);
     expect(scene.counts("sceneModels")).toEqual(whole);
-    expect(scene.subsystem.shadowCasterSignature).not.toBe(changed);
+    expect(scene.state.hiddenDrawnModelIDs.size).toBe(0);
   });
 
   test("go with every range of their id, and a tile of nothing else draws nothing", async () => {
@@ -307,13 +303,7 @@ describe("a tile of version 7", () => {
     scene.hidden.setModelIDs(["way/2"]);
     for (const at of [0, 1, 3]) await scene.frame(at);
     expect(scene.jobs()[0]!.runs).toEqual([0, 2, 0, 5, 4, 20]);
-    const { pass, draws } = makeFakePass();
-    scene.subsystem.prepareShadowGPU("shadowCasters", scene.context, {} as GPUCommandEncoder, () => ({}));
-    scene.subsystem.encode("shadowCasters", pass, scene.context);
-    expect(draws.map((draw) => [draw.pipeline, draw.indexFormat, draw.firstIndex, draw.indexCount, draw.baseVertex])).toEqual([
-      ["compact depth", "uint16", 0, 6, 0],
-      ["compact depth", "uint16", 15, 12, 20],
-    ]);
+    expect(scene.counts("shadowCasters"), "its buildings cast for its models").toEqual([]);
   });
 });
 
@@ -323,12 +313,9 @@ describe("a tile a refresh swaps", () => {
     scene.hidden.setModelIDs(["way/2"]);
     const refreshed = scene.store.refresh();
     await scene.frame(4);
-    const previous = scene.subsystem.shadowCasterSignature;
     expect(scene.counts("sceneModels"), "the old contents while the new are on their way").toEqual([["tile", 0, 6], ["tile", 15, 12]]);
     await scene.frame(5);
     expect(await refreshed).toBe("current");
-    expect(scene.subsystem.shadowCasterSignature).not.toBe(previous);
-    expect(scene.counts("shadowCasters")).toEqual([["textured depth", 0, 6], ["textured depth", 15, 12]]);
     expect(scene.subsystem.isActive).toBe(false);
     expect(scene.counts("sceneModels"), "standing, the model hidden").toEqual([["tile", 0, 6], ["tile", 15, 12]]);
     // What the page does once the promise is in: the next frame has it.
