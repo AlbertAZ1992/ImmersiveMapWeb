@@ -21,10 +21,11 @@
  *
  * An object of a drawn tile can stand in for buildings, a bridge's tower
  * for the box the map has there: its id joins the ids of the models the
- * frame draws (`SceneModelFrameState.drawnModelIDs`), so a building that
- * names it is left out of the frame, and casts no shadow, the tile's shadow
- * mesh casting in its place. The building is back in the frame the tile is
- * not drawn.
+ * frame draws and of the ones whose buildings cast nothing
+ * (`SceneModelFrameState.drawnModelIDs`, `hiddenDrawnModelIDs`), so a
+ * building that names it is left out of the frame, and casts no shadow, the
+ * tile's shadow mesh casting in its place. The building is back in the
+ * frame the tile is not drawn.
  *
  * A tile's shadow mesh casts into the shadow map, depth alone, in the
  * camera's view or not. The map keeps its slices while the casters are the
@@ -129,7 +130,7 @@ export class RoadTileRenderSubsystem implements RenderSubsystem {
   private readonly meshIdentities = new WeakMap<RoadTileMesh, number>();
   private nextMeshIdentity = 1;
   /** The road tiles, the models they joined and the resulting set of replacements. */
-  private standIns: { meshes: ReadonlySet<RoadTileMesh>; drawn: ReadonlySet<string>; allDrawn: ReadonlySet<string> } = { meshes: new Set(), drawn: new Set(), allDrawn: new Set() };
+  private standIns: { meshes: ReadonlySet<RoadTileMesh>; drawn: ReadonlySet<string>; hidden: ReadonlySet<string>; allDrawn: ReadonlySet<string>; allHidden: ReadonlySet<string> } = { meshes: new Set(), drawn: new Set(), hidden: new Set(), allDrawn: new Set(), allHidden: new Set() };
   /** How many road tiles the last frame waited for. */
   pendingCount = 0;
 
@@ -285,22 +286,29 @@ export class RoadTileRenderSubsystem implements RenderSubsystem {
     return record.instance;
   }
 
-  /** Adds the ids of the drawn tiles' objects that stand in for buildings to the frame's drawn models. */
+  /**
+   * Adds the ids of the drawn tiles' objects that stand in for buildings to
+   * the frame's drawn models, and to the ones whose buildings cast nothing:
+   * the tile's shadow mesh casts for them.
+   */
   private nameStandIns(): void {
     const meshes = new Set<RoadTileMesh>();
     for (const item of this.drawItems) if (item.mesh.standInIDs.length > 0) meshes.add(item.mesh);
     if (meshes.size === 0) return;
     const last = this.standIns;
     // Joined once and kept while the same tiles and the same models draw: the buildings tell a change by the set itself.
-    if (last.drawn !== this.models.drawnModelIDs || meshes.size !== last.meshes.size || [...meshes].some((mesh) => !last.meshes.has(mesh))) {
+    if (last.drawn !== this.models.drawnModelIDs || last.hidden !== this.models.hiddenDrawnModelIDs || meshes.size !== last.meshes.size || [...meshes].some((mesh) => !last.meshes.has(mesh))) {
       const ids = [...meshes].flatMap((mesh) => mesh.standInIDs);
       this.standIns = {
         meshes,
         drawn: this.models.drawnModelIDs,
+        hidden: this.models.hiddenDrawnModelIDs,
         allDrawn: new Set([...this.models.drawnModelIDs, ...ids]),
+        allHidden: new Set([...this.models.hiddenDrawnModelIDs, ...ids]),
       };
     }
     this.models.drawnModelIDs = this.standIns.allDrawn;
+    this.models.hiddenDrawnModelIDs = this.standIns.allHidden;
   }
 
   private meshIdentity(mesh: RoadTileMesh): number {

@@ -30,8 +30,9 @@ export class SceneModelFrameState {
    */
   drawnModelIDs: ReadonlySet<string> = new Set();
   /**
-   * The ones of `drawnModelIDs` the app has hidden: their buildings cast no
-   * shadow either, since the app stands a model of its own there.
+   * The ones of `drawnModelIDs` whose buildings cast no shadow either: the
+   * models the app has hidden, since it stands a model of its own there,
+   * and the road objects, whose tile's shadow mesh casts in their place.
    */
   hiddenDrawnModelIDs: ReadonlySet<string> = new Set();
   /** At least one model draws in the world pass this frame. */
