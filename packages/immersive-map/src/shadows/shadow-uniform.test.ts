@@ -99,16 +99,16 @@ describe("the ground shadow mask", () => {
       Matrix.translationMatrix(new Float64Array(16), 3, -2, -10),
     );
     const target = new Float32Array(GroundShadowMaskUniformLayout.byteLength / 4);
-    expect(writeGroundShadowMaskUniform(target, projectionView, 1290, 2796, 0.125)).toBe(true);
+    expect(writeGroundShadowMaskUniform(target, projectionView, 1290, 2796, 0.125, 1)).toBe(true);
     const inverse = new Float64Array(target.subarray(0, 16));
     const roundTrip = mat4Multiply(new Float64Array(16), inverse, projectionView);
     for (let column = 0; column < 4; column++) {
       for (let row = 0; row < 4; row++) expect(Math.abs(roundTrip[column * 4 + row]! - (column === row ? 1 : 0))).toBeLessThan(1e-4);
     }
-    expect([...target.slice(16)]).toEqual([1290, 2796, 0.125, 0]);
-    expect(writeGroundShadowMaskUniform(target, projectionView, 1290, 2796, 0)).toBe(true);
-    expect(target[18], "no flat-ground contact on terrain").toBe(0);
-    expect(writeGroundShadowMaskUniform(target, new Float64Array(16), 1, 1, 0)).toBe(false);
+    expect([...target.slice(16)]).toEqual([1290, 2796, 0.125, 1]);
+    expect(writeGroundShadowMaskUniform(target, projectionView, 1290, 2796, 0.125, 0)).toBe(true);
+    expect(target[19], "the plain compare").toBe(0);
+    expect(writeGroundShadowMaskUniform(target, new Float64Array(16), 1, 1, 0, 0)).toBe(false);
   });
 
   test("the mask covers the drawable", () => {
@@ -119,7 +119,7 @@ describe("the ground shadow mask", () => {
 });
 
 describe("ShadowPassGateResolver", () => {
-  const state: ShadowFrameState = { lightProjectionView: mat4Identity(), farLightProjectionView: undefined, shadowUniform: ShadowUniform.disabled, projectionDirection: [0, 0, 1], unitsPerMeter: 1, mapResolution: 2048 };
+  const state: ShadowFrameState = { lightProjectionView: mat4Identity(), farLightProjectionView: undefined, shadowUniform: ShadowUniform.disabled, projectionDirection: [0, 0, 1], unitsPerMeter: 1, groundSoftness: 1, mapResolution: 2048 };
 
   test("no frame state gates off", () => {
     expect(ShadowPassGateResolver.resolve(undefined, { hasBuildingCasters: true, hasModelCasters: true })).toBeUndefined();

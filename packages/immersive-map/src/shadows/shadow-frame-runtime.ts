@@ -169,8 +169,9 @@ export class ShadowFrameRuntime {
     if (passPlans.size > 0) this.gated = { ...state, casterPasses: passPlans };
 
     const mask = this.resources.ensureGroundShadowMask(frame.drawWidth, frame.drawHeight);
-    const unitsPerMeter = frame.terrain === undefined ? state.unitsPerMeter : 0;
-    if (!writeGroundShadowMaskUniform(this.maskStaging, frame.projectionView, mask.width, mask.height, unitsPerMeter)) return { casterPasses, groundShadowMask: undefined };
+    // The soft shadow is the plane's: over a relief the mask keeps the plain compare.
+    const softness = frame.terrain === undefined ? state.groundSoftness : 0;
+    if (!writeGroundShadowMaskUniform(this.maskStaging, frame.projectionView, mask.width, mask.height, state.unitsPerMeter, softness)) return { casterPasses, groundShadowMask: undefined };
     queue.writeBuffer(this.resources.maskUniformBuffer, 0, this.maskStaging);
     return { casterPasses, groundShadowMask: mask.view };
   }

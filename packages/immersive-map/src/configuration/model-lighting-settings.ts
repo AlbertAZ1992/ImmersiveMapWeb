@@ -54,6 +54,14 @@ export interface ModelLightingSettings {
    * `maximumModelLightCount` rows are read.
    */
   readonly lights: readonly ModelLight[];
+  /**
+   * How much of the sky the glass of a curtain wall reflects by day,
+   * `0...1`: a gradient from the horizon's colour to the sky's
+   * (`FogSettings`), most at grazing angles, and the sun's glint. At 0 the
+   * glass is its own colour alone. It fades with the darkness. 1 in the
+   * day's file.
+   */
+  readonly glassReflection: number;
 }
 
 /** A darkness held to `0...1`, `undefined` for one that is not a finite number. */

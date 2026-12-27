@@ -85,6 +85,8 @@ export interface ShadowFitInputs {
   readonly lightView: Mat4;
   readonly cameraEye: Vec3;
   readonly unitsPerMeter: number;
+  /** `ShadowSettings.groundSoftness`, held to 0...1. */
+  readonly groundSoftness: number;
   readonly mapResolution: number;
   readonly near: ShadowCascadeInputs;
   /** The far window, when its coverage reaches past the near one. */
@@ -194,18 +196,28 @@ export const ShadowFrameStateResolver = {
     return farRadius * ShadowFrameStateResolver.fadeStartShare >= nearRadius;
   },
 
+  /** The least `ShadowSettings.maximumReach` is held to. */
+  minimumReach: 0.1,
+  /** The share of the reach up to which a shadow is the sun's own. */
+  reachKnee: 0.75,
+
   /**
-   * Keep the sun's azimuth and the daylight projection. A grazing sun
-   * would project a tower across entire neighbourhoods. Ease horizontal
-   * reach from 3/4 of the height towards one height, with matching slope
-   * at the join. This changes the shadow camera once for the whole frame.
+   * The direction the shadows are cast along: the sun's azimuth, and its
+   * elevation no lower than the one a shadow of `maximumReach` caster
+   * heights takes (`ShadowSettings.maximumReach`). A grazing sun would
+   * project a tower across whole neighbourhoods. Up to the knee of the
+   * reach the direction is the sun's, and past it the reach eases toward
+   * its most, the slope the same at the join. One shadow camera for the
+   * whole frame.
    */
-  projectionDirection(sun: Vec3): Vec3 {
+  projectionDirection(sun: Vec3, maximumReach: number): Vec3 {
+    const R = ShadowFrameStateResolver;
+    const reach = Number.isFinite(maximumReach) ? Math.max(maximumReach, R.minimumReach) : R.minimumReach;
     const horizontal = Math.hypot(sun[0], sun[1]);
-    const knee = 0.75;
+    const knee = R.reachKnee * reach;
     const excess = horizontal - knee * sun[2];
     if (excess <= 0) return sun;
-    const bounded = knee + excess / (sun[2] + excess / (1 - knee));
+    const bounded = knee + excess / (sun[2] + excess / (reach - knee));
     const z = 1 / Math.hypot(1, bounded);
     const scale = (bounded * z) / horizontal;
     return [sun[0] * scale, sun[1] * scale, z];
@@ -235,7 +247,7 @@ export const ShadowFrameStateResolver = {
     const length = Math.sqrt(lengthSquared);
     const sunDirection: Vec3 = [requested[0] / length, requested[1] / length, requested[2] / length];
     if (!sunDirection.every(Number.isFinite) || sunDirection[2] <= R.minimumLightDirectionZ) return undefined;
-    const lightDirection = R.projectionDirection(sunDirection);
+    const lightDirection = R.projectionDirection(sunDirection, shadows.maximumReach);
     // The tint itself darkens a surface. Ease both it and the opacity so
     // there is no blue outline left when the sun goes below the horizon.
     const elevation = sunDirection[2];
@@ -283,6 +295,7 @@ export const ShadowFrameStateResolver = {
       lightView,
       cameraEye: eye,
       unitsPerMeter,
+      groundSoftness: Number.isFinite(shadows.groundSoftness) ? clamp(shadows.groundSoftness, 0, 1) : 0,
       mapResolution,
       near: { spec: nearSpec, footprint: nearFootprint },
       far,
@@ -554,6 +567,7 @@ export const ShadowFrameStateResolver = {
       shadowUniform,
       projectionDirection: inputs.lightDirection,
       unitsPerMeter: inputs.unitsPerMeter,
+      groundSoftness: inputs.groundSoftness,
       mapResolution: nearFit.mapResolution,
     };
   },

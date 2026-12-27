@@ -8,8 +8,6 @@
 
 import { describe, expect, test } from "vitest";
 import { GroundShadowMask, GroundShadowMaskUniformLayout } from "./ground-shadow-mask.ts";
-import { groundShadowVariant } from "./ground-shadow-lighting.ts";
-import { extrudedWallVariant } from "../buildings/wall-shading.ts";
 import { ShadowUniformLayout } from "./shadow-uniform.ts";
 import maskSource from "./shaders/ground-shadow-mask.wgsl?raw";
 import receiverSource from "./shaders/ground-shadow-receiver.wgsl?raw";
@@ -96,10 +94,9 @@ describe("ShadowUniformLayout against shadow.wgsl", () => {
 
 describe("the ground shadow mask's shaders", () => {
   test("GroundShadowMaskUniform member for member", () => {
-    const mask = naturalLayout(members(groundShadowVariant(maskSource), "GroundShadowMaskUniform"));
+    const mask = naturalLayout(members(maskSource, "GroundShadowMaskUniform"));
     expect(mask.size).toBe(GroundShadowMaskUniformLayout.byteLength);
-    expect(mask.offsets).toEqual({ inverseProjectionView: 0, viewportSize: 64, unitsPerMeter: GroundShadowMaskUniformLayout.unitsPerMeter, padding: 76 });
-    expect(() => groundShadowVariant(shadowSource)).toThrow(/ground-shadow-mask.wgsl/);
+    expect(mask.offsets).toEqual({ inverseProjectionView: 0, viewportSize: 64, unitsPerMeter: GroundShadowMaskUniformLayout.unitsPerMeter, softness: GroundShadowMaskUniformLayout.softness });
   });
 
   test("the ground reads the mask at its resolution scale", () => {
@@ -109,10 +106,9 @@ describe("the ground shadow mask's shaders", () => {
 
 describe("the standing records", () => {
   test("a building draw fills the shared 80-byte record", () => {
-    const shader = extrudedWallVariant(extrudedSource);
+    const shader = extrudedSource;
     expect(naturalLayout(members(shader, "BuildingDraw")).size).toBe(DRAW_RECORD_BYTES);
     expect(shader).toContain("wallBaseShade(worldNormal, heightMeters)");
-    expect(() => extrudedWallVariant(standingSource)).toThrow(/tile-extruded.wgsl/);
   });
 
   test("TreeTile member for member", () => {

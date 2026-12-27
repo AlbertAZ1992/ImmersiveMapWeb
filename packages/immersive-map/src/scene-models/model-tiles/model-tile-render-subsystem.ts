@@ -62,7 +62,7 @@ import { ExtrusionRise } from "../../utils/extrusion-rise.ts";
 import type { FlatRenderState } from "../../presentation/resolved-presentation-state.ts";
 import type { ViewMode } from "../../camera/view-mode.ts";
 import type { ModelPipelines } from "../pipelines/model-pipelines.ts";
-import { ModelTileFrameLighting } from "./lighting/daylight-glass.ts";
+import { ModelTileFrameLighting } from "./lighting/model-tile-frame-lighting.ts";
 import { type ModelTileCut, ModelTileCuts } from "./model-tile-hiding.ts";
 import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";

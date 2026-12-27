@@ -12,7 +12,7 @@ import { DRAW_RECORD_BYTES } from "../render/core/draw-parameters.ts";
 import { TileSourceStencilPriority } from "../tile/drawers/depth-rank.ts";
 import { SceneModelVertexLayout as AssetVertexLayout } from "./asset/scene-model-asset-data.ts";
 import { ModelTileLightingUniform } from "./model-tiles/lighting/model-tile-lighting-uniform.ts";
-import { daylightGlassVariant, ModelTileFrameLighting } from "./model-tiles/lighting/daylight-glass.ts";
+import { ModelTileFrameLighting } from "./model-tiles/lighting/model-tile-frame-lighting.ts";
 import { COMPACT_MODEL_TILE_VERTEX_STRIDE, MODEL_TILE_VERTEX_STRIDE, SCENE_MODEL_DRAW_BYTES, SceneModelVertexLayout } from "./pipelines/model-pipelines.ts";
 import modelTileSource from "./shaders/model-tile.wgsl?raw";
 import sceneModelSource from "./shaders/scene-model.wgsl?raw";
@@ -41,14 +41,13 @@ describe("the models' GPU contracts", () => {
     expect(modelTileSource).toContain("@group(3) @binding(0) var<uniform> modelTileLighting: ModelTileLighting;");
   });
 
-  test("the Web variant extends the same block and shades only the compact pane", () => {
-    const shader = daylightGlassVariant(modelTileSource);
-    expect(structFields(shader, "ModelTileLighting")).toEqual([...structFields(modelTileSource, "ModelTileLighting"), "sunAndDaylight: vec4f", "skyAndMetersPerUnit: vec4f", "horizon: vec4f"]);
+  test("the lighting block ends in the sun, the sky and the horizon, and only the compact pane reflects them", () => {
+    const shader = modelTileSource;
+    expect(structFields(shader, "ModelTileLighting").slice(-3)).toEqual(["sunAndDaylight: vec4f", "skyAndMetersPerUnit: vec4f", "horizonAndReflection: vec4f"]);
     expect(shader.match(/modelWallShade\(normal, in.worldPosition.z\)/g), "both textured and compact walls").toHaveLength(2);
     expect(ModelTileFrameLighting.byteLength).toBe(ModelTileLightingUniform.byteLength + 3 * 16);
     expect(shader.match(/daylightGlass\(in,/g)).toHaveLength(1);
     expect(shader.indexOf("daylightGlass(in,")).toBeGreaterThan(shader.indexOf("fn compactModelTileFragment("));
-    expect(() => daylightGlassVariant(sceneModelSource)).toThrow(/model-tile.wgsl/);
   });
 
   test("a scene model draw is a matrix, the ground plane, the base colour and padding", () => {

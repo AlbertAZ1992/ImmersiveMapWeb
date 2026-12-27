@@ -36,9 +36,9 @@ export interface StarfieldSettings {
 }
 
 /**
- * The static sun of the flat presentation. Web keeps its direction for
- * materials and its azimuth for shadows. At low elevations cast shadows
- * extend at most one caster height across level ground.
+ * The static sun of the flat presentation: the materials are lit from its
+ * direction, and the shadows keep its azimuth. Under a low sun a shadow
+ * reaches no farther than `ShadowSettings.maximumReach`.
  */
 export interface SceneLightSettings {
   /**
@@ -70,9 +70,9 @@ export interface ShadowSettings {
    */
   readonly strength: ImmersiveMapZoomCurve;
   /**
-   * Maximum square shadow map side in pixels, clamped to `256...4096`.
-   * Web limits it to the drawable's longer side rounded up to a multiple
-   * of 1024, with a budget of at least 2048. Smaller requests stay smaller.
+   * The most the square shadow map's side is, in pixels. Clamped to
+   * `256...4096`, and to the drawable's longer side rounded up to a
+   * multiple of 1024, no less than 2048. A smaller request stays smaller.
    */
   readonly mapResolution: number;
   /**
@@ -185,6 +185,25 @@ export interface ShadowSettings {
    * A partially shadowed fragment takes on the tint in proportion.
    */
   readonly tint: RgbCurve;
+  /**
+   * The longest shadow a caster throws over level ground, in its own
+   * heights. A sun near the horizon would throw a tower's shadow across
+   * whole neighbourhoods. The shadows keep the sun's azimuth and stop
+   * growing with its lowering: up to three quarters of this reach they are
+   * the sun's own, and past it they ease toward the reach and never pass
+   * it. The materials are lit by the sun itself. 1 in the day's file. A
+   * large value (1000) leaves the shadows as long as the sun makes them.
+   */
+  readonly maximumReach: number;
+  /**
+   * How much of the soft shadow the flat ground takes near the eye, `0...1`.
+   * At 0 the ground's shadow is the shadow map's plain compare. At 1 a
+   * caster far overhead leaves a paler shadow than one standing on the
+   * ground, the far window's shadows are a share of the full ones, and the
+   * lit ground at a wall's foot takes a soft contact shade. 1 in the day's
+   * file.
+   */
+  readonly groundSoftness: number;
 }
 
 export const shadowCurveFields = Object.freeze({ strength: curve, nearCoverageMeters: curve, farCoverageMeters: curve, softness: curve });

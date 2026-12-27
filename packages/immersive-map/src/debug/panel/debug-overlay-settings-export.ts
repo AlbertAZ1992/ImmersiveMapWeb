@@ -134,6 +134,8 @@ export const DebugOverlaySettingsExport = {
         `normalOffsetTexels: ${number(shadows.normalOffsetTexels)}`,
         `softness: ${curve(shadows.softness)}`,
         `tint: ${colorCurve(shadows.tint)}`,
+        `maximumReach: ${number(shadows.maximumReach)}`,
+        `groundSoftness: ${number(shadows.groundSoftness)}`,
       ])})`,
       `.atmosphereSettings(${options([
         `isEnabled: ${atmosphere.isEnabled}`,

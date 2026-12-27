@@ -4,8 +4,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import { wallShading } from "../../packages/immersive-map/src/buildings/wall-shading.ts";
-import { groundShadowVariant } from "../../packages/immersive-map/src/shadows/ground-shadow-lighting.ts";
 import { GroundShadowMaskUniformLayout, writeGroundShadowMaskUniform } from "../../packages/immersive-map/src/shadows/ground-shadow-mask.ts";
 import { ShadowUniform, ShadowUniformLayout, writeShadowUniform } from "../../packages/immersive-map/src/shadows/shadow-uniform.ts";
 import { mat4Identity } from "../../packages/immersive-map/src/math/matrix.ts";
@@ -13,7 +11,7 @@ import { mat4Identity } from "../../packages/immersive-map/src/math/matrix.ts";
 // Sample the production shaders against a known depth plane in both windows.
 test("street contact stays visible while distant shadows lighten", async ({ page }) => {
   const source = (name: string) => readFileSync(resolve(import.meta.dirname, "../../packages/immersive-map/src/shadows/shaders", name), "utf8");
-  const shader = source("shadow.wgsl") + groundShadowVariant(source("ground-shadow-mask.wgsl")) + wallShading + `
+  const shader = source("shadow.wgsl") + source("ground-shadow-mask.wgsl") + `
 @group(0) @binding(5) var<storage, read_write> result: array<vec4f, 3>;
 
 @compute @workgroup_size(1)
@@ -30,7 +28,7 @@ fn probe() {
     }
 }`;
   const mask = new Float32Array(GroundShadowMaskUniformLayout.byteLength / 4);
-  writeGroundShadowMaskUniform(mask, mat4Identity(), 16, 16, 1 / 1024);
+  writeGroundShadowMaskUniform(mask, mat4Identity(), 16, 16, 1 / 1024, 1);
   const shadow = new Float32Array(ShadowUniformLayout.byteLength / 4);
   const cascade = { ...ShadowUniform.disabled.near, uvMinimum: [0, 0], uvMaximum: [1, 1], texelSizeUV: [1 / 16, 1 / 16] } as const;
   writeShadowUniform(shadow, 0, { ...ShadowUniform.disabled, strength: 0.22, near: cascade, far: cascade });

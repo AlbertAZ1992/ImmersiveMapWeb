@@ -23,6 +23,8 @@ export interface ShadowFrameState {
   readonly projectionDirection: Vec3;
   /** World length of a metre on the ground at this frame's latitude. */
   readonly unitsPerMeter: number;
+  /** How much of the soft shadow the ground's mask takes (`ShadowSettings.groundSoftness`). */
+  readonly groundSoftness: number;
   /** Square side of every slice of the shadow map in pixels. */
   readonly mapResolution: number;
   /**

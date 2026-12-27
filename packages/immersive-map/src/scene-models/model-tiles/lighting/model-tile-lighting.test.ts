@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import type { ModelLight, ModelLightingSettings } from "../../../configuration/model-lighting-settings.ts";
 import { ImmersiveMapProjection } from "../../../geo/immersive-map-projection.ts";
 import { daySettings, nightSettings } from "../../../testing/day-settings.ts";
-import { ModelTileFrameLighting } from "./daylight-glass.ts";
+import { ModelTileFrameLighting } from "./model-tile-frame-lighting.ts";
 import { ModelTileDarkness } from "./model-tile-darkness.ts";
 import { ModelTileLightingUniform } from "./model-tile-lighting-uniform.ts";
 

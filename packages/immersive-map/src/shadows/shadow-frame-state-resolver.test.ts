@@ -138,7 +138,7 @@ describe("the window's fit", () => {
     for (const slope of [0, 0.1, 0.72, 0.75, 0.75001, 1, 2, 5, 13, 19]) {
       const z = 1 / Math.hypot(1, slope);
       const sun: Vec3 = [-0.8 * slope * z, 0.6 * slope * z, z];
-      const light = R.projectionDirection(sun);
+      const light = R.projectionDirection(sun, 1);
       expect(length3(light)).toBeCloseTo(1, 10);
       const reach = Math.hypot(light[0], light[1]) / light[2];
       expect(reach).toBeGreaterThanOrEqual(lastReach);

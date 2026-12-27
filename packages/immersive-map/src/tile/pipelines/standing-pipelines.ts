@@ -23,7 +23,6 @@
  */
 
 import { EXTRUDED_VERTEX_STRIDE } from "../../buildings/building-tile-format.ts";
-import { extrudedWallVariant } from "../../buildings/wall-shading.ts";
 import groundFog from "../../ground-fog/shaders/ground-fog.wgsl?raw";
 import shadowLibrary from "../../shadows/shaders/shadow.wgsl?raw";
 import { colorCurveValue } from "../../configuration/zoom-curve.ts";
@@ -286,7 +285,7 @@ export class StandingPipelines {
   private descriptors(): Record<"building" | "buildingRelief" | "caster" | "casterRelief" | "tree" | "treeTwoSided" | "treeShadow" | "treeSprite", GPURenderPipelineDescriptor> {
     const { device, colorFormat, depthStencilFormat, sampleCount } = this.context;
     const prefix = [shadowLibrary, groundFog, standingFrame].join("\n");
-    const extrudedCode = prefix + "\n" + extrudedWallVariant(extruded);
+    const extrudedCode = prefix + "\n" + extruded;
     const extrudedModule = device.createShaderModule({ label: "tile extruded", code: extrudedCode });
     const treeModule = device.createShaderModule({ label: "trees", code: prefix + "\n" + trees });
     const worldLayout = device.createPipelineLayout({ bindGroupLayouts: [this.standingFrameLayout, this.drawLayout, this.extrudedStylesLayout, this.liftsLayout] });

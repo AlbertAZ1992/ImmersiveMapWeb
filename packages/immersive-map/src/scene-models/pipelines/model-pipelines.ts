@@ -31,7 +31,7 @@ import shadowLibrary from "../../shadows/shaders/shadow.wgsl?raw";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import standingFrame from "../../tile/shaders/standing-frame.wgsl?raw";
 import { TileSourceStencilPriority } from "../../tile/drawers/depth-rank.ts";
-import { daylightGlassVariant, ModelTileFrameLighting } from "../model-tiles/lighting/daylight-glass.ts";
+import { ModelTileFrameLighting } from "../model-tiles/lighting/model-tile-frame-lighting.ts";
 import type { StandingPipelines } from "../../tile/pipelines/standing-pipelines.ts";
 import type { TilePipelineContext } from "../../tile/pipelines/tile-pipeline.ts";
 import modelTileSource from "../shaders/model-tile.wgsl?raw";
@@ -245,7 +245,7 @@ export class ModelPipelines {
     const { device, colorFormat, depthStencilFormat, sampleCount } = this.context;
     const prefix = [clipDistancesLibrary, shadowLibrary, groundFog, standingFrame].join("\n");
     const variant = (source: string) => clipDistanceVariant(prefix + "\n" + source, this.clipDistances);
-    const tileCode = variant(daylightGlassVariant(modelTileSource));
+    const tileCode = variant(modelTileSource);
     const sceneCode = variant(sceneModelSource);
     const tileModule = device.createShaderModule({ label: "model tile", code: tileCode });
     const sceneModule = device.createShaderModule({ label: "scene model", code: sceneCode });
