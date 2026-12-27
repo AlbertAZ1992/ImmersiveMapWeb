@@ -515,7 +515,12 @@ export class ImmersiveMapRenderer {
     if (options.url !== undefined) settings = settings.tileArchive(options.url, settings.tiles.network.tileRequestHeaders);
     // The coverage plans by the archive's depth as last read (the Swift `resolvingArchiveDepth`).
     settings = settings.resolvingArchiveDepth(tileSourceDepth(settings.tiles.network, location.href, new TileArchiveDepths()));
-    const atlasMetricsLoading = fetchLabelAtlasMetrics();
+    const usesSystemGlyphs = resolvedLabelGlyphs(settings.data.labels.glyphs) === "system";
+    const hasTileGrid = options.offscreen === undefined && options.tileGrid != null;
+    const needsBakedMetrics = (settings.data.labels.isPrepared && !usesSystemGlyphs) || hasTileGrid;
+    const atlasMetricsLoading: Promise<LabelAtlasMetrics | undefined> = needsBakedMetrics
+      ? fetchLabelAtlasMetrics()
+      : Promise.resolve(undefined);
     // An export's map shares the disk cache of the map on screen and never
     // clears it, and a renderer built again for new settings is no launch.
     const cacheCleared =
@@ -523,7 +528,7 @@ export class ImmersiveMapRenderer {
         ? Promise.all([clearPreparedTileDatabase(), clearPreparedTileDatabase(buildingTileDatabaseName)]).then(() => undefined)
         : Promise.resolve();
     // The workers open the cache with their setup, so after it is cleared.
-    const glyphsLoading = Promise.all([atlasMetricsLoading, cacheCleared]).then(([metrics]) => metrics.glyphs);
+    const glyphsLoading = Promise.all([atlasMetricsLoading, cacheCleared]).then(([metrics]) => metrics?.glyphs ?? []);
     const workers = makeWorkerPipeline(settings, glyphsLoading, options.workers ?? defaultWorkerCount());
     // The pins' shape (the bubble's field, or a mask's picture) loads with the rest.
     const pinShapeLoading = loadPinShapeResource(settings.pins);
@@ -553,6 +558,7 @@ export class ImmersiveMapRenderer {
             tileFrameLayout: pipelines.frameLayout,
             drawLayout: pipelines.drawLayout,
             systemGlyphs: glyphAtlas === undefined ? undefined : { texture: glyphAtlas.texture, distanceRange: SYSTEM_GLYPH_DISTANCE_RANGE },
+            loadBoldAtlas: hasTileGrid,
           })
         : undefined;
       // The tile pipelines compile while the first frames are drawn.
@@ -597,7 +603,7 @@ export class ImmersiveMapRenderer {
     private readonly glyphs: Promise<readonly number[]>,
     labelGpuLoading: Promise<LabelGpu> | undefined,
     tilesReady: Promise<unknown>,
-    atlasMetricsLoading: Promise<LabelAtlasMetrics>,
+    atlasMetricsLoading: Promise<LabelAtlasMetrics | undefined>,
     pinsLoading: Promise<PinResources>,
     /** The atlas of the system's glyphs, where the names are drawn with them. */
     private readonly glyphAtlas: SystemGlyphAtlas | undefined,
@@ -756,7 +762,8 @@ export class ImmersiveMapRenderer {
       this.engine.register(this.reliefCasters);
     }
     // After the ground shadow mask's subsystem: the trees lay their shadows over its triangle.
-    this.treeModels = new TreeModelStore(device, () => this.loop.requestFrame("sceneModelAssetLoaded"));
+    // Defer fetching the 11 tree model/brush/zone assets until trees are enabled near tree zoom.
+    this.treeModels = new TreeModelStore(device, () => this.loop.requestFrame("sceneModelAssetLoaded"), undefined, undefined, undefined, false);
     this.trees = new TreeSubsystem(
       device,
       standingPipelines,
@@ -797,8 +804,12 @@ export class ImmersiveMapRenderer {
     // The glyphs' metrics first: the names are laid out by them, and the tile grid's texts.
     const metricsRead = atlasMetricsLoading.then((metrics) => {
       // The names' glyphs are the system's atlas's where the map draws with it.
-      this.atlasEmTexels = this.glyphAtlas === undefined ? metrics.emTexels : { bold: SYSTEM_GLYPH_EM_TEXELS, thin: SYSTEM_GLYPH_EM_TEXELS };
-      this.tileGridAtlas = metrics.tileGrid;
+      if (this.glyphAtlas !== undefined) {
+        this.atlasEmTexels = { bold: SYSTEM_GLYPH_EM_TEXELS, thin: SYSTEM_GLYPH_EM_TEXELS };
+      } else if (metrics !== undefined) {
+        this.atlasEmTexels = metrics.emTexels;
+      }
+      if (metrics !== undefined) this.tileGridAtlas = metrics.tileGrid;
       if (!this.destroyed) this.loop.requestFrame("externalStateChanged");
     });
     const labelsAttached = labelGpuLoading === undefined ? undefined : Promise.all([labelGpuLoading, metricsRead]).then(([labelGpu]) => this.attachLabels(labelGpu));
@@ -1361,7 +1372,21 @@ export class ImmersiveMapRenderer {
   }
 
   set tileGrid(controller: ImmersiveMapTileGridController | null) {
-    if (this.offscreen === undefined) this.tileGridRuntime.attach(controller);
+    if (this.offscreen === undefined) {
+      this.tileGridRuntime.attach(controller);
+      if (controller !== null) {
+        if (this.tileGridAtlas === undefined) {
+          void fetchLabelAtlasMetrics().then((metrics) => {
+            if (this.destroyed) return;
+            this.tileGridAtlas = metrics.tileGrid;
+            this.loop.requestFrame("externalStateChanged");
+          }, () => undefined);
+        }
+        void this.labelGpu?.ensureBoldAtlas(() => {
+          if (!this.destroyed) this.loop.requestFrame("externalStateChanged");
+        });
+      }
+    }
   }
 
   /**

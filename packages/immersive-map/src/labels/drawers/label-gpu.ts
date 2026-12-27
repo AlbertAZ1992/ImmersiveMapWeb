@@ -89,6 +89,8 @@ export interface LabelGpuContext {
    * texels. Left out, the text is drawn from the baked atlases.
    */
   readonly systemGlyphs?: { readonly texture: GPUTexture; readonly distanceRange: number } | undefined;
+  /** Whether to eagerly load the baked bold atlas texture even when using system glyphs (needed only for the tile grid overlay). */
+  readonly loadBoldAtlas?: boolean | undefined;
 }
 
 export type ScreenLabelPipeline = "text" | "roadText" | "poi" | "routeShield";
@@ -119,7 +121,9 @@ export class LabelGpu {
   readonly atlasGroups: Readonly<Record<LabelFontWeight | "poi", GPUBindGroup>>;
   private readonly textures: GPUTexture[];
   /** The baked bold font's atlas, which the tile grid writes its texts from. */
-  readonly boldAtlas: GPUTexture;
+  boldAtlas: GPUTexture | undefined;
+  private boldAtlasLoading: Promise<GPUTexture> | undefined;
+  private destroyed = false;
   private readonly screenPipelines: Map<ScreenLabelPipeline, GPURenderPipeline>;
   private readonly surfacePipelines: Map<SurfaceLabelSurface, GPURenderPipeline>;
   private readonly frameUniform: GPUBuffer;
@@ -136,7 +140,7 @@ export class LabelGpu {
   private constructor(
     private readonly device: GPUDevice,
     layouts: { frame: GPUBindGroupLayout; texture: GPUBindGroupLayout; draw: GPUBindGroupLayout; scene: GPUBindGroupLayout },
-    textures: { bold: GPUTexture; thin: GPUTexture | undefined; poi: GPUTexture; system: GPUTexture | undefined },
+    textures: { bold: GPUTexture | undefined; thin: GPUTexture | undefined; poi: GPUTexture; system: GPUTexture | undefined },
     screenPipelines: Map<ScreenLabelPipeline, GPURenderPipeline>,
     surfacePipelines: Map<SurfaceLabelSurface, GPURenderPipeline>,
   ) {
@@ -157,8 +161,8 @@ export class LabelGpu {
       device.createBindGroup({ label, layout: layouts.texture, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: sampler }] });
     const system = textures.system === undefined ? undefined : group(textures.system, "label glyph atlas");
     this.atlasGroups = {
-      bold: system ?? group(textures.bold, "label atlas bold"),
-      thin: system ?? group(textures.thin ?? textures.bold, "label atlas thin"),
+      bold: system ?? group(textures.bold!, "label atlas bold"),
+      thin: system ?? group(textures.thin ?? textures.bold!, "label atlas thin"),
       poi: group(textures.poi, "poi sprites"),
     };
     this.frameUniform = device.createBuffer({ label: "label frame", size: LABEL_FRAME_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -237,9 +241,10 @@ export class LabelGpu {
           multisample: { count: context.sampleCount },
         })
         .then((pipeline) => [name, pipeline]);
+    const needsBold = system === undefined || context.loadBoldAtlas !== false;
     const [bold, thin, poi, screenPipelines, surfacePipelines] = await Promise.all([
-      loadLabelAtlasTexture(device, labelAtlasAssets.bold, "label atlas bold"),
-      // The thin atlas is the baked text's alone. The bold one is the tile grid's too.
+      needsBold ? loadLabelAtlasTexture(device, labelAtlasAssets.bold, "label atlas bold") : undefined,
+      // The thin atlas is the baked text's alone. The bold one is only needed for baked text or the tile grid.
       system === undefined ? loadLabelAtlasTexture(device, labelAtlasAssets.thin, "label atlas thin") : undefined,
       loadLabelAtlasTexture(device, labelAtlasAssets.poi, "poi sprites"),
       Promise.all([
@@ -342,7 +347,28 @@ export class LabelGpu {
     return this.frameGroup;
   }
 
+  /** Lazily loads the baked bold atlas when a tile grid is attached after startup. */
+  ensureBoldAtlas(onLoaded?: () => void): Promise<GPUTexture | undefined> {
+    if (this.destroyed) return Promise.resolve(undefined);
+    if (this.boldAtlas !== undefined) return Promise.resolve(this.boldAtlas);
+    this.boldAtlasLoading ??= loadLabelAtlasTexture(this.device, labelAtlasAssets.bold, "label atlas bold").then((texture) => {
+      if (this.destroyed) {
+        texture.destroy();
+        return texture;
+      }
+      this.boldAtlas = texture;
+      this.textures.push(texture);
+      onLoaded?.();
+      return texture;
+    });
+    return this.boldAtlasLoading.catch(() => {
+      this.boldAtlasLoading = undefined;
+      return undefined;
+    });
+  }
+
   destroy(): void {
+    this.destroyed = true;
     for (const texture of this.textures) texture.destroy();
     this.frameUniform.destroy();
     this.sceneUniform.destroy();

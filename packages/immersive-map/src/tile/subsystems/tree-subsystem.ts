@@ -132,6 +132,9 @@ export class TreeSubsystem implements RenderSubsystem {
     const zoom = context.planningZoom;
     this.zoom = zoom;
     const settings = this.treeSettings();
+    if (settings.isEnabled && renderSurfaceMode === "flat" && zoom >= settings.minimumZoom - 1.5) {
+      this.modelStore.start?.();
+    }
     const isRaised = settings.isEnabled && renderSurfaceMode === "flat" && zoom >= settings.minimumZoom;
     const drawn = isRaised ? treePlacements.filter((p) => treeInstances(p.resident.gpu) !== undefined) : [];
     this.rise.advance(

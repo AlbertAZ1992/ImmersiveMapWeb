@@ -54,20 +54,32 @@ export class TreeModelStore {
   private readonly loaded = new Map<TreeKind, TreeModelMesh>();
   private table: TreeZones | undefined;
   private hasAnswered = false;
+  private started = false;
   private destroyed = false;
 
-  /** Starts the loads. `onLoaded` asks the map for a frame. What cannot be loaded says why. */
+  /**
+   * Creates the store. Pass `eager = false` to defer fetching the 11 tree model,
+   * brush, and zone assets until `start()` is called near tree zoom.
+   */
   constructor(
     private readonly device: GPUDevice,
     private readonly onLoaded: () => void,
-    urls: Readonly<Record<TreeKind, string>> = bundledTreeModelURLs,
-    zonesURL: string = bundledTreeZonesURL,
-    brushURLs: Readonly<Record<TreeKind, string>> = bundledTreeBrushURLs,
+    private readonly urls: Readonly<Record<TreeKind, string>> = bundledTreeModelURLs,
+    private readonly zonesURL: string = bundledTreeZonesURL,
+    private readonly brushURLs: Readonly<Record<TreeKind, string>> = bundledTreeBrushURLs,
+    eager = true,
   ) {
+    if (eager) this.start();
+  }
+
+  /** Starts fetching tree models, brushes, and zone tables once (idempotent). */
+  start(): void {
+    if (this.started || this.destroyed) return;
+    this.started = true;
     for (const kind of treeKinds) {
       // Asked for beside the model, and waited for before the model lands.
-      const brush = this.brush(kind, brushURLs[kind]);
-      void this.load(urls[kind], `its model of the ${kind} trees`, async (bytes) => {
+      const brush = this.brush(kind, this.brushURLs[kind]);
+      void this.load(this.urls[kind], `its model of the ${kind} trees`, async (bytes) => {
         const painted = await brush;
         if (this.destroyed) return;
         this.loaded.set(kind, this.upload(kind, bytes, painted));
@@ -75,7 +87,7 @@ export class TreeModelStore {
         if (!this.loaded.has(kind)) (await brush).free();
       });
     }
-    void this.load(zonesURL, "the zones of its trees", (bytes) => {
+    void this.load(this.zonesURL, "the zones of its trees", (bytes) => {
       this.table = TreeZones.read(new Uint8Array(bytes));
       if (this.table === undefined) throw new Error("the table is not one this engine reads");
     }).then(() => {
