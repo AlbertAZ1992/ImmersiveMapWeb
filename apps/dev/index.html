@@ -59,6 +59,9 @@
       <label>Bloom threshold <input id="bloomThreshold" type="number" min="0" max="1" step="0.05" value="0.6" /></label>
       <label>Bloom intensity <input id="bloomIntensity" type="number" min="0" max="4" step="0.1" value="0.8" /></label>
       <label>Bloom scatter <input id="bloomScatter" type="number" min="0" max="1" step="0.05" value="0.6" /></label>
+      <label class="check"><input id="sun" type="checkbox" /> The sun set here, not the style's</label>
+      <label>Sun azimuth <span id="sunAzimuthValue"></span> <input id="sunAzimuth" type="range" min="0" max="360" step="1" value="214" /></label>
+      <label>Sun elevation <span id="sunElevationValue"></span> <input id="sunElevation" type="range" min="1" max="90" step="1" value="54" /></label>
       <label class="check"><input id="flat" type="checkbox" /> Flat at every zoom</label>
       <label class="check"><input id="models" type="checkbox" checked /> 3D building models (from zoom 13)</label>
       <div class="row"><button data-view="15.5,0">Above</button><button data-view="15.5,62">Tilted</button><button data-view="15.5,80">Horizon</button><button data-view="2.6,0">Globe</button></div>
