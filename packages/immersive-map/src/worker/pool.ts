@@ -36,6 +36,7 @@ import { ArchiveFailure } from "../tile/loading/archive-client.ts";
 import { ArchiveDirectoryCache } from "../tile/loading/archive-directory-cache.ts";
 import type { FromWorker, PreparedTilePayload, ToWorker, WorkerArchives, WorkerSetup } from "./protocol.ts";
 import { workerFailure } from "./worker-failure.ts";
+import { sharedWorkerWasmModule } from "./worker-wasm.ts";
 
 export interface DownloadHandle {
   worker: number;
@@ -75,10 +76,12 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
     private readonly archives: WorkerArchives,
     setup: WorkerSetup | Promise<WorkerSetup>,
     size: number,
+    wasmModule?: Promise<WebAssembly.Module | undefined>,
   ) {
     this.hasPreparedDiskCache = archives.cacheEnabled;
     if (typeof archives.archive === "string") this.directories.warm(archives.archive, archives.requestHeaders);
     if (archives.overviewEnabled && typeof archives.overviewURL === "string") this.directories.warm(archives.overviewURL, {});
+    const precompiled = wasmModule ?? (size > 0 ? sharedWorkerWasmModule() : undefined);
     const readies: Promise<void>[] = [];
     for (let index = 0; index < size; index++) {
       const worker = new Worker(new URL("./tile-worker.ts", import.meta.url), { type: "module", name: `tiles-${index}` });
@@ -114,10 +117,23 @@ export class WorkerTilePipeline implements TileLoadPipeline<DownloadHandle> {
           });
         }),
       );
-      worker.postMessage({ type: "start", archives } satisfies ToWorker);
       this.workers.push(worker);
     }
-    const configured = Promise.resolve(setup).then((resolved) => {
+    const started = precompiled === undefined
+      ? (() => {
+          for (const worker of this.workers) worker.postMessage({ type: "start", archives } satisfies ToWorker);
+          return Promise.resolve();
+        })()
+      : precompiled.then((module) => {
+          for (const worker of this.workers) {
+            worker.postMessage(
+              module === undefined
+                ? ({ type: "start", archives } satisfies ToWorker)
+                : ({ type: "start", archives, wasmModule: module } satisfies ToWorker),
+            );
+          }
+        });
+    const configured = Promise.all([started, setup]).then(([, resolved]) => {
       for (const worker of this.workers) worker.postMessage({ type: "init", setup: resolved } satisfies ToWorker);
     });
     this.ready = Promise.all([configured, ...readies]).then(() => undefined);
