@@ -15,9 +15,7 @@
  * tenth of a pixel wide may still cover the one pixel centre it sits on,
  * and one nearly a pixel wide that falls between centres covers none. A
  * box a pixel wide or more always holds a sample. The models left form runs,
- * neighbours merged, which the frame draws or hands to the GPU's triangle
- * culling (`ModelTileTriangleCuller`), which applies the same rule to each
- * triangle.
+ * neighbours merged, which the frame draws.
  */
 
 import type { Mat4 } from "../../math/matrix.ts";

@@ -29,7 +29,6 @@ import { ModelTileMesh, ModelTileUploader } from "../scene-models/model-tiles/mo
 import { type ModelTileFrameInput, ModelTileRenderSubsystem } from "../scene-models/model-tiles/model-tile-render-subsystem.ts";
 import { ModelTileSource, modelTileSourceKey, modelTileWorkerConfig } from "../scene-models/model-tiles/model-tile-source.ts";
 import type { ModelTileWorkerConfig } from "../scene-models/model-tiles/model-tile-worker-protocol.ts";
-import { ModelTileTriangleCuller } from "../scene-models/model-tiles/model-tile-triangle-culler.ts";
 import { ModelPipelines } from "../scene-models/pipelines/model-pipelines.ts";
 import { SceneModelGpuMesh, SceneModelGpuMeshFactory } from "../scene-models/scene-model-gpu-mesh.ts";
 import { SceneModelMeshStore } from "../scene-models/scene-model-mesh-store.ts";
@@ -122,8 +121,6 @@ export class ImmersiveMapModelRuntime {
       },
       options.modelTileFrame,
       this.state,
-      // The culled draws name their record as the indirect draw's first instance, and the culling ranks by subgroup ballots.
-      gpu.capabilities.indirectFirstInstance && gpu.capabilities.subgroups ? new ModelTileTriangleCuller(device, options.standingFrame.cameraBuffer) : undefined,
       options.pipeline.sampleCount,
       ...(hiddenModels === undefined ? [] : [() => hiddenModels.modelIDs]),
     );

@@ -21,7 +21,6 @@ import { HiddenModelTileModels } from "./model-tile-hiding.ts";
 import { ModelTileMesh } from "./model-tile-mesh.ts";
 import type { ShadowCasterPassPlan } from "../../shadows/shadow-map-reuse-controller.ts";
 import { ModelTileRenderSubsystem } from "./model-tile-render-subsystem.ts";
-import type { ModelTileTriangleCuller, TriangleCullJob } from "./model-tile-triangle-culler.ts";
 import type { ModelTileMeta } from "./model-tile-worker-protocol.ts";
 
 const tile: Tile = { z: 14, x: 10706, y: 7004 };
@@ -55,11 +54,11 @@ function makeMesh(at: Tile, models: readonly TableModel[] = table): ModelTileMes
   const meta = { ...(isCompact ? {} : { texture: {} }), zoom: at.z, x: at.x, y: at.y, indexCount: 27, positionMatrix, ...bounds, models: models.map((model) => ({ ...model, ...bounds })) };
   const texture = { destroy: () => undefined } as unknown as GPUTexture;
   const shadow = models === objectTable ? { vertexBuffer: buffer(), indexBuffer: buffer(), indexCount: 15 } : undefined;
-  return new ModelTileMesh(meta as unknown as ModelTileMeta, buffer(), buffer(), buffer(), isCompact ? undefined : texture, isCompact ? undefined : ({} as GPUBindGroup), 0, undefined, shadow);
+  return new ModelTileMesh(meta as unknown as ModelTileMeta, buffer(), buffer(), isCompact ? undefined : texture, isCompact ? undefined : ({} as GPUBindGroup), 0, undefined, shadow);
 }
 
 /** A map looking at `tile`, the one tile its source has. */
-function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { culled?: boolean; tiles?: readonly VisibleTile[] } = {}) {
+function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { tiles?: readonly VisibleTile[] } = {}) {
   const { device } = makeFakeDevice();
   let frames = 0;
   const hidden = new HiddenModelTileModels(() => void frames++);
@@ -70,8 +69,6 @@ function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { culled?: b
   const projectionView = new Float64Array([1 / size, 0, 0, 0, 0, 1 / size, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1]);
   const state = new SceneModelFrameState();
   let time = 0;
-  let jobs: readonly TriangleCullJob[] = [];
-  const culler = { encode: (_encoder: unknown, next: readonly TriangleCullJob[]) => void (jobs = next), drawArguments: () => ({}), destroy: () => undefined } as unknown as ModelTileTriangleCuller;
   const named = (label: string) => ({ label });
   const pipelines = {
     pipelines: {
@@ -101,7 +98,6 @@ function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { culled?: b
       standingBuildings: [],
     }),
     state,
-    options.culled === true ? culler : undefined,
     1,
     () => hidden.modelIDs,
   );
@@ -122,14 +118,13 @@ function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { culled?: b
     projectionView,
     setFarPass: (plan: ShadowCasterPassPlan | undefined) => void (farPass = plan),
     frames: () => frames,
-    jobs: () => jobs,
     async frame(at: number): Promise<void> {
       // What landed since the last frame is in the store by now.
       for (let i = 0; i < 5; i++) await Promise.resolve();
       time = at;
       state.reset();
       subsystem.update(context);
-      subsystem.prepareGPU(context, {} as GPUCommandEncoder, () => ({}));
+      subsystem.prepareGPU(context);
     },
   };
 }
@@ -137,7 +132,7 @@ function makeScene(load: VersionedTileLoad<ModelTileMesh>, options: { culled?: b
 const loaded: VersionedTileLoad<ModelTileMesh> = (at) => Promise.resolve({ kind: "contents", contents: makeMesh(at) });
 
 /** Two frames: the tile asked for, and drawn standing. */
-async function standing(options: { culled?: boolean; tiles?: readonly VisibleTile[] } = {}) {
+async function standing(options: { tiles?: readonly VisibleTile[] } = {}) {
   const scene = makeScene(loaded, options);
   await scene.frame(0);
   await scene.frame(1);
@@ -205,12 +200,12 @@ describe("the models that stand in for no building", () => {
   });
 
   test("an object outside the eye's view still casts into the light's window", async () => {
-    const scene = makeScene(objects, { culled: true });
+    const scene = makeScene(objects);
     for (const at of [0, 1, 3]) await scene.frame(at);
     const signature = scene.subsystem.shadowCasterSignature;
     scene.projectionView[12] = 12;
     await scene.frame(4);
-    expect(scene.jobs()).toEqual([]);
+    expect(scene.counts("sceneModels")).toEqual([]);
     expect(scene.counts("shadowCasters")).toEqual([["caster", 0, 15]]);
     expect(scene.subsystem.shadowCasterSignature).toBe(signature);
   });
@@ -246,15 +241,6 @@ describe("models hidden by their ids", () => {
     expect(scene.state.drawnModelIDs.size).toBe(2);
     expect(scene.counts("shadowCasters")).toEqual([]);
     expect(scene.subsystem.shadowCasterSignature).toBe(0);
-  });
-
-  test("are left out of what the GPU culls", async () => {
-    const scene = await standing({ culled: true });
-    expect(scene.jobs()[0]!.runs).toEqual([0, 9, 0]);
-    scene.hidden.setModelIDs(["way/2"]);
-    await scene.frame(4);
-    expect(scene.jobs()[0]!.runs).toEqual([0, 2, 0, 5, 4, 0]);
-    expect(scene.jobs()[0]!.triangleCount).toBe(6);
   });
 
   test("hold in every copy of the world and in a tile loaded after they were hidden", async () => {
@@ -296,14 +282,6 @@ describe("a tile of version 7", () => {
       ["compact tile", "uint16", 6, 9, 10],
       ["compact tile", "uint16", 15, 12, 20],
     ]);
-  });
-
-  test("hands the culling each model with its first vertex, a hidden one left out", async () => {
-    const scene = makeScene(compact, { culled: true });
-    scene.hidden.setModelIDs(["way/2"]);
-    for (const at of [0, 1, 3]) await scene.frame(at);
-    expect(scene.jobs()[0]!.runs).toEqual([0, 2, 0, 5, 4, 20]);
-    expect(scene.counts("shadowCasters"), "its buildings cast for its models").toEqual([]);
   });
 });
 

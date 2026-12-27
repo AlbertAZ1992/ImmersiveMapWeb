@@ -37,9 +37,7 @@
  * Not in Swift, for the GPU budget (a tile of the Kremlin is over a million
  * triangles): the world pass draws only the
  * models of a tile in view whose outline holds a sample
- * (`visibleModelRuns`), and of a standing tile only the triangles that
- * draw a sample, culled on the GPU each frame the camera moves
- * (`ModelTileTriangleCuller`). Neither changes a pixel.
+ * (`visibleModelRuns`), which changes no pixel.
  *
  * The models the app has hidden (`ModelTileCuts`) are left out: the tile
  * draws what is left of it, and its buildings stay left out for all of its
@@ -70,8 +68,7 @@ import type { ModelTileMesh, ModelTileUploader } from "./model-tile-mesh.ts";
 import { ShadowCascadeAtlas } from "../../shadows/shadow-cascade-atlas.ts";
 import { ShadowFrameState } from "../../shadows/shadow-frame-state.ts";
 import { type ModelTileCoverage, modelTilePlacement, wantedModelTiles } from "./model-tile-placement.ts";
-import { modelShadowRuns, runStride, runTriangleCount, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
-import type { ModelTileTriangleCuller, TriangleCullJob } from "./model-tile-triangle-culler.ts";
+import { modelShadowRuns, runStride, type SampleGrid, sampleGrid, visibleModelRuns } from "./model-tile-culling.ts";
 import { planStoredTiles } from "./stored-tile-plan.ts";
 
 /** What the model tiles read of the frame being drawn. */
@@ -123,9 +120,6 @@ interface DrawItem {
   readonly cut: ModelTileCut | undefined;
   /** The world pass's triangles: runs (`runStride`) of the models in view and large enough (`visibleModelRuns`). */
   runs: readonly number[];
-  /** Whether the world pass draws the tile's culled index buffer (`ModelTileTriangleCuller`), its `triangleCount` triangles, rather than the runs of the tile's own. */
-  drawsCulled: boolean;
-  triangleCount: number;
 }
 
 /** The tile's bounds are in tile space, its vertices relative to the box. */
@@ -158,11 +152,9 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
   private drawItems: DrawItem[] = [];
   private readonly frustum = new Frustum();
   private readonly composed: Mat4 = new Float64Array(16);
-  /** The frame's camera matrix, what the triangle culling is for. */
-  private projectionView: Mat4 = new Float64Array(16);
   /** The world pass's record of each draw item, written in `prepareGPU`. */
   private records: number[] = [];
-  /** The frame's depth bias, the settings' at the camera's zoom (read each frame, so a change applies live): the draws and the culling take the same. */
+  /** The frame's depth bias, the settings' at the camera's zoom (read each frame, so a change applies live). */
   private depthBias = 0;
   /** The frame's hour as the shader takes it, written in `prepareGPU`. */
   private readonly lighting = new Float32Array(ModelTileFrameLighting.byteLength / 4);
@@ -185,8 +177,6 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     private readonly settings: () => ModelTileDrawSettings,
     private readonly input: () => ModelTileFrameInput,
     private readonly sceneModelState: SceneModelFrameState,
-    /** `undefined` draws every model of a tile in view, every triangle. */
-    private readonly culler: ModelTileTriangleCuller | undefined,
     private readonly sampleCount: number,
     /** The ids of the models the app has hidden, read each frame. */
     private readonly hiddenModelIDs: () => ReadonlySet<string> = () => noModelIDs,
@@ -257,11 +247,9 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     if (drawn.length === 0) return;
 
     this.frustum.update(input.projectionView);
-    this.projectionView = input.projectionView;
     const center: [number, number, number] = [0, 0, 0];
     const grid = sampleGrid(this.sampleCount);
     this.depthBias = settings.depthBias(context.planningZoom);
-    const culledMeshes = new Set<ModelTileMesh>();
     const hiddenModelIDs = this.hiddenModelIDs();
     this.cuts.update(hiddenModelIDs);
     // Drawn, in view or not: their buildings go.
@@ -287,7 +275,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
       const isRising = heightScale < 1;
       const cut = this.cuts.cut(mesh);
       if (cut?.models.length === 0) continue;
-      const item: DrawItem = { mesh, model, isRising, cut, runs: [], drawsCulled: false, triangleCount: 0 };
+      const item: DrawItem = { mesh, model, isRising, cut, runs: [] };
       // A standing tile's shadow meshes cast, in the camera's view or not: a
       // shadow falls where its model is not. The models without one stand in
       // for buildings, which cast for them (`BuildingExtrusionSubsystem`).
@@ -295,7 +283,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
         this.casterItems.push({ mesh, cut, tileToWorld: placement.modelMatrix, model });
         casterKeys.add(`${this.meshIdentity(cut ?? mesh)}|${worldWrap}`);
       }
-      if (this.frustum.isSphereVisible(center, radius)) this.addDrawItem(item, input.projectionView, context, grid, culledMeshes);
+      if (this.frustum.isSphereVisible(center, radius)) this.addDrawItem(item, input.projectionView, context, grid);
     }
     state.hasDrawnModels ||= this.drawItems.length > 0;
   }
@@ -312,47 +300,27 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
     return this.namedModels.ids;
   }
 
-  /**
-   * A tile in the world pass: the runs of its models in view and large
-   * enough, and, for a standing tile, its triangles culled on the GPU into
-   * its culled index buffer. A tile drawn twice in a frame (two world
-   * copies in view) culls for its first copy and draws its runs for the
-   * other, and a rising one draws its runs: the culled buffer is the
-   * frame's for one matrix, and a rising tile is a few frames.
-   */
-  private addDrawItem(item: DrawItem, projectionView: Mat4, context: FrameContext, grid: SampleGrid, culledMeshes: Set<ModelTileMesh>): void {
+  /** A tile in the world pass: the runs of its models in view and large enough, every triangle of a tile with no model table. */
+  private addDrawItem(item: DrawItem, projectionView: Mat4, context: FrameContext, grid: SampleGrid): void {
     const { mesh } = item;
     if (mesh.models.length === 0) {
       item.runs = [0, Math.floor(mesh.indexCount / 3), 0];
-      item.triangleCount = item.runs[1]!;
     } else {
       mat4Multiply(this.composed, projectionView, item.model);
       item.runs = visibleModelRuns(item.cut?.models ?? mesh.models, mesh.boundsMinimum, mesh.boundsMaximum, this.composed, context.drawWidth, context.drawHeight, grid);
-      item.triangleCount = runTriangleCount(item.runs);
     }
-    if (item.triangleCount === 0) return;
-    if (this.culler !== undefined && mesh.models.length > 0 && !item.isRising && !culledMeshes.has(mesh)) {
-      culledMeshes.add(mesh);
-      item.drawsCulled = true;
-    }
+    if (item.runs.length === 0) return;
     this.drawItems.push(item);
   }
 
-  /** The models' hour, the world pass's records, written now so the culled draws name theirs, and the triangle culling. */
-  prepareGPU(context: FrameContext, encoder: GPUCommandEncoder, timestamps: (label: string) => { timestampWrites?: GPUComputePassTimestampWrites }): void {
+  /** The models' hour and the world pass's records. */
+  prepareGPU(context: FrameContext): void {
     if (this.drawItems.length > 0) {
       const { scene, darkness } = this.settings();
       ModelTileFrameLighting.write(this.lighting, scene, darkness, context.planningZoom, this.input().flatRenderState);
       this.pipelines.writeModelTileLighting(this.lighting);
     }
     this.records = this.drawItems.map((item) => this.writeRecord(context, item.model, this.depthBias));
-    const culler = this.culler;
-    if (culler === undefined) return;
-    const jobs: TriangleCullJob[] = [];
-    this.drawItems.forEach((item, i) => {
-      if (item.drawsCulled) jobs.push({ mesh: item.mesh, projectionView: this.projectionView, model: item.model, depthBias: this.depthBias, runs: item.runs, triangleCount: item.triangleCount, record: this.records[i]! });
-    });
-    culler.encode(encoder, jobs, context.drawWidth, context.drawHeight, sampleGrid(this.sampleCount), timestamps);
   }
 
   contributeAvailability(availability: { sceneModelsEnabled: boolean }): void {
@@ -440,12 +408,6 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
         }
         pass.setBindGroup(2, textureGroup ?? this.pipelines.emptyGroup);
         pass.setVertexBuffer(0, item.mesh.vertexBuffer);
-        const culled = item.drawsCulled ? this.culler?.drawArguments(item.mesh) : undefined;
-        if (culled !== undefined) {
-          pass.setIndexBuffer(item.mesh.culledIndexBuffer, "uint32");
-          pass.drawIndexedIndirect(culled, 0);
-          return;
-        }
         pass.setIndexBuffer(item.mesh.indexBuffer, item.mesh.indexFormat);
         for (let run = 0; run < item.runs.length; run += runStride) pass.drawIndexed(item.runs[run + 1]! * 3, 1, item.runs[run]! * 3, item.runs[run + 2]!, records[i]!);
       });
@@ -463,7 +425,7 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
 
   /**
    * Another archive in place of this one, or none: the tiles of the last
-   * let go and the rise started again, the pipelines and the culling kept.
+   * let go and the rise started again, the pipelines kept.
    */
   replaceArchive(store: VersionedTileStore<ModelTileMesh> | undefined, uploader: ModelTileUploader | undefined): void {
     this.uploader?.destroy();
@@ -478,7 +440,6 @@ export class ModelTileRenderSubsystem implements RenderSubsystem {
 
   /** Lets go of every loaded tile and restarts the rise. */
   destroy(): void {
-    this.culler?.destroy();
     this.uploader?.destroy();
     this.store?.destroy();
     this.rise.reset();

@@ -150,7 +150,7 @@ test("a model hidden by its id goes from the picture and comes back, and a refre
   await page.evaluate((hidden) => (window as any).map.setHiddenModelIDs(hidden), ids);
   const without = await picture(page);
   expect(without.equals(whole)).toBe(false);
-  // The tile in view holds two models: one goes and the other stays, culled on the GPU as the whole tile is.
+  // The tile in view holds two models: one goes and the other stays.
   await page.evaluate((id) => (window as any).map.setHiddenModelIDs([id]), ids[0]);
   const part = await picture(page);
   expect(part.equals(whole) || part.equals(without)).toBe(false);

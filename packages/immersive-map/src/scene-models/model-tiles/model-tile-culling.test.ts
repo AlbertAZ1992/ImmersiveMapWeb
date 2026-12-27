@@ -4,7 +4,6 @@
 import { describe, expect, it } from "vitest";
 import { modelShadowRuns, type ModelTileCullModel, runTriangleCount, sampleGrid, spanHoldsSample, visibleModelRuns } from "./model-tile-culling.ts";
 import { cullModels } from "./model-tile-mesh.ts";
-import { cullKey, keysEqual } from "./model-tile-triangle-culler.ts";
 
 /**
  * A camera looking straight down at the tile's box: clip x and y run -1 to
@@ -134,24 +133,5 @@ describe("cullModels", () => {
     ];
     const models = cullModels({ indexCount: 15, models: pieces }, 3);
     expect(modelShadowRuns(models, storedToClip(), storedToClip())).toEqual([0, 1, 0]);
-  });
-});
-
-describe("cullKey", () => {
-  const job = { projectionView: new Float64Array(16).fill(1), model: new Float64Array(16).fill(2), depthBias: 0.01, runs: [0, 10, 0] };
-
-  it("is equal for the same camera, matrix, drawable, samples and runs", () => {
-    expect(keysEqual(cullKey(job, 100, 50, sampleGrid(1)), cullKey({ ...job, runs: [0, 10, 0] }, 100, 50, sampleGrid(1)))).toBe(true);
-  });
-
-  it("differs when any of them changes", () => {
-    const key = cullKey(job, 100, 50, sampleGrid(1));
-    const moved = job.projectionView.slice();
-    moved[12] = 1.5;
-    expect(keysEqual(key, cullKey({ ...job, projectionView: moved }, 100, 50, sampleGrid(1)))).toBe(false);
-    expect(keysEqual(key, cullKey(job, 101, 50, sampleGrid(1)))).toBe(false);
-    expect(keysEqual(key, cullKey(job, 100, 50, sampleGrid(4)))).toBe(false);
-    expect(keysEqual(key, cullKey({ ...job, runs: [0, 5, 0, 6, 4, 0] }, 100, 50, sampleGrid(1)))).toBe(false);
-    expect(keysEqual(key, cullKey({ ...job, depthBias: 0.02 }, 100, 50, sampleGrid(1)))).toBe(false);
   });
 });

@@ -78,8 +78,6 @@ export class ModelTileMesh implements VersionedTileContents {
     meta: ModelTileMeta,
     readonly vertexBuffer: GPUBuffer,
     readonly indexBuffer: GPUBuffer,
-    /** What the world pass draws: the index buffer's triangles the frame keeps (`ModelTileTriangleCuller`). */
-    readonly culledIndexBuffer: GPUBuffer,
     /** `undefined` for a tile of version 7, with its group. */
     readonly texture: GPUTexture | undefined,
     /** The texture array and the sampler (`ModelPipelines.modelTileTextureLayout`). */
@@ -98,7 +96,7 @@ export class ModelTileMesh implements VersionedTileContents {
     this.boundsMaximum = meta.boundsMaximum;
     this.positionMatrix = Float64Array.from(meta.positionMatrix);
     this.models = cullModels(meta, shadow?.indexCount);
-    this.costInBytes = vertexBuffer.size + indexBuffer.size + culledIndexBuffer.size + textureByteCount + (shadow?.vertexBuffer.size ?? 0) + (shadow?.indexBuffer.size ?? 0);
+    this.costInBytes = vertexBuffer.size + indexBuffer.size + textureByteCount + (shadow?.vertexBuffer.size ?? 0) + (shadow?.indexBuffer.size ?? 0);
     this.modelIDs = meta.models.map((model) => model.id);
   }
 
@@ -111,7 +109,6 @@ export class ModelTileMesh implements VersionedTileContents {
     this.destroyed = true;
     this.vertexBuffer.destroy();
     this.indexBuffer.destroy();
-    this.culledIndexBuffer.destroy();
     this.texture?.destroy();
     this.shadow?.vertexBuffer.destroy();
     this.shadow?.indexBuffer.destroy();
@@ -176,7 +173,6 @@ interface Upload {
   readonly decoded: DecodedModelTile;
   readonly vertexBuffer: GPUBuffer;
   readonly indexBuffer: GPUBuffer;
-  readonly culledIndexBuffer: GPUBuffer;
   readonly texture: GPUTexture | undefined;
   readonly group: GPUBindGroup | undefined;
   readonly shadow: ModelTileShadow | undefined;
@@ -219,10 +215,8 @@ export class ModelTileUploader {
     if (meta.texture !== undefined && format === undefined) return Promise.reject(new Error(`no texture format for ASTC ${meta.texture.blockEdge}x${meta.texture.blockEdge}`));
     const { device } = this;
     const name = `model tile ${meta.zoom}/${meta.x}/${meta.y}`;
-    // The vertices and the indices are read by the triangle culling too (`ModelTileTriangleCuller`).
-    const vertexBuffer = device.createBuffer({ label: `${name} vertices`, size: Math.max(16, align4(decoded.vertices.byteLength)), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    const indexBuffer = device.createBuffer({ label: `${name} indices`, size: Math.max(16, decoded.indices.byteLength), usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    const culledIndexBuffer = device.createBuffer({ label: `${name} culled indices`, size: Math.max(16, meta.indexCount * 4), usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE });
+    const vertexBuffer = device.createBuffer({ label: `${name} vertices`, size: Math.max(16, align4(decoded.vertices.byteLength)), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const indexBuffer = device.createBuffer({ label: `${name} indices`, size: Math.max(16, decoded.indices.byteLength), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     const texture = meta.texture && format && device.createTexture({
       label: `${name} textures`,
       format,
@@ -241,7 +235,7 @@ export class ModelTileUploader {
     });
     const shadow = this.uploadShadow(decoded, name);
     return new Promise((resolve, reject) => {
-      this.queue.push({ decoded, vertexBuffer, indexBuffer, culledIndexBuffer, texture, group, shadow, vertexWritten: 0, indexWritten: 0, textureWritten: false, resolve, reject });
+      this.queue.push({ decoded, vertexBuffer, indexBuffer, texture, group, shadow, vertexWritten: 0, indexWritten: 0, textureWritten: false, resolve, reject });
       this.requestFrame();
     });
   }
@@ -281,7 +275,7 @@ export class ModelTileUploader {
         continue;
       }
       this.queue.shift();
-      upload.resolve(new ModelTileMesh(decoded.meta, upload.vertexBuffer, upload.indexBuffer, upload.culledIndexBuffer, upload.texture, upload.group, modelTileTextureByteCount(decoded.meta), decoded.sourceETag, upload.shadow));
+      upload.resolve(new ModelTileMesh(decoded.meta, upload.vertexBuffer, upload.indexBuffer, upload.texture, upload.group, modelTileTextureByteCount(decoded.meta), decoded.sourceETag, upload.shadow));
     }
     if (this.queue.length > 0) this.requestFrame();
   }
@@ -291,7 +285,6 @@ export class ModelTileUploader {
     for (const upload of this.queue.splice(0)) {
       upload.vertexBuffer.destroy();
       upload.indexBuffer.destroy();
-      upload.culledIndexBuffer.destroy();
       upload.texture?.destroy();
       upload.shadow?.vertexBuffer.destroy();
       upload.shadow?.indexBuffer.destroy();

@@ -21,10 +21,6 @@ export interface GpuCapabilities {
   textureCompressionASTC: boolean;
   /** Linear filtering of float32 textures (the relief's heights). */
   float32Filterable: boolean;
-  /** A first instance other than 0 in an indirect draw (the model tiles' culled draws name their record by it). */
-  indirectFirstInstance: boolean;
-  /** Subgroup operations in WGSL (the model tiles' triangle culling ranks by ballots). */
-  subgroups: boolean;
 }
 
 export interface GpuContext {
@@ -43,8 +39,6 @@ const OPTIONAL_FEATURES: GPUFeatureName[] = [
   "texture-compression-bc",
   "texture-compression-astc",
   "float32-filterable",
-  "indirect-first-instance",
-  "subgroups",
 ];
 
 /**
@@ -126,8 +120,6 @@ export async function createGpuContext(): Promise<GpuContext> {
     textureCompressionBC: has("texture-compression-bc"),
     textureCompressionASTC: has("texture-compression-astc"),
     float32Filterable: has("float32-filterable"),
-    indirectFirstInstance: has("indirect-first-instance"),
-    subgroups: has("subgroups"),
   };
   return {
     device,
