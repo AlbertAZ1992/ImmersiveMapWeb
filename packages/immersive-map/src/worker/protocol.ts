@@ -53,7 +53,7 @@ export interface PreparedTilePayload {
 }
 
 export type ToWorker =
-  | { type: "start"; archives: WorkerArchives }
+  | { type: "start"; archives: WorkerArchives; wasmModule?: WebAssembly.Module }
   | { type: "init"; setup: WorkerSetup }
   /** A range of an archive's index the worker asked for, or why there is none (`ArchiveFailure.failure`). */
   | { type: "directory"; request: number; bytes: Uint8Array<ArrayBuffer>; etag: string | undefined }

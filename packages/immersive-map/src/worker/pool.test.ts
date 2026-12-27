@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WorkerTilePipeline } from "./pool.ts";
 import type { ToWorker, WorkerArchives, WorkerSetup } from "./protocol.ts";
+import { resetSharedWorkerWasmModuleForTests, sharedWorkerWasmModule } from "./worker-wasm.ts";
 
 /** A worker whose script `behaviour` says: loads and answers `init`, does not load, or throws as it starts. */
 class FakeWorker extends EventTarget {
@@ -37,6 +38,7 @@ function pipeline(behaviour: typeof FakeWorker.behaviour, workerSetup: WorkerSet
 }
 
 afterEach(() => {
+  resetSharedWorkerWasmModuleForTests();
   vi.unstubAllGlobals();
 });
 
@@ -133,5 +135,69 @@ describe("WorkerTilePipeline", () => {
     const worker = FakeWorker.made[asked[0]!.length === 2 ? 0 : 1]!;
     for (const message of asked.flat()) worker.dispatchEvent(new MessageEvent("message", { data: { type: "building", id: (message as { id: number }).id, answer: { kind: "missing" } } }));
     await expect(Promise.all(loads)).resolves.toEqual([{ kind: "missing" }, { kind: "missing" }]);
+  });
+
+  test("shares one compiled WebAssembly.Module across every worker and posts start before init", async () => {
+    // Minimal valid empty Wasm module binary: magic (\0asm) + version (1).
+    const emptyWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const compiled = await WebAssembly.compile(emptyWasm);
+    let resolveWasm!: (value: WebAssembly.Module | undefined) => void;
+    const wasmPromise = new Promise<WebAssembly.Module | undefined>((resolve) => (resolveWasm = resolve));
+
+    FakeWorker.behaviour = "ready";
+    FakeWorker.made = [];
+    vi.stubGlobal("Worker", FakeWorker);
+    const workers = new WorkerTilePipeline(archives, setup, 3, wasmPromise);
+    await Promise.resolve();
+    // Workers wait for the shared module before receiving start/init.
+    expect(FakeWorker.made.map((made) => made.posted)).toEqual([[], [], []]);
+
+    resolveWasm(compiled);
+    await expect(workers.ready).resolves.toBeUndefined();
+    expect(FakeWorker.made.map((made) => made.posted.map((message) => message.type))).toEqual([
+      ["start", "init"],
+      ["start", "init"],
+      ["start", "init"],
+    ]);
+    for (const made of FakeWorker.made) {
+      const startMsg = made.posted[0];
+      expect(startMsg?.type === "start" && startMsg.wasmModule).toBe(compiled);
+    }
+  });
+
+  test("falls back to URL-based worker startup when shared Wasm precompilation resolves undefined", async () => {
+    FakeWorker.behaviour = "ready";
+    FakeWorker.made = [];
+    vi.stubGlobal("Worker", FakeWorker);
+    const workers = new WorkerTilePipeline(archives, setup, 2, Promise.resolve(undefined));
+    await expect(workers.ready).resolves.toBeUndefined();
+    for (const made of FakeWorker.made) {
+      const startMsg = made.posted[0];
+      expect(startMsg?.type).toBe("start");
+      expect(startMsg?.type === "start" && "wasmModule" in startMsg).toBe(false);
+    }
+  });
+
+  test("sharedWorkerWasmModule fetches once across calls and retries after failure", async () => {
+    const emptyWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const url = new URL("https://example.com/worker_wasm_bg.wasm");
+    let attempts = 0;
+    const fetcher = (async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response(null, { status: 503 });
+      return new Response(emptyWasm, { status: 200, headers: { "content-type": "application/octet-stream" } });
+    }) as typeof fetch;
+
+    // Attempt 1 fails -> resolves undefined and clears cache.
+    await expect(sharedWorkerWasmModule(url, fetcher)).resolves.toBeUndefined();
+    expect(attempts).toBe(1);
+
+    // Attempt 2 succeeds and is shared across concurrent/subsequent callers.
+    const first = sharedWorkerWasmModule(url, fetcher);
+    const second = sharedWorkerWasmModule(url, fetcher);
+    expect(first).toBe(second);
+    const mod = await first;
+    expect(mod).toBeInstanceOf(WebAssembly.Module);
+    expect(attempts).toBe(2);
   });
 });
